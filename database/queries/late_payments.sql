@@ -12,7 +12,7 @@ JOIN vendors v ON v.vendor_id = t.vendor_id
 WHERE (%(ticker)s::text IS NULL OR c.ticker = %(ticker)s::text)
   AND (%(start_date)s::date IS NULL OR t.invoice_date >= %(start_date)s::date)
   AND (%(end_date)s::date IS NULL OR t.invoice_date <= %(end_date)s::date)
-  AND t.paid_on - t.due_date > %(min_days_late)s::int
+  AND t.paid_on - t.due_date > %(min_days_late)s
 GROUP BY c.company_id, v.vendor_id
 ORDER BY late_count DESC, c.ticker, v.vendor_id
 LIMIT %(limit)s::int

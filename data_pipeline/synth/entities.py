@@ -62,7 +62,8 @@ def _onboarding(rng: np.random.Generator, n_companies: int):
 
 
 def build_vendors(rng: np.random.Generator, seed: int, n_companies: int) -> pd.DataFrame:
-    """Vendors with final ids, plus generator-only columns (see `VENDOR_META`)."""
+    """Vendors with final ids, plus the generator-only columns onboarded_day,
+    injected_company, invoice_format and always_late."""
     onboard, injected = _onboarding(rng, n_companies)
     n = len(onboard)
     weights = [w for _, _, w in c.LOCALES]

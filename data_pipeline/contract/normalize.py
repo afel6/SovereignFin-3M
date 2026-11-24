@@ -35,13 +35,13 @@ def _build_tables() -> tuple[dict[int, None], dict[int, str]]:
 
 
 _DELETE_TABLE, _REPLACE_TABLE = _build_tables()
-_TAG = re.compile(r"</?[A-Za-z.][^<>]*>")
+TAG_PATTERN = re.compile(r"</?[A-Za-z.][^<>]*>")
 _WHITE_SPACE_RUN = re.compile("[" + "".join(re.escape(chr(c)) for c in sorted(WHITE_SPACE)) + "]+")
 
 
 def _remove_tags(text: str) -> str:
     while True:
-        stripped = _TAG.sub("", text)
+        stripped = TAG_PATTERN.sub("", text)
         if stripped == text:
             return text
         text = stripped

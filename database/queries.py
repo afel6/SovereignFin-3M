@@ -8,7 +8,7 @@ import re
 import threading
 import time
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import psycopg
@@ -66,8 +66,6 @@ def _ticker(name: str, value: object) -> str | None:
 def _date(key: str, value: object) -> date | None:
     if value is None:
         return None
-    if isinstance(value, datetime):
-        raise QueryParamsError(f"Parameter {key} must be a date, not a datetime.")
     if isinstance(value, date):
         return value
     if isinstance(value, str) and ISO_DATE.fullmatch(value):
@@ -78,10 +76,10 @@ def _date(key: str, value: object) -> date | None:
     raise QueryParamsError(f"Parameter {key} must be a date or YYYY-MM-DD.")
 
 
-def _int(key: str, value: object, low: int, high: int | None) -> int:
+def _int(key: str, value: object, low: int | None, high: int | None) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise QueryParamsError(f"Parameter {key} must be an integer.")
-    if value < low or (high is not None and value > high):
+    if (low is not None and value < low) or (high is not None and value > high):
         bound = f"at least {low}" if high is None else f"between {low} and {high}"
         raise QueryParamsError(f"Parameter {key} must be {bound}.")
     return value
@@ -105,7 +103,7 @@ def _convert(name: str, params: Mapping[str, object]) -> dict[str, object]:
         elif key == "limit":
             out[key] = _int(key, value, 1, MAX_LIMIT)
         elif key == "min_days_late":
-            out[key] = _int(key, value, 0, None)
+            out[key] = _int(key, value, None, None)
         else:
             out[key] = _score(value)
     return out

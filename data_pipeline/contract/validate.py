@@ -22,7 +22,6 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from data_pipeline.contract import checks
 from data_pipeline.contract.checks import cap, check_outputs, emit, report_outputs
 from data_pipeline.contract.normalize import normalize_text
 from data_pipeline.contract.reference import (
@@ -40,7 +39,6 @@ __all__ = ["check_outputs", "main"]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_ROWS = 7000
 FILING_PATTERN = re.compile(r"^\d{4}_10K$")
-ROW_ID_PATTERN = checks.ROW_ID_PATTERN
 KEPT_BAND = (6975, 6995)
 ALLOWED_PREFIXES = ("data_pipeline/clean/", "database/tenk/")
 CLEAN_PACKAGE_DIR = REPO_ROOT / "data_pipeline" / "clean"
@@ -48,7 +46,6 @@ CLEAN_PACKAGE = "data_pipeline.clean"
 BANNED_MODULE = "data_pipeline.contract"
 CMD_TIMEOUT_SECONDS = 300
 GIT_TIMEOUT_SECONDS = 60
-MAX_LINES_PER_CHECK = checks.MAX_LINES_PER_CHECK
 DEFAULT_RAW = Path("data/raw/financial_qa_10k.parquet")
 ADVERSARIAL_STRINGS: tuple[str, ...] = (
     "<<a>/b>",

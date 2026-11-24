@@ -14,12 +14,13 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from data_pipeline.contract.normalize import normalize_text
+from data_pipeline.contract.normalize import TAG_PATTERN, normalize_text
 from data_pipeline.contract.reference import (
     CLEANED_COLUMNS,
     CLEANED_FILENAME,
     DROP_LOG_COLUMNS,
     DROP_LOG_FILENAME,
+    FLAG_COLUMNS,
     RAW_COLUMNS,
     TEXT_COLUMNS,
     clean,
@@ -29,10 +30,8 @@ from data_pipeline.contract.reference import (
 MAX_LINES_PER_CHECK = 5
 ROW_ID_PATTERN = re.compile(r"^\d{4}-[0-9a-f]{12}$")
 _STRING_TYPES = (pa.string(), pa.large_string(), pa.string_view())
-_FLAG_COLUMNS = ("is_table", "mentions_company")
 _DERIVED = ("company_name", "context_id", "qgroup_id", "is_table", "mentions_company")
 _EXTRA_FORBIDDEN = (0x2212, 0x2018, 0x2019, 0x201C, 0x201D, *range(0x0400, 0x0530))
-_TAG = re.compile(r"</?[A-Za-z.][^<>]*>")
 
 
 def cap(code: str, lines: list[str]) -> list[str]:
@@ -46,7 +45,7 @@ def cap(code: str, lines: list[str]) -> list[str]:
 def _type_ok(column: str, data_type: pa.DataType) -> bool:
     if column == "raw_index":
         return data_type == pa.int32()
-    if column in _FLAG_COLUMNS:
+    if column in FLAG_COLUMNS:
         return data_type == pa.bool_()
     return data_type in _STRING_TYPES
 
@@ -210,7 +209,7 @@ def _text_problem(text: str) -> str | None:
         return "has a double space"
     if text.startswith(" ") or text.endswith(" "):
         return "has a leading or trailing space"
-    if _TAG.search(text):
+    if TAG_PATTERN.search(text):
         return "contains a tag"
     if not unicodedata.is_normalized("NFC", text):
         return "is not NFC"

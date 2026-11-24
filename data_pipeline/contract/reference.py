@@ -31,13 +31,13 @@ CLEANED_COLUMNS = (
     "is_table",
     "mentions_company",
 )
-_FLAG_COLUMNS = ("is_table", "mentions_company")
+FLAG_COLUMNS = ("is_table", "mentions_company")
 
 
 def _arrow_type(column: str) -> pa.DataType:
     if column == "raw_index":
         return pa.int32()
-    return pa.bool_() if column in _FLAG_COLUMNS else pa.string()
+    return pa.bool_() if column in FLAG_COLUMNS else pa.string()
 
 
 CLEANED_SCHEMA = pa.schema([pa.field(name, _arrow_type(name)) for name in CLEANED_COLUMNS])

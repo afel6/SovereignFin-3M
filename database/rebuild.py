@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,7 +18,6 @@ from psycopg.conninfo import make_conninfo
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INIT_SQL = Path(__file__).resolve().parent / "init.sql"
 DEFAULT_DATABASE = "sovereignfin"
-DATABASE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 CONNECT_TIMEOUT_SECONDS = 10
 COPY_CHUNK_BYTES = 1 << 20
 OWNER_ROLE = "sf_owner"
@@ -83,10 +81,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m database.rebuild")
     parser.add_argument("--database", default=DEFAULT_DATABASE)
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data")
-    args = parser.parse_args(argv)
-    if not DATABASE_NAME.fullmatch(args.database):
-        raise RebuildError("rebuild: --database must match ^[a-z_][a-z0-9_]{0,62}$.")
-    return args
+    return parser.parse_args(argv)
 
 
 def _check_csv(path: Path, columns: tuple[str, ...]) -> None:

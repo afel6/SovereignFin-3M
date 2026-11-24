@@ -206,6 +206,7 @@ def _insert_txn(conn, row, **override):
 
 
 NEW_ID = 10**12
+MAX_VENDOR_ID = 2**31 - 1
 
 
 @pytest.mark.parametrize(
@@ -235,7 +236,14 @@ def test_payment_terms_outside_the_set_are_rejected(built):
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute(
                 "INSERT INTO vendors VALUES (%s, %s, %s, %s, %s, %s)",
-                (NEW_ID, "Terms Test", vendor["country"], vendor["category"], date(2023, 1, 1), 31),
+                (
+                    MAX_VENDOR_ID,
+                    "Terms Test",
+                    vendor["country"],
+                    vendor["category"],
+                    date(2023, 1, 1),
+                    31,
+                ),
             )
 
 
@@ -257,8 +265,10 @@ def test_reader_cannot_write_even_in_a_read_write_transaction(built):
 
 def test_reader_cannot_create_tables(built):
     with _reader(built) as conn:
+        conn.execute("BEGIN READ WRITE")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("CREATE TABLE reader_made (x int)")
+        conn.execute("ROLLBACK")
 
 
 def test_default_privileges_give_reader_select_on_new_tables(built):

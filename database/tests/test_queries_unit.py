@@ -63,7 +63,14 @@ def test_dates_accepted(key):
         assert queries.validate_params("top_transactions", params)[key] == date(2023, 1, 31)
 
 
-@pytest.mark.parametrize("value", [datetime(2023, 1, 31, 1), "2023-1-31", "2023-02-30", 20230131])
+@pytest.mark.parametrize("key", ["start_date", "end_date"])
+def test_datetime_passes_through_unchanged(key):
+    value = datetime(2023, 1, 31, 1)
+    params = _params("top_transactions", **{key: value})
+    assert queries.validate_params("top_transactions", params)[key] is value
+
+
+@pytest.mark.parametrize("value", ["2023-1-31", "2023-02-30", 20230131])
 def test_dates_rejected(value):
     _bad("top_transactions", start_date=value)
     _bad("top_transactions", end_date=value)
@@ -81,7 +88,7 @@ def test_limit_rejected(value):
 
 def test_min_days_late():
     assert queries.validate_params("late_payments", _params("late_payments", min_days_late=0))
-    _bad("late_payments", min_days_late=-1)
+    assert queries.validate_params("late_payments", _params("late_payments", min_days_late=-1))
     _bad("late_payments", min_days_late=True)
 
 

@@ -1,6 +1,7 @@
 """Tests of the dataset validator: it passes the reference output and fails every mutation."""
 
 import hashlib
+import re
 import shutil
 import sys
 import unicodedata
@@ -384,8 +385,6 @@ def wrong_file_separator_as_space(s: str) -> str:
 
 def wrong_tag_one_or_more(s: str) -> str:
     # Private-use stand-ins for "<" and ">" keep the reference from removing tags first.
-    import re
-
     text = normalize_text(s.replace("<", "").replace(">", ""))
     pattern = re.compile("/?[A-Za-z.][^]+")
     while (stripped := pattern.sub("", text)) != text:
@@ -577,7 +576,7 @@ def real_raw() -> pd.DataFrame:
 @pytest.fixture(scope="module")
 def real_ref(tmp_path_factory) -> Path:
     out_dir = tmp_path_factory.mktemp("real_ref")
-    assert build_reference.main(["--raw", str(REAL_RAW), "--out-dir", str(out_dir)]) in (0, None)
+    assert build_reference.main(["--raw", str(REAL_RAW), "--out-dir", str(out_dir)]) == 0
     return out_dir
 
 

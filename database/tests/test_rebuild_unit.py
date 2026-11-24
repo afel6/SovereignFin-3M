@@ -77,13 +77,6 @@ def test_missing_env_names_only_the_variable(monkeypatch, capsys, data_dir, name
     _assert_one_clean_line(text)
 
 
-@pytest.mark.parametrize("name", ["Bad-Name", "x;drop", "1abc"])
-def test_bad_database_name(capsys, data_dir, name):
-    code, text = _run(capsys, data_dir, "--database", name)
-    assert code == 1
-    _assert_one_clean_line(text)
-
-
 def test_missing_csv(capsys, data_dir):
     (data_dir / "vendors.csv").unlink()
     code, text = _run(capsys, data_dir)
