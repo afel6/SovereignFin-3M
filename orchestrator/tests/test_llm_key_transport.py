@@ -117,13 +117,14 @@ def server():
         srv.server_close()
 
 
-def test_keyed_plain_http_never_goes_through_a_proxy(monkeypatch, server):
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "ALL_PROXY"])
+def test_keyed_plain_http_never_goes_through_a_proxy(monkeypatch, server, variable):
     """Fails if a proxy taken from the environment receives a keyed plain-http request."""
     target, proxy = server(), server()
     for name in PROXY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.lower(), raising=False)
-    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.server_port}")
+    monkeypatch.setenv(variable, f"http://127.0.0.1:{proxy.server_port}")
     monkeypatch.setenv("SF_LLM_BASE_URL", f"http://127.0.0.1:{target.server_port}/v1")
     monkeypatch.setattr(llm, "_transport", None)
     assert text() == "hi"
