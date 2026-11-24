@@ -1,0 +1,292 @@
+"""Command-line behaviour of the retrieval evaluation, with search and indexing replaced."""
+
+from pathlib import Path
+
+import pandas
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from data_pipeline.contract.reference import CLEANED_SCHEMA
+from evaluation.retrieval.__main__ import (
+    DATA_UNOPENABLE,
+    DATA_UNREADABLE,
+    REPORT_UNWRITABLE,
+    main,
+)
+from rag_engine import api, store
+
+HEADER = "| Setting | Queries | Recall@1 | Recall@5 | Recall@10 | MRR@10 |"
+RETRIEVAL_ERROR = store.QDRANT_DOWN
+SPLITS_MISSING_PREFIX = "The split file is missing"
+
+# (row_id, ticker, qgroup, context_id, mentions_company, split)
+ROWS = [
+    ("r1", "AAA", "g1", "c1", True, "dev"),
+    ("r2", "AAA", "g2", "c2", False, "dev"),
+    ("r3", "BBB", "g3", "c3", True, "dev"),
+    ("r4", "BBB", "g4", "c4", True, "test"),
+    ("r5", "AAA", "g5", "c5", True, "dev"),
+    ("r6", "AAA", "g5", "c6", True, "test"),
+]
+
+
+def question(row_id):
+    return f"question {row_id}"
+
+
+def passages(*ids):
+    return [
+        api.Passage(
+            context_id=i, ticker="AAA", filing="f", text="t", score=1.0 - n / 100, row_ids=[]
+        )
+        for n, i in enumerate(ids)
+    ]
+
+
+# Ranked context ids returned per (question, tickers) with k = 10.
+RANKINGS = {
+    (question("r1"), ("AAA",)): ["c1"],
+    (question("r2"), ("AAA",)): ["x1", "x2", "x3", "x4", "c2"],
+    (question("r3"), ("BBB",)): ["x1", "x2", "x3", "x4", "x5", "x6", "c3"],
+    (question("r5"), ("AAA",)): ["c5", "y1", "y2", "y3", "y4", "y5", "c6"],
+    (question("r4"), ("BBB",)): ["c4"],
+    (question("r6"), ("AAA",)): ["c6"],
+    (question("r1"), None): ["x1", "c1"],
+    (question("r3"), None): ["c3"],
+    (question("r5"), None): ["z1", "c5", "z2", "z3", "z4", "c6"],
+    (question("r4"), None): ["c4"],
+    (question("r6"), None): ["x1", "c6"],
+}
+
+
+class Fakes:
+    def __init__(self):
+        self.searches = []
+        self.builds = []
+        self.search_error = None
+
+    def search(self, query, tickers=None, k=5):
+        if self.search_error is not None:
+            raise self.search_error
+        key = tuple(tickers) if tickers else None
+        self.searches.append((query, key, k))
+        return passages(*RANKINGS[(query, key)])
+
+    def build_index(self, cleaned_parquet):
+        self.builds.append(cleaned_parquet)
+        return 7
+
+
+@pytest.fixture
+def fakes(monkeypatch):
+    fake = Fakes()
+    monkeypatch.setattr(api, "search", fake.search)
+    monkeypatch.setattr(api, "build_index", fake.build_index)
+    return fake
+
+
+def write_dataset(tmp_path, rows=ROWS, int_groups=False, null_question=False):
+    schema = CLEANED_SCHEMA
+    groups = [r[2] for r in rows]
+    questions = [question(r[0]) for r in rows]
+    if int_groups:
+        groups = [int(g[1:]) for g in groups]
+        schema = pa.schema(
+            [pa.field(f.name, pa.int64()) if f.name == "qgroup_id" else f for f in CLEANED_SCHEMA]
+        )
+    if null_question:
+        questions[0] = None
+    cleaned = tmp_path / "cleaned.parquet"
+    splits = tmp_path / "splits.csv"
+    table = pa.table(
+        {
+            "row_id": [r[0] for r in rows],
+            "raw_index": pa.array(range(len(rows)), type=pa.int32()),
+            "ticker": [r[1] for r in rows],
+            "company_name": [f"Company {r[1]}" for r in rows],
+            "filing": ["10-K 2020"] * len(rows),
+            "question": questions,
+            "answer": ["SECRET ANSWER"] * len(rows),
+            "context": [f"context {r[3]}" for r in rows],
+            "context_id": [r[3] for r in rows],
+            "qgroup_id": groups,
+            "is_table": [False] * len(rows),
+            "mentions_company": [r[4] for r in rows],
+        },
+        schema=schema,
+    )
+    pq.write_table(table, cleaned)
+    lines = ["row_id,component,split"] + [f"{r[0]},text,{r[5]}" for r in rows]
+    splits.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return cleaned, splits
+
+
+def run(tmp_path, *extra, rows=ROWS, **dataset):
+    cleaned, splits = write_dataset(tmp_path, rows, **dataset)
+    out = tmp_path / "out.md"
+    argv = ["--cleaned", str(cleaned), "--splits", str(splits), "--out", str(out), *extra]
+    return main(argv), out
+
+
+def table_lines(text):
+    return [line for line in text.splitlines() if line.startswith("|")]
+
+
+def test_dev_run_writes_report_with_hand_computed_means(tmp_path, fakes, capsys):
+    """Catches wrong relevant sets (own context only), wrong means, wrong rows or row order."""
+    code, out = run(tmp_path, "--skip-build")
+    assert code == 0
+    text = out.read_text(encoding="utf-8")
+    assert text.splitlines()[0] == "# Retrieval evaluation: dev split"
+    # filter on, 4 dev queries. Recall@1 (1+0+0+0.5)/4, Recall@5 (1+1+0+0.5)/4, Recall@10 1,
+    # MRR (1+1/5+1/7+1)/4; the g5 query has two relevant ids (c5 dev, c6 test).
+    on = "| ticker filter on | 4 | 0.375 | 0.625 | 1.000 | 0.586 |"
+    # filter off, 3 mentions rows. Recall@1 (0+1+0)/3, Recall@5 (1+1+0.5)/3, MRR (1/2+1+1/2)/3.
+    off = "| ticker filter off (mentions_company rows) | 3 | 0.333 | 0.833 | 1.000 | 0.667 |"
+    expected = [HEADER, "|---|---|---|---|---|---|", on, off]
+    assert table_lines(text) == expected
+    assert table_lines(capsys.readouterr().out) == expected
+
+
+def test_dev_run_searches_only_dev_rows_with_k_10(tmp_path, fakes):
+    """Catches searching test rows, a wrong k, wrong ticker arguments or a wrong row subset."""
+    run(tmp_path, "--skip-build")
+    on = [(question(r), (t,), 10) for r, t in [("r1", "AAA"), ("r2", "AAA"), ("r3", "BBB")]]
+    on.append((question("r5"), ("AAA",), 10))
+    off = [(question(r), None, 10) for r in ("r1", "r3", "r5")]
+    assert sorted(fakes.searches, key=str) == sorted(on + off, key=str)
+
+
+def test_test_split_run_uses_test_rows_only(tmp_path, fakes):
+    """Catches ignoring --split, a hard-coded dev title, or relevant sets limited to the split."""
+    code, out = run(tmp_path, "--skip-build", "--split", "test")
+    assert code == 0
+    text = out.read_text(encoding="utf-8")
+    assert text.splitlines()[0] == "# Retrieval evaluation: test split"
+    # r4 ranks c4 first; r6 has relevant {c5, c6} (c5 is dev) and ranks c6 first: recall 0.5.
+    on = "| ticker filter on | 2 | 0.750 | 0.750 | 0.750 | 1.000 |"
+    off = "| ticker filter off (mentions_company rows) | 2 | 0.500 | 0.750 | 0.750 | 0.750 |"
+    assert table_lines(text)[2:] == [on, off]
+    assert {s[0] for s in fakes.searches} == {question("r4"), question("r6")}
+
+
+def test_skip_build_does_not_build(tmp_path, fakes):
+    """Catches building the index despite --skip-build."""
+    run(tmp_path, "--skip-build")
+    assert fakes.builds == []
+
+
+def test_default_builds_index_once_from_cleaned_path(tmp_path, fakes):
+    """Catches never building, building twice, or passing a str instead of a Path."""
+    run(tmp_path)
+    assert fakes.builds == [tmp_path / "cleaned.parquet"]
+    assert isinstance(fakes.builds[0], Path)
+
+
+def test_setting_without_queries_shows_n_a(tmp_path, fakes):
+    """Catches a ZeroDivisionError or 0.000 for a setting with no queries."""
+    rows = [r for r in ROWS if r[0] in ("r2", "r4")]
+    code, out = run(tmp_path, "--skip-build", rows=rows)
+    assert code == 0
+    text = out.read_text(encoding="utf-8")
+    assert "| ticker filter off (mentions_company rows) | 0 | n/a | n/a | n/a | n/a |" in text
+    assert "| ticker filter on | 1 | 0.000 | 1.000 | 1.000 | 0.200 |" in text
+
+
+def test_answer_column_is_never_read(tmp_path, fakes, monkeypatch):
+    """Catches loading the whole parquet (including the answer column)."""
+    seen = []
+    original = pandas.read_parquet
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("columns"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pandas, "read_parquet", spy)
+    run(tmp_path, "--skip-build")
+    assert seen
+    for columns in seen:
+        assert columns is not None
+        assert "answer" not in columns
+
+
+def test_missing_cleaned_file_prints_one_line_and_returns_1(tmp_path, fakes, capsys):
+    """Catches a traceback or a different message for a missing cleaned file."""
+    _, splits = write_dataset(tmp_path)
+    argv = ["--cleaned", str(tmp_path / "none.parquet"), "--splits", str(splits)]
+    assert main([*argv, "--out", str(tmp_path / "o.md")]) == 1
+    assert capsys.readouterr().err.splitlines() == [api.CLEANED_MISSING]
+
+
+def test_missing_splits_file_prints_one_line_and_returns_1(tmp_path, fakes, capsys):
+    """Catches a traceback or a wrong message for a missing split file."""
+    cleaned, _ = write_dataset(tmp_path)
+    argv = ["--cleaned", str(cleaned), "--splits", str(tmp_path / "none.csv")]
+    assert main([*argv, "--out", str(tmp_path / "o.md")]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(SPLITS_MISSING_PREFIX)
+
+
+def test_retrieval_error_prints_its_message_and_returns_1(tmp_path, fakes, capsys):
+    """Catches letting RetrievalError escape or printing more than its one-line message."""
+    fakes.search_error = store.RetrievalError(RETRIEVAL_ERROR)
+    code, _ = run(tmp_path, "--skip-build")
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [RETRIEVAL_ERROR]
+
+
+def test_int_qgroup_ids_are_scored_like_text_ids(tmp_path, fakes):
+    """Catches a lookup of an integer group id in a table keyed by text."""
+    code, out = run(tmp_path, "--skip-build", int_groups=True)
+    assert code == 0
+    assert table_lines(out.read_text(encoding="utf-8"))[2] == (
+        "| ticker filter on | 4 | 0.375 | 0.625 | 1.000 | 0.586 |"
+    )
+
+
+def test_null_question_is_reported_in_one_line(tmp_path, fakes, capsys):
+    """Catches searching for the text None when a question is empty."""
+    code, _ = run(tmp_path, "--skip-build", null_question=True)
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "The cleaned dataset has empty values in column question."
+    ]
+
+
+def test_splits_path_that_is_a_directory_reports_unopenable_data(tmp_path, fakes, capsys):
+    """Catches an OSError from the data files reported as a malformed file."""
+    cleaned, _ = write_dataset(tmp_path)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    code = main(["--cleaned", str(cleaned), "--splits", str(folder), "--skip-build"])
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [DATA_UNOPENABLE]
+
+
+def test_unwritable_report_path_prints_one_line_and_returns_1(tmp_path, fakes, capsys):
+    """Catches a traceback when the report file cannot be written."""
+    cleaned, splits = write_dataset(tmp_path)
+    argv = ["--cleaned", str(cleaned), "--splits", str(splits), "--skip-build"]
+    assert main([*argv, "--out", str(tmp_path)]) == 1
+    assert capsys.readouterr().err.splitlines() == [REPORT_UNWRITABLE]
+
+
+def test_cleaned_file_that_is_not_parquet_reports_unreadable_data(tmp_path, fakes, capsys):
+    """Catches a corrupt Parquet file reported as a path or permission problem."""
+    _, splits = write_dataset(tmp_path)
+    broken = tmp_path / "broken.parquet"
+    broken.write_bytes(b"PAR1" + bytes([255]) * 40 + (40).to_bytes(4, "little") + b"PAR1")
+    code = main(["--cleaned", str(broken), "--splits", str(splits), "--skip-build"])
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [DATA_UNREADABLE]
+
+
+def test_splits_without_split_column_reports_unreadable_data(tmp_path, fakes, capsys):
+    """Catches a splits file lacking the split column escaping as a traceback."""
+    cleaned, splits = write_dataset(tmp_path)
+    splits.write_text("row_id,component\nr1,text\n", encoding="utf-8")
+    code = main(["--cleaned", str(cleaned), "--splits", str(splits), "--skip-build"])
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [DATA_UNREADABLE]

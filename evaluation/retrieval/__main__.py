@@ -1,0 +1,164 @@
+"""Command line retrieval evaluation: recall and MRR of the passage search on a split."""
+
+import argparse
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+
+from evaluation.retrieval import metrics
+from rag_engine import api
+from rag_engine.store import RetrievalError
+
+REPORT_TEMPLATE = "evaluation/retrieval/results_{split}.md"
+DEFAULT_SPLITS = "evaluation/splits.csv"
+CLEANED_COLUMNS = ["row_id", "ticker", "question", "qgroup_id", "context_id", "mentions_company"]
+K_VALUES = (1, 5, 10)
+MRR_K = 10
+SEARCH_K = 10
+NOT_AVAILABLE = "n/a"
+SETTING_ON = "ticker filter on"
+SETTING_OFF = "ticker filter off (mentions_company rows)"
+SPLITS_MISSING = (
+    "The split file is missing: run `uv run python -m evaluation.splits --cleaned "
+    "data/processed/cleaned_10k_reports.parquet --out evaluation/splits.csv`."
+)
+DATA_UNOPENABLE = (
+    "The evaluation data cannot be opened: check the --cleaned and --splits paths "
+    "and their permissions."
+)
+REPORT_UNWRITABLE = "The report cannot be written: choose an --out file in a writable folder."
+REQUIRED_VALUE_COLUMNS = ("question", "ticker", "qgroup_id", "context_id")
+DATA_UNREADABLE = "The evaluation data cannot be read: check the cleaned dataset and split file."
+HEADER = "| Setting | Queries | Recall@1 | Recall@5 | Recall@10 | MRR@10 |"
+SEPARATOR = "|---|---|---|---|---|---|"
+
+
+@dataclass(frozen=True)
+class SettingScore:
+    """Mean metrics of one search setting; `means` is empty when there are no queries."""
+
+    name: str
+    queries: int
+    means: tuple[float, ...]
+
+
+def relevant_sets(cleaned: pd.DataFrame) -> dict[str, set[str]]:
+    """Map each question group to the context ids of all its rows."""
+    grouped = cleaned.groupby("qgroup_id")["context_id"].agg(set)
+    return {str(group): set(ids) for group, ids in grouped.items()}
+
+
+def score_setting(
+    name: str, rows: pd.DataFrame, relevant: dict[str, set[str]], use_filter: bool
+) -> SettingScore:
+    """Search every row's question (filtered by its ticker when use_filter) and average."""
+    totals = [0.0] * (len(K_VALUES) + 1)
+    for row in rows.itertuples(index=False):
+        found = api.search(str(row.question), [str(row.ticker)] if use_filter else None, k=SEARCH_K)
+        ranked = [passage.context_id for passage in found]
+        wanted = relevant[str(row.qgroup_id)]
+        scores = [metrics.recall_at_k(ranked, wanted, k) for k in K_VALUES]
+        scores.append(metrics.mrr_at_k(ranked, wanted, MRR_K))
+        totals = [t + s for t, s in zip(totals, scores, strict=True)]
+    if len(rows) == 0:
+        return SettingScore(name, 0, ())
+    return SettingScore(name, len(rows), tuple(t / len(rows) for t in totals))
+
+
+def render_table(scores: list[SettingScore]) -> str:
+    """Format the scores as a markdown table."""
+    lines = [HEADER, SEPARATOR]
+    for score in scores:
+        cells = [f"{m:.3f}" for m in score.means] or [NOT_AVAILABLE] * (len(K_VALUES) + 1)
+        lines.append("| " + " | ".join([score.name, str(score.queries), *cells]) + " |")
+    return "\n".join(lines)
+
+
+def render_report(split: str, table: str) -> str:
+    """Build the full markdown report for a split."""
+    return "\n".join(
+        [
+            f"# Retrieval evaluation: {split} split",
+            "",
+            "Models: dense BAAI/bge-small-en-v1.5 + sparse Qdrant/bm25, fused with RRF.",
+            "",
+            "A retrieved passage is relevant when its context id belongs to any row of the "
+            "same question group.",
+            "",
+            "Recall@k is the share of the relevant passages in the first k results and "
+            "MRR@10 is the mean reciprocal rank of the first relevant passage within 10.",
+            "",
+            table,
+            "",
+        ]
+    )
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(prog="python -m evaluation.retrieval")
+    parser.add_argument("--cleaned", default=str(api.DEFAULT_CLEANED))
+    parser.add_argument("--splits", default=DEFAULT_SPLITS)
+    parser.add_argument("--split", choices=["dev", "test"], default="dev")
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--skip-build", action="store_true")
+    return parser.parse_args(argv)
+
+
+def read_queries(args: argparse.Namespace) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return all cleaned rows (answer column never read) and the rows of the chosen split."""
+    try:
+        cleaned = pd.read_parquet(Path(args.cleaned), columns=CLEANED_COLUMNS)
+        splits = pd.read_csv(Path(args.splits), encoding="utf-8")
+        ids = set(splits.loc[splits["split"] == args.split, "row_id"].astype(str))
+    except OSError as exc:
+        # pyarrow reports a corrupt Parquet file as an OSError without an errno.
+        raise RetrievalError(DATA_UNREADABLE if exc.errno is None else DATA_UNOPENABLE) from exc
+    except (ValueError, KeyError) as exc:
+        raise RetrievalError(DATA_UNREADABLE) from exc
+    api.require_values(cleaned, REQUIRED_VALUE_COLUMNS)
+    return cleaned, cleaned[cleaned["row_id"].astype(str).isin(ids)]
+
+
+def evaluate(args: argparse.Namespace) -> list[SettingScore]:
+    """Run both settings on the chosen split."""
+    if not args.skip_build:
+        api.build_index(Path(args.cleaned))
+    cleaned, queries = read_queries(args)
+    mentions = queries[queries["mentions_company"].fillna(False).astype(bool)]
+    relevant = relevant_sets(cleaned)
+    return [
+        score_setting(SETTING_ON, queries, relevant, True),
+        score_setting(SETTING_OFF, mentions, relevant, False),
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the evaluation; print the table and write the report."""
+    args = parse_args(argv)
+    out = Path(args.out or REPORT_TEMPLATE.format(split=args.split))
+    if not Path(args.cleaned).exists():
+        print(api.CLEANED_MISSING, file=sys.stderr)
+        return 1
+    if not Path(args.splits).exists():
+        print(SPLITS_MISSING, file=sys.stderr)
+        return 1
+    try:
+        table = render_table(evaluate(args))
+    except RetrievalError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render_report(args.split, table), encoding="utf-8", newline="\n")
+    except OSError:
+        print(REPORT_UNWRITABLE, file=sys.stderr)
+        return 1
+    print(table)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

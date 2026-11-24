@@ -1,11 +1,28 @@
 """Public interface of the retrieval engine: passage search and index building."""
 
+import uuid
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
-SEARCH_NOT_IMPLEMENTED = "rag_engine.search is not implemented yet (slice S2)."
-BUILD_INDEX_NOT_IMPLEMENTED = "rag_engine.build_index is not implemented yet (slice S2)."
+DEFAULT_CLEANED = Path("data/processed/cleaned_10k_reports.parquet")
+PREFETCH_LIMIT = 50  # candidates per branch before fusion (>= the largest k the evaluation uses)
+# Best dense cosine inside the ticker filter below which the filtered result counts as a miss.
+# Dev split: 0.2% of right-ticker queries fall back, 43% of wrong-ticker queries do.
+MIN_FILTERED_DENSE_SCORE = 0.65
+UPSERT_BATCH = 64
+INDEX_COLUMNS = ("row_id", "raw_index", "ticker", "filing", "context", "context_id", "is_table")
+
+CLEANED_MISSING = (
+    "The cleaned dataset is missing: run `uv run python -m data_pipeline.download` and "
+    "`uv run python -m data_pipeline.contract.build_reference --out-dir data/processed`."
+)
+CLEANED_UNREADABLE = (
+    "The cleaned dataset cannot be read as Parquet: rebuild it with "
+    "`uv run python -m data_pipeline.contract.build_reference --out-dir data/processed`."
+)
 
 
 class Passage(BaseModel):
@@ -19,9 +36,153 @@ class Passage(BaseModel):
     row_ids: list[str]  # row_ids of the cleaned rows that share this context_id
 
 
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _as_list(value: Any) -> list[str]:
+    """Read a payload field of any JSON shape as a list of strings."""
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(v) for v in value if v is not None]
+    return [str(value)]
+
+
+def _passage(point: Any, tickers: list[str] | None) -> Passage:
+    payload = point.payload or {}
+    payload_tickers = _as_list(payload.get("ticker"))
+    wanted = [t for t in payload_tickers if tickers and t in tickers]
+    return Passage(
+        context_id=_text(payload.get("context_id")),
+        ticker=(wanted or payload_tickers or [""])[0],
+        filing=_text(payload.get("filing")),
+        text=_text(payload.get("text")),
+        score=point.score,
+        row_ids=_as_list(payload.get("row_ids")),
+    )
+
+
+def _fused(
+    models: Any, store: Any, dense: list[float], sparse: Any, depth: int, k: int, flt: Any
+) -> Any:
+    return models.QueryRequest(
+        prefetch=[
+            models.Prefetch(query=[dense], using=store.DENSE_VECTOR, limit=depth, filter=flt),
+            models.Prefetch(query=sparse, using=store.SPARSE_VECTOR, limit=depth, filter=flt),
+        ],
+        query=models.FusionQuery(fusion=models.Fusion.RRF),
+        limit=k,
+        with_payload=True,
+    )
+
+
 def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
     """Return the k passages most relevant to the query, optionally limited to tickers."""
-    raise NotImplementedError(SEARCH_NOT_IMPLEMENTED)
+    if k < 1 or not query.strip():
+        return []
+    from qdrant_client import models
+
+    from rag_engine import embedding, store
+
+    emb = embedding.get_embedder()
+    dense = emb.dense_query(query)
+    sparse = emb.sparse_query(query)
+    client = store.get_client()
+    depth = max(PREFETCH_LIMIT, k)
+
+    def fused(flt: Any) -> Any:
+        return _fused(models, store, dense, sparse, depth, k, flt)
+
+    if tickers:
+        flt = models.Filter(
+            must=[models.FieldCondition(key="ticker", match=models.MatchAny(any=list(tickers)))]
+        )
+        top_dense = models.QueryRequest(
+            query=[dense], using=store.DENSE_VECTOR, filter=flt, limit=1
+        )
+        responses = store.run_query(
+            lambda: client.query_batch_points(store.COLLECTION, [fused(flt), top_dense])
+        )
+        points, dense_top = responses[0].points, responses[1].points
+        if points and dense_top and dense_top[0].score >= MIN_FILTERED_DENSE_SCORE:
+            return [_passage(p, tickers) for p in points]
+    responses = store.run_query(lambda: client.query_batch_points(store.COLLECTION, [fused(None)]))
+    return [_passage(p, tickers) for p in responses[0].points]
+
+
+def require_values(frame: Any, columns: Sequence[str]) -> None:
+    """Raise RetrievalError for the first of the columns that holds a null."""
+    from rag_engine import store
+
+    for column in columns:
+        if frame[column].isna().any():
+            raise store.RetrievalError(f"The cleaned dataset has empty values in column {column}.")
+
+
+def _read_cleaned(path: Path) -> Any:
+    import pandas as pd
+    import pyarrow
+    import pyarrow.parquet as pq
+
+    from rag_engine import store
+
+    try:
+        names = pq.read_schema(path).names
+        missing = [c for c in INDEX_COLUMNS if c not in names]
+        if missing:
+            raise store.RetrievalError(
+                f"The cleaned dataset lacks the columns: {', '.join(missing)}."
+            )
+        frame = pd.read_parquet(path, columns=list(INDEX_COLUMNS))
+    except FileNotFoundError as exc:
+        raise store.RetrievalError(CLEANED_MISSING) from exc
+    except (OSError, pyarrow.ArrowException) as exc:
+        raise store.RetrievalError(CLEANED_UNREADABLE) from exc
+    require_values(frame, INDEX_COLUMNS)
+    return frame
+
+
+def _records(frame: Any) -> list[dict[str, Any]]:
+    ordered = frame.sort_values("raw_index", kind="stable")
+    records = []
+    for context_id, rows in ordered.groupby("context_id", sort=False):
+        first = rows.iloc[0]
+        records.append(
+            {
+                "context_id": str(context_id),
+                "ticker": list(dict.fromkeys(str(t) for t in rows["ticker"])),
+                "filing": str(first["filing"]),
+                "text": str(first["context"]),
+                "row_ids": sorted(str(r) for r in rows["row_id"]),
+                "is_table": bool(first["is_table"]),
+            }
+        )
+    return records
+
+
+def _batches(records: Sequence[dict[str, Any]]) -> Iterator[Sequence[dict[str, Any]]]:
+    for start in range(0, len(records), UPSERT_BATCH):
+        yield records[start : start + UPSERT_BATCH]
+
+
+def _points(models: Any, store: Any, emb: Any, batch: Sequence[dict[str, Any]]) -> list[Any]:
+    windows = [emb.windows(r["text"]) for r in batch]
+    vectors = emb.dense_passages([w for ws in windows for w in ws])
+    sparse = emb.sparse_passages([r["text"] for r in batch])
+    points = []
+    position = 0
+    for record, record_windows, sparse_vec in zip(batch, windows, sparse, strict=True):
+        dense = vectors[position : position + len(record_windows)]
+        position += len(record_windows)
+        points.append(
+            models.PointStruct(
+                id=str(uuid.uuid5(uuid.NAMESPACE_OID, record["context_id"])),
+                vector={store.DENSE_VECTOR: dense, store.SPARSE_VECTOR: sparse_vec},
+                payload=record,
+            )
+        )
+    return points
 
 
 def build_index(cleaned_parquet: Path) -> int:
@@ -29,4 +190,16 @@ def build_index(cleaned_parquet: Path) -> int:
 
     Returns the number of points written.
     """
-    raise NotImplementedError(BUILD_INDEX_NOT_IMPLEMENTED)
+    from qdrant_client import models
+
+    from rag_engine import embedding, store
+
+    records = _records(_read_cleaned(cleaned_parquet))
+    emb = embedding.get_embedder()
+    client = store.build_client()
+    store.recreate_collection(client, emb.dim)
+    for batch in _batches(records):
+        points = _points(models, store, emb, batch)
+        with store.qdrant_errors():
+            client.upsert(store.COLLECTION, points, wait=True)
+    return len(records)

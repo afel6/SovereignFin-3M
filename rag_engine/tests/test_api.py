@@ -4,8 +4,6 @@ import inspect
 import typing
 from pathlib import Path
 
-import pytest
-
 from rag_engine import api
 
 
@@ -50,15 +48,3 @@ def test_build_index_signature():
     hints = typing.get_type_hints(api.build_index)
     assert hints["cleaned_parquet"] is Path
     assert hints["return"] is int
-
-
-def test_search_not_implemented_names_slice():
-    """Fails if search returns, or the message omits the slice S2."""
-    with pytest.raises(NotImplementedError, match="S2"):
-        api.search("revenue")
-
-
-def test_build_index_not_implemented_names_slice():
-    """Fails if build_index returns, or the message omits the slice S2."""
-    with pytest.raises(NotImplementedError, match="S2"):
-        api.build_index(Path("x.parquet"))
