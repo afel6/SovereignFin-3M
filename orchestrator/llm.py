@@ -3,12 +3,14 @@
 `complete_text` and `complete_json` follow docs/contracts.md section 3b. The provider and models
 come from environment variables read at each call: SF_LLM_PROVIDER (nvidia, openai_compatible or
 stub) for mode "cloud"; SF_LLM_LOCAL_MODEL and OLLAMA_HOST for mode "local". A key is sent only to
-its own host, and no error message ever holds a key or a configured URL. SF_LLM_PROVIDER=stub
+its own host, over https or to this machine's loopback, and no error message ever holds a key or a
+configured URL. SF_LLM_PROVIDER=stub
 answers from the scripted `stub` (a `StubLLM`) without any network call.
 
 This module imports only the standard library, pydantic and httpx, so any folder may import it.
 """
 
+import ipaddress
 import json
 import os
 import time
@@ -56,6 +58,10 @@ OPENAI_COMPATIBLE_NOT_CONFIGURED = (
 )
 UNKNOWN_PROVIDER = (
     "Cloud mode is not configured: set SF_LLM_PROVIDER to nvidia, openai_compatible or stub."
+)
+CLEAR_TEXT_KEY = (
+    "LLM request refused: SF_LLM_API_KEY is sent only over https or to this machine; "
+    "check SF_LLM_BASE_URL."
 )
 RATE_LIMITED = "The LLM provider is rate limiting requests (HTTP 429)."
 TIMED_OUT = f"The LLM provider did not answer within {ATTEMPT_TIMEOUT_S:g} s."
@@ -199,10 +205,35 @@ def _backend(mode: Mode, tier: Tier) -> _Endpoint | StubLLM:
         if not base:
             raise LLMError("not_configured", OPENAI_COMPATIBLE_NOT_CONFIGURED)
         key = _env("SF_LLM_API_KEY")
-        return _Endpoint(
-            _join(base, CHAT_PATH), "SF_LLM_BASE_URL", key, "SF_LLM_API_KEY", model, False
-        )
+        url = _join(base, CHAT_PATH)
+        if key:
+            _check_key_transport(url)
+        return _Endpoint(url, "SF_LLM_BASE_URL", key, "SF_LLM_API_KEY", model, False)
     raise LLMError("not_configured", UNKNOWN_PROVIDER)
+
+
+def _check_key_transport(url: str) -> None:
+    """Refuse a URL that would carry the key in clear text off this machine."""
+    try:
+        parsed = httpx.URL(url)  # the parser the client connects with
+    except httpx.InvalidURL:
+        raise _invalid_url("SF_LLM_BASE_URL") from None
+    if parsed.scheme == "https" or (parsed.scheme == "http" and _is_loopback(parsed.host)):
+        return
+    raise LLMError("http", CLEAR_TEXT_KEY)
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _invalid_url(variable: str) -> LLMError:
+    return LLMError("http", f"LLM request failed: {variable} is not a valid http or https URL.")
 
 
 def _local_endpoint() -> _Endpoint:
@@ -265,14 +296,15 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
     worker = ThreadPoolExecutor(max_workers=1)
     try:
         # Building the client reads TLS settings from the environment (SSL_CERT_FILE) and can fail.
-        client = httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S)
+        # A keyed plain-http request goes to loopback only, so it skips any configured proxy.
+        mounts = {"http://": None} if endpoint.key else None
+        client = httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S, mounts=mounts)
         future = worker.submit(_exchange, client, endpoint, body)
         status, reply = future.result(timeout=ATTEMPT_TIMEOUT_S)
     except (FutureTimeout, httpx.TimeoutException):
         raise LLMError("timeout", TIMED_OUT) from None
     except (httpx.InvalidURL, httpx.UnsupportedProtocol):
-        message = f"LLM request failed: {endpoint.url_variable} is not a valid http or https URL."
-        raise LLMError("http", message) from None
+        raise _invalid_url(endpoint.url_variable) from None
     except UnicodeEncodeError:
         message = f"LLM request failed: {endpoint.key_variable} must hold ASCII characters only."
         raise LLMError("http", message) from None

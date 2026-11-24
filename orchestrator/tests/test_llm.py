@@ -108,7 +108,7 @@ def nvidia(monkeypatch):
 @pytest.fixture
 def compat(monkeypatch):
     monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
-    monkeypatch.setenv("SF_LLM_BASE_URL", "http://llm.example.test/v1")
+    monkeypatch.setenv("SF_LLM_BASE_URL", "https://llm.example.test/v1")
 
 
 @pytest.fixture
@@ -575,12 +575,14 @@ def test_unreadable_envelope_in_json_does_not_repair(script, nvidia):
     assert len(s.requests) == 1
 
 
+@pytest.mark.parametrize("key", ["", KEY])
 @pytest.mark.parametrize("base", ["ftp://llm.example.test/v1", "not a url", "http://[::1"])
-def test_invalid_base_url_is_http_naming_variable(monkeypatch, base):
+def test_invalid_base_url_is_http_naming_variable(monkeypatch, base, key):
     """A bad SF_LLM_BASE_URL fails before any network use, naming the variable."""
     monkeypatch.setattr(llm, "_transport", None)
     monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("SF_LLM_BASE_URL", base)
+    monkeypatch.setenv("SF_LLM_API_KEY", key)
     with pytest.raises(llm.LLMError) as ei:
         text()
     assert ei.value.kind == "http"
