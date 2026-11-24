@@ -1,0 +1,264 @@
+"""Evaluate the rules, GBDT and GNN anomaly models and write the results report."""
+
+import argparse
+import errno
+import os
+import platform
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from evaluation.rdl.leak_check import leak_ratios
+from evaluation.rdl.report import B0, B1, B2, render
+from rdl_engine import metrics
+from rdl_engine.data import (
+    DATA_DIR,
+    T1_TYPES,
+    WINDOWS,
+    DataFilesError,
+    load_data_snapshot,
+    load_labels,
+    load_tables,
+)
+from rdl_engine.dataset import Split, build_splits, check_splits
+from rdl_engine.gnn import GnnConfig
+from rdl_engine.rules import rule_score
+from rdl_engine.train import FittedModel, TrainConfig, fit_b1, fit_b2
+
+DEFAULT_SEEDS = (0, 1, 2, 3, 4)
+DEFAULT_OUT = Path(__file__).resolve().parent / "results.md"
+OPEN_START = "start of data"
+OUTPUT_ERROR = "The results file could not be written."
+OUTPUT_MISSING_FOLDER = "The output folder does not exist."
+OUTPUT_IS_FOLDER = "The output path is a folder."
+OUTPUT_DENIED = "The results file cannot be written: permission denied."
+
+
+@dataclass(frozen=True)
+class EvalConfig:
+    seeds: tuple[int, ...] = DEFAULT_SEEDS
+    gnn: GnnConfig = field(default_factory=GnnConfig)
+    bootstrap_samples: int = metrics.BOOTSTRAP_SAMPLES
+
+
+@dataclass(frozen=True)
+class EvalResults:
+    data_snapshot: int
+    windows: tuple[tuple[str, str, str], ...]
+    counts: dict[str, dict[str, int]]
+    seeds: tuple[int, ...]
+    metrics: dict[str, dict[str, tuple[float, float]]]
+    base_rate: float
+    ceiling: float
+    type_recall: dict[str, dict[str, float]]
+    type_ceiling: dict[str, float]
+    bootstrap_samples: int
+    bootstrap_diff: float
+    bootstrap_low: float
+    bootstrap_high: float
+    verdict: str
+    production: str
+    leak: dict[str, tuple[float, float] | None]
+    runtime: dict[str, float]
+    hardware: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Run:
+    val_ap: float
+    test_ap: float
+    test_auc: float
+    test_recall: float
+    type_recall: dict[str, float]
+    test_scores: np.ndarray
+
+
+def _timed(fn, *args):
+    start = time.perf_counter()
+    result = fn(*args)
+    return result, time.perf_counter() - start
+
+
+def _mean_sd(values: list[float]) -> tuple[float, float]:
+    sd = float(np.std(values, ddof=1)) if len(values) >= 2 else 0.0
+    return float(np.mean(values)), sd
+
+
+def _type_recall(weights: np.ndarray, column: np.ndarray) -> float:
+    total = float(column.sum())
+    return float((weights * column).sum() / total) if total > 0 else 0.0
+
+
+def _make_run(val: Split, test: Split, val_scores: np.ndarray, test_scores: np.ndarray) -> Run:
+    weights = metrics.alert_weights(test_scores, test.months)
+    per_type = {t: _type_recall(weights, test.types[t].to_numpy()) for t in T1_TYPES}
+    return Run(
+        val_ap=metrics.average_precision(val.y, val_scores),
+        test_ap=metrics.average_precision(test.y, test_scores),
+        test_auc=metrics.roc_auc(test.y, test_scores),
+        test_recall=metrics.budget_recall(test.y, test_scores, test.months),
+        type_recall=per_type,
+        test_scores=test_scores,
+    )
+
+
+def _run_b0(splits: dict[str, Split]) -> list[Run]:
+    val, test = splits["val"], splits["test"]
+    val_scores = rule_score(val.features)[val.target_pos]
+    test_scores = rule_score(test.features)[test.target_pos]
+    return [_make_run(val, test, val_scores, test_scores)]
+
+
+def _model_run(model: FittedModel, val: Split, test: Split) -> Run:
+    val_scores = model.predict(val)[val.target_pos]
+    return _make_run(val, test, val_scores, model.predict(test)[test.target_pos])
+
+
+def _run_b1(splits: dict[str, Split], seeds: tuple[int, ...]) -> list[Run]:
+    train, val, test = splits["train"], splits["val"], splits["test"]
+    return [_model_run(fit_b1(train, val, seed), val, test) for seed in seeds]
+
+
+def _run_b2(splits: dict[str, Split], config: EvalConfig) -> list[Run]:
+    train, val, test = splits["train"], splits["val"], splits["test"]
+    return [
+        _model_run(fit_b2(train, val, TrainConfig(gnn=config.gnn, seed=seed)), val, test)
+        for seed in config.seeds
+    ]
+
+
+def _summarize(runs: list[Run]) -> dict[str, tuple[float, float]]:
+    return {
+        "val_auprc": _mean_sd([r.val_ap for r in runs]),
+        "test_auprc": _mean_sd([r.test_ap for r in runs]),
+        "test_roc_auc": _mean_sd([r.test_auc for r in runs]),
+        "test_recall": _mean_sd([r.test_recall for r in runs]),
+    }
+
+
+def _mean_type_recall(runs: list[Run]) -> dict[str, float]:
+    return {t: float(np.mean([r.type_recall[t] for r in runs])) for t in T1_TYPES}
+
+
+def _counts(splits: dict[str, Split]) -> dict[str, dict[str, int]]:
+    counts = {}
+    for name, split in splits.items():
+        unpaid = split.snapshot.transactions["paid_on"].isna().to_numpy()[split.target_pos]
+        entry = {"targets": len(split.target_pos), "positives": int(split.y.sum())}
+        entry["unpaid"] = int(unpaid.sum())
+        entry.update({t: int(split.types[t].sum()) for t in T1_TYPES})
+        counts[name] = entry
+    return counts
+
+
+def _windows(splits: dict[str, Split]) -> tuple[tuple[str, str, str], ...]:
+    return tuple(
+        (w.name, OPEN_START if w.start is None else w.start.isoformat(), w.end.isoformat())
+        for w in WINDOWS
+        if w.name in splits
+    )
+
+
+def _hardware() -> dict[str, str]:
+    import sklearn
+    import torch
+    import torch_geometric
+
+    return {
+        "processor": platform.processor() or "unknown",
+        "cpu_count": str(os.cpu_count()),
+        "torch_threads": str(torch.get_num_threads()),
+        "torch": torch.__version__,
+        "torch_geometric": torch_geometric.__version__,
+        "scikit-learn": sklearn.__version__,
+    }
+
+
+def _production(summary: dict[str, dict[str, tuple[float, float]]]) -> str:
+    gbdt, gnn = summary[B1]["val_auprc"][0], summary[B2]["val_auprc"][0]
+    return B2 if gnn > gbdt else B1
+
+
+def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> EvalResults:
+    start = time.perf_counter()
+    tables, labels = load_tables(data_dir), load_labels(data_dir)
+    data_snapshot = load_data_snapshot(data_dir)
+    splits, t_splits = _timed(build_splits, tables, labels)
+    check_splits(splits)
+    b0, t_b0 = _timed(_run_b0, splits)
+    b1, t_b1 = _timed(_run_b1, splits, config.seeds)
+    b2, t_b2 = _timed(_run_b2, splits, config)
+    test = splits["test"]
+    boot, t_boot = _timed(
+        metrics.paired_bootstrap,
+        test.y, [r.test_scores for r in b1], [r.test_scores for r in b2], config.bootstrap_samples,
+    )  # fmt: skip
+    leak, t_leak = _timed(leak_ratios, tables.transactions, labels)
+    summary = {B0: _summarize(b0), B1: _summarize(b1), B2: _summarize(b2)}
+    runtime = {
+        "splits": t_splits, "b0": t_b0, "b1": t_b1, "b2": t_b2,
+        "bootstrap": t_boot, "leak_check": t_leak, "total": time.perf_counter() - start,
+    }  # fmt: skip
+    return EvalResults(
+        data_snapshot=data_snapshot,
+        windows=_windows(splits),
+        counts=_counts(splits),
+        seeds=config.seeds,
+        metrics=summary,
+        base_rate=float(test.y.mean()),
+        ceiling=metrics.budget_ceiling(test.y, test.months),
+        type_recall={
+            B0: _mean_type_recall(b0),
+            B1: _mean_type_recall(b1),
+            B2: _mean_type_recall(b2),
+        },
+        type_ceiling={
+            t: metrics.budget_ceiling(test.types[t].to_numpy(), test.months) for t in T1_TYPES
+        },
+        bootstrap_samples=config.bootstrap_samples,
+        bootstrap_diff=boot.diff,
+        bootstrap_low=boot.low,
+        bootstrap_high=boot.high,
+        verdict=metrics.verdict(boot),
+        production=_production(summary),
+        leak=leak,
+        runtime=runtime,
+        hardware=_hardware(),
+    )
+
+
+def _output_message(exc: OSError, out: Path) -> str:
+    code = exc.errno
+    denied = code in (errno.EACCES, errno.EPERM)
+    if code == errno.ENOENT:
+        return OUTPUT_MISSING_FOLDER
+    if code == errno.EISDIR or (denied and out.is_dir()):
+        return OUTPUT_IS_FOLDER
+    if denied:
+        return OUTPUT_DENIED
+    return OUTPUT_ERROR
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="evaluation.rdl.run", description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    args = parser.parse_args(argv)
+    try:
+        results = evaluate(args.data_dir, EvalConfig())
+    except DataFilesError as exc:
+        print(str(exc))
+        return 1
+    try:
+        args.out.write_text(render(results), encoding="utf-8", newline="\n")
+    except OSError as exc:
+        print(_output_message(exc, args.out))
+        return 1
+    print(f"Evaluation written to {args.out.name}; production model {results.production}.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
