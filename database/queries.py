@@ -156,15 +156,16 @@ def run_named(name: str, params: Mapping[str, object]) -> list[dict]:
         raise DatabaseUnavailableError("DATABASE_URL is not set.")
     try:
         conn = psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT_SECONDS, row_factory=dict_row)
-    except psycopg.Error as exc:
-        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from exc
+    except psycopg.Error:
+        # The driver's text can echo the connection string, password included.
+        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from None
     try:
         conn.read_only = True
         return _execute(conn, sql_text, values)
     except psycopg.errors.QueryCanceled as exc:
         raise QueryTimeoutError(TIMEOUT_MESSAGE) from exc
-    except psycopg.OperationalError as exc:
-        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from exc
+    except psycopg.OperationalError:
+        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from None
     except psycopg.Error as exc:
         raise QueryError("The database query failed.") from exc
     finally:

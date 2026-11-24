@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import os
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -25,6 +26,10 @@ CONNECT_TIMEOUT_SECONDS = 10.0
 READ_TIMEOUT_SECONDS = 60.0
 CHUNK_BYTES = 1 << 16
 USER_AGENT = "dataset-download"
+SETTINGS_LINE = (
+    "download: the proxy or TLS settings cannot be used; "
+    "check HTTPS_PROXY, HTTP_PROXY, ALL_PROXY and SSL_CERT_FILE."
+)
 
 
 class DownloadError(Exception):
@@ -39,10 +44,22 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _open_response(client: httpx.Client) -> httpx.Response:
+    """Send the request and return the streaming response (redirects followed)."""
+    try:
+        return client.send(client.build_request("GET", URL), stream=True)
+    except UnicodeError as err:
+        # A proxy or redirect host that cannot be encoded, such as "a..b", fails while
+        # connecting with an error httpx does not wrap.
+        raise DownloadError(
+            f"download: the request to huggingface.co failed ({type(err).__name__})."
+        ) from None
+
+
 def _fetch_to(client: httpx.Client, part: Path) -> str:
     """Stream URL into part; return the sha256 of what was written."""
     digest = hashlib.sha256()
-    with client.stream("GET", URL) as response:
+    with closing(_open_response(client)) as response:
         if response.status_code != httpx.codes.OK:
             raise DownloadError(f"download: Hugging Face answered HTTP {response.status_code}.")
         with part.open("wb") as handle:
@@ -50,6 +67,19 @@ def _fetch_to(client: httpx.Client, part: Path) -> str:
                 digest.update(chunk)
                 handle.write(chunk)
     return digest.hexdigest()
+
+
+def _open_client(transport: httpx.BaseTransport | None) -> httpx.Client:
+    """Build the client; httpx reads the proxy and CA bundle variables here."""
+    timeout = httpx.Timeout(READ_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
+    headers = {"User-Agent": USER_AGENT}
+    try:
+        return httpx.Client(
+            transport=transport, timeout=timeout, headers=headers, follow_redirects=True
+        )
+    except (ImportError, ValueError, OSError, httpx.InvalidURL):
+        # The variable values may hold proxy credentials, so the line never repeats them.
+        raise DownloadError(SETTINGS_LINE) from None
 
 
 def download(out: Path, transport: httpx.BaseTransport | None = None) -> str:
@@ -60,12 +90,8 @@ def download(out: Path, transport: httpx.BaseTransport | None = None) -> str:
         return f"download: {out} is already present and matches the pinned sha256."
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.name + ".part")
-    timeout = httpx.Timeout(READ_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
-    headers = {"User-Agent": USER_AGENT}
     try:
-        with httpx.Client(
-            transport=transport, timeout=timeout, headers=headers, follow_redirects=True
-        ) as client:
+        with _open_client(transport) as client:
             digest = _fetch_to(client, part)
         if digest != PINNED_SHA256:
             raise DownloadError(
@@ -99,6 +125,9 @@ def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = 
         return 1
     except httpx.TransportError as err:
         print(f"download: could not reach huggingface.co ({type(err).__name__}).")
+        return 1
+    except httpx.HTTPError as err:
+        print(f"download: the request to huggingface.co failed ({type(err).__name__}).")
         return 1
     except OSError as err:
         print(_os_error_line(args.out, err))

@@ -1,6 +1,7 @@
 """Unit tests of parameter validation and run_named against a fake connection."""
 
 import threading
+import traceback
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from database import queries
 WIDE = {"ticker": "AAPL", "start_date": None, "end_date": None, "limit": 5}
 FAKE_PASSWORD = "pw" + "-" + "hunter2"
 FAKE_URL = "postgresql://sf_reader:" + FAKE_PASSWORD + "@db.example.invalid:5432/sovereignfin"
+BAD_ESCAPE_PASSWORD = "pw" + "%zz" + "-hunter2"
 WAIT_LIMIT_SECONDS = 60
 TINY_LIMIT_SECONDS = 0.05
 NULLABLE = ("late_payments", "top_transactions", "anomaly_summary")
@@ -205,6 +207,26 @@ def test_other_database_errors_are_friendly(install, error, expected):
     with pytest.raises(expected) as info:
         queries.run_named("company_overview", {"ticker": "AAPL"})
     assert FAKE_PASSWORD not in str(info.value)
+    assert conn.events[-1] == "close"
+
+
+def test_connect_error_traceback_does_not_carry_the_password(monkeypatch):
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql://sf_reader:" + BAD_ESCAPE_PASSWORD + "@127.0.0.1:1/sovereignfin",
+    )
+    with pytest.raises(queries.DatabaseUnavailableError) as info:
+        queries.run_named("company_overview", {"ticker": "AAPL"})
+    text = "".join(traceback.format_exception(info.value))
+    assert BAD_ESCAPE_PASSWORD not in text
+    assert "hunter2" not in text
+
+
+def test_execute_error_traceback_does_not_carry_the_password(install):
+    conn = install(FakeConn(execute_error=psycopg.OperationalError("lost " + FAKE_URL)))
+    with pytest.raises(queries.DatabaseUnavailableError) as info:
+        queries.run_named("company_overview", {"ticker": "AAPL"})
+    assert FAKE_PASSWORD not in "".join(traceback.format_exception(info.value))
     assert conn.events[-1] == "close"
 
 

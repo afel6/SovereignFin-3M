@@ -10,20 +10,41 @@ PAYLOAD = b"fake parquet bytes"
 PAYLOAD_SHA = hashlib.sha256(PAYLOAD).hexdigest()
 REAL_PIN = "4b71e8cb8d0ce7a01eb117d3ef55afa994ab47571728ac8b2fa052e061d0a066"
 REVISION = "30e48b49ef40389cce6488b0bddef7d6f00f4c7a"
+ENV_SETTINGS_LINE = (
+    "download: the proxy or TLS settings cannot be used; "
+    "check HTTPS_PROXY, HTTP_PROXY, ALL_PROXY and SSL_CERT_FILE."
+)
+NETWORK_ENV_NAMES = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
 
 
 class Recorder:
     """Transport stand-in that answers with a fixed response and records requests."""
 
-    def __init__(self, status: int = 200, body: bytes = PAYLOAD, error: Exception | None = None):
+    def __init__(
+        self,
+        status: int = 200,
+        body: bytes = PAYLOAD,
+        error: Exception | None = None,
+        headers: dict[str, str] | None = None,
+    ):
         self.requests: list[httpx.Request] = []
         self._status, self._body, self._error = status, body, error
+        self._headers = headers
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self._error is not None:
             raise self._error
-        return httpx.Response(self._status, content=self._body)
+        return httpx.Response(
+            self._status, headers=self._headers, stream=httpx.ByteStream(self._body)
+        )
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -33,6 +54,19 @@ class Recorder:
 @pytest.fixture
 def pinned(monkeypatch):
     monkeypatch.setattr(download, "PINNED_SHA256", PAYLOAD_SHA)
+
+
+@pytest.fixture
+def clean_network_env(monkeypatch):
+    """Clear proxy and TLS variables and make any real request fail the test."""
+    for name in NETWORK_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+    def refuse(client, part):
+        raise AssertionError("a request was attempted")
+
+    monkeypatch.setattr(download, "_fetch_to", refuse)
 
 
 def run(out: Path, recorder: Recorder, capsys) -> tuple[int, list[str]]:
@@ -106,6 +140,49 @@ def test_network_errors_give_one_line(pinned, tmp_path, capsys, error):
     assert code == 1
     assert len(lines) == 1
     assert "Traceback" not in lines[0]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("HTTPS_PROXY", "socks5://127.0.0.1:9"),
+        ("HTTPS_PROXY", "ftp://127.0.0.1:9"),
+        ("HTTPS_PROXY", "http://127.0.0.1:abc"),
+        ("SSL_CERT_FILE", "{tmp}/missing-ca.pem"),
+    ],
+    ids=["socks-without-extra", "unknown-scheme", "bad-port", "missing-ca-file"],
+)
+def test_unusable_proxy_or_tls_settings_give_one_line(
+    clean_network_env, monkeypatch, tmp_path, capsys, name, value
+):
+    monkeypatch.setenv(name, value.format(tmp=tmp_path))
+    out = tmp_path / "f.parquet"
+    code = download.main(["--out", str(out)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out.splitlines() == [ENV_SETTINGS_LINE]
+    assert captured.err == ""
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("recorder", "name"),
+    [
+        (Recorder(status=302, headers={"Location": download.URL}), "TooManyRedirects"),
+        (
+            Recorder(headers={"Content-Encoding": "gzip"}, body=b"not gzip data"),
+            "DecodingError",
+        ),
+        # A proxy or redirect host such as "a..b" fails to encode while connecting.
+        (Recorder(error=UnicodeError("label empty or too long")), "UnicodeError"),
+    ],
+    ids=["redirect-loop", "undecodable-body", "unencodable-host-name"],
+)
+def test_other_request_failures_give_one_line(pinned, tmp_path, capsys, recorder, name):
+    code, lines = run(tmp_path / "f.parquet", recorder, capsys)
+    assert code == 1
+    assert lines == [f"download: the request to huggingface.co failed ({name})."]
     assert list(tmp_path.iterdir()) == []
 
 
