@@ -83,5 +83,15 @@ jobs:
         run: uv sync --locked --all-groups
       # >>> Database rebuild and dataset validator commands go here (rebuild from init.sql,
       # >>> load the synthetic CSVs, run the validator). Leave this marker in place.
+      # The dataset validator needs the downloaded 10-K file, so it runs locally (needs_data).
+      - name: Generate synthetic CSVs and rebuild the test database
+        env:
+          SF_OWNER_PASSWORD: ci-owner-throwaway    # disposable service container, not a secret
+          SF_READER_PASSWORD: ci-reader-throwaway  # disposable service container, not a secret
+        run: |
+          echo "SF_OWNER_PASSWORD=${SF_OWNER_PASSWORD}" >> "$GITHUB_ENV"
+          echo "SF_READER_PASSWORD=${SF_READER_PASSWORD}" >> "$GITHUB_ENV"
+          uv run --no-sync python -m data_pipeline.synth --out-dir data
+          uv run --no-sync python -m database.rebuild --database sovereignfin_test
       - name: Integration tests
         run: uv run --no-sync pytest -m integration
