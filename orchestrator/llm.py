@@ -68,6 +68,10 @@ TIMED_OUT = f"The LLM provider did not answer within {ATTEMPT_TIMEOUT_S:g} s."
 UNREADABLE_REPLY = "The LLM reply could not be read."
 SCHEMA_MISMATCH = "The LLM reply did not match the expected JSON schema."
 STUB_EXHAUSTED = "The stub LLM has no scripted reply left."
+CLIENT_SETUP_FAILED = (
+    "LLM request failed: the HTTP client could not be set up ({error}); check HTTPS_PROXY, "
+    "HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE and SSL_CERT_DIR."
+)
 
 JSON_INSTRUCTION = (
     "Reply with one JSON object and nothing else: no prose and no code fences. "
@@ -292,13 +296,9 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
     still arriving; closing the client then aborts the request.
     """
     started = _monotonic()
-    client: httpx.Client | None = None
+    client = _build_client(endpoint)
     worker = ThreadPoolExecutor(max_workers=1)
     try:
-        # Building the client reads TLS settings from the environment (SSL_CERT_FILE) and can fail.
-        # A keyed plain-http request goes to loopback only, so it skips any configured proxy.
-        mounts = {"http://": None} if endpoint.key else None
-        client = httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S, mounts=mounts)
         future = worker.submit(_exchange, client, endpoint, body)
         status, reply = future.result(timeout=ATTEMPT_TIMEOUT_S)
     except (FutureTimeout, httpx.TimeoutException):
@@ -312,12 +312,26 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
         message = f"Could not reach the LLM provider ({type(error).__name__})."
         raise LLMError("http", message) from None
     finally:
-        if client is not None:
-            client.close()
+        client.close()
         worker.shutdown(wait=False)
     if _monotonic() - started > ATTEMPT_TIMEOUT_S:
         raise LLMError("timeout", TIMED_OUT)
     return status, reply
+
+
+def _build_client(endpoint: _Endpoint) -> httpx.Client:
+    """Build the HTTP client; proxy and TLS settings read from the environment can make this fail.
+
+    Any failure becomes one line naming those variables, never their values (a proxy URL can hold
+    credentials).
+    """
+    # A keyed plain-http request goes to loopback only, so it skips any configured proxy.
+    mounts = {"http://": None} if endpoint.key else None
+    try:
+        return httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S, mounts=mounts)
+    except Exception as error:  # ImportError (SOCKS), ValueError (proxy scheme), OSError (TLS)
+        message = CLIENT_SETUP_FAILED.format(error=type(error).__name__)
+        raise LLMError("http", message) from None
 
 
 def _exchange(client: httpx.Client, endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
