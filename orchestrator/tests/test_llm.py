@@ -587,6 +587,16 @@ def test_invalid_base_url_is_http_naming_variable(monkeypatch, base):
     assert "SF_LLM_BASE_URL" in str(ei.value)
 
 
+def test_missing_ca_file_is_http_without_key(nvidia, monkeypatch, tmp_path):
+    """Fails if an OS error while building the client (missing SSL_CERT_FILE) escapes as a crash."""
+    monkeypatch.setattr(llm, "_transport", None)
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing-ca.pem"))
+    with pytest.raises(llm.LLMError) as ei:
+        text()
+    assert ei.value.kind == "http"
+    assert KEY not in str(ei.value)
+
+
 def test_non_ascii_key_is_http_naming_variable(script, monkeypatch):
     """A key that cannot go into a header fails with a friendly message and never shows the key."""
     bad = "nvapi" + "-" + "é" * 10

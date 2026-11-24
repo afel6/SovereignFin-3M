@@ -261,9 +261,11 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
     still arriving; closing the client then aborts the request.
     """
     started = _monotonic()
-    client = httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S)
+    client: httpx.Client | None = None
     worker = ThreadPoolExecutor(max_workers=1)
     try:
+        # Building the client reads TLS settings from the environment (SSL_CERT_FILE) and can fail.
+        client = httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S)
         future = worker.submit(_exchange, client, endpoint, body)
         status, reply = future.result(timeout=ATTEMPT_TIMEOUT_S)
     except (FutureTimeout, httpx.TimeoutException):
@@ -274,11 +276,12 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
     except UnicodeEncodeError:
         message = f"LLM request failed: {endpoint.key_variable} must hold ASCII characters only."
         raise LLMError("http", message) from None
-    except httpx.HTTPError as error:
+    except (httpx.HTTPError, OSError) as error:
         message = f"Could not reach the LLM provider ({type(error).__name__})."
         raise LLMError("http", message) from None
     finally:
-        client.close()
+        if client is not None:
+            client.close()
         worker.shutdown(wait=False)
     if _monotonic() - started > ATTEMPT_TIMEOUT_S:
         raise LLMError("timeout", TIMED_OUT)
