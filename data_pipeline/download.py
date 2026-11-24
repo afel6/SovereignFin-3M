@@ -24,7 +24,7 @@ DEFAULT_OUT = Path("data/raw/financial_qa_10k.parquet")
 CONNECT_TIMEOUT_SECONDS = 10.0
 READ_TIMEOUT_SECONDS = 60.0
 CHUNK_BYTES = 1 << 16
-USER_AGENT = "sovereignfin-download"
+USER_AGENT = "dataset-download"
 
 
 class DownloadError(Exception):

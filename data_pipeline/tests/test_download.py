@@ -140,7 +140,7 @@ def test_request_targets_pinned_file_without_personal_user_agent(pinned, tmp_pat
     assert "data/train-00000-of-00001.parquet" in url
     agent = request.headers["user-agent"]
     assert "@" not in agent
-    assert "sovereignfin" in agent.lower()
+    assert "sovereignfin" not in agent.lower()
 
 
 def test_pin_matches_documented_sha256():

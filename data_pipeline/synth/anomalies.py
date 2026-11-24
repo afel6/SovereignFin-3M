@@ -86,11 +86,10 @@ def _new_rows(src: pd.DataFrame, day, cents, **flags) -> pd.DataFrame:
 
 
 def large_amount_cents(rows: pd.DataFrame, n_companies: int) -> tuple[np.ndarray, np.ndarray]:
-    """Per company: 99th percentile and median amount, in integer cents."""
-    clean = rows[~rows[list(FLAGS)].any(axis=1)]
+    """Per company: 99th percentile and median of all its invoices so far, in integer cents."""
     p99 = np.zeros(n_companies + 1, dtype=np.int64)
     p50 = np.zeros(n_companies + 1, dtype=np.int64)
-    for cid, grp in clean.groupby("company_id", sort=True):
+    for cid, grp in rows.groupby("company_id", sort=True):
         arr = np.sort(grp["amount_cents"].to_numpy())
         n = len(arr)
         p99[cid] = arr[(c.LARGE_PERCENTILE * n + 99) // 100 - 1]

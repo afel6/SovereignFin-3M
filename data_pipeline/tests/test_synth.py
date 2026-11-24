@@ -23,7 +23,7 @@ from data_pipeline.synth.output import write_outputs
 EXPECTED_SHA256 = {
     "companies.csv": "104cdccb37f464dd456555e71ab20346d7ee4dd4dff9cdffe561e5c18cbe229c",
     "vendors.csv": "8c155e73dc12f5c1fe86a1a58c07259ad70ca9a32dcd5b883a8e0d1b0aac79a8",
-    "transactions.csv": "83643575513e2ec941ad51b9af0d7e7bb5e980b68885f1247867e7dd2b07ec6d",
+    "transactions.csv": "151a9d9766f64fa38dff825a80ec2357cffb2c402a755cac1dbeda65c15fdaa5",
     "labels/transaction_labels.csv": (
         "fb91cda8e4fea87b9c3823c5c8c8bdb5049603ecd29cc8263d226ebf4fa106dc"
     ),
@@ -293,8 +293,7 @@ def test_new_vendor_large_shape(synth):
     )
     days = (rows["invoice_date"] - rows["vendor_id"].map(onboarded)).dt.days
     assert days.between(0, 14).all()
-    injected = synth.labels.loc[~synth.labels["anomaly_type"].isin(NON_AMOUNT_TYPES), "txn_id"]
-    rest = tx[~tx["txn_id"].isin(injected)]
+    rest = tx[~tx["txn_id"].isin(set(rows["txn_id"]))]
     p99 = rest.groupby("company_id")["cents"].quantile(c.LARGE_PERCENTILE / 100)
     assert (rows["cents"] >= rows["company_id"].map(p99)).all()
     assert rows["paid_on"].notna().all()
