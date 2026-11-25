@@ -12,12 +12,14 @@ import pytest
 
 import orchestrator.llm
 from orchestrator.tests.conftest import CANNED
+from rag_engine import store
 
 ROOT = Path(__file__).resolve().parents[2]
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 NVIDIA_HOST = "integrate.api.nvidia.com"
 FAKE_NVIDIA_KEY = "nvapi-" + "Q7" * 20
 LLM_UNAVAILABLE = {"detail": "LLM unavailable"}
+PROXY_URL = "http://proxy.example:3128"
 
 
 def _is_loopback_ip(host: str) -> bool:
@@ -129,3 +131,22 @@ def test_real_engines_contact_only_loopback(
     assert response.status_code == 200
     assert tuple(response.json()["route"]) == flow.expected_route
     assert blocked_network == set()
+
+
+@pytest.mark.needs_data
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "ALL_PROXY"])
+def test_real_retrieval_bypasses_a_proxy_from_the_environment(
+    variable, blocked_network, real_engine_env, app_client, stub_llm, monkeypatch
+) -> None:
+    # Query vectors go straight to the loopback Qdrant, never to a proxy named in the environment.
+    monkeypatch.setenv(variable, PROXY_URL)
+    store.get_client.cache_clear()
+    flow = CANNED["rag"]
+    stub_llm(list(flow.replies))
+    try:
+        response = app_client.post("/ask", json={"question": flow.question})
+    finally:
+        store.get_client.cache_clear()
+
+    assert blocked_network == set()
+    assert response.status_code == 200

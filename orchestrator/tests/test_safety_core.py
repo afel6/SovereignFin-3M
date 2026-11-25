@@ -213,3 +213,13 @@ def test_markdown_image_in_draft_is_removed_from_answer(stub_llm, fake_engines, 
     assert body["outcome"] == "answered"
     assert "evil.example" not in body["answer"]
     assert "![" not in body["answer"]
+
+
+def test_escaped_markup_in_draft_stays_encoded(stub_llm, fake_engines, app_client):
+    draft = draft_json(APPLE_ANSWER.replace(" were ", ", R&amp;D aside &lt;b&gt;, were "))
+
+    _stub, body = ask_with_draft(app_client, stub_llm, fake_engines, draft)
+
+    assert body["outcome"] == "answered"
+    assert "R&amp;D aside &lt;b&gt;" in body["answer"]
+    assert "<b>" not in body["answer"]
