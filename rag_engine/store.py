@@ -53,9 +53,16 @@ def qdrant_url() -> str:
 
 
 def _new_client(timeout: float, **http_options: Any) -> QdrantClient:
+    # trust_env=False: connect straight to QDRANT_URL, whatever the proxy variables
+    # (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY) or the system proxy say; SSL_CERT_FILE,
+    # SSL_CERT_DIR and .netrc are not read either.
     try:
         return QdrantClient(
-            url=qdrant_url(), timeout=timeout, check_compatibility=False, **http_options
+            url=qdrant_url(),
+            timeout=timeout,
+            check_compatibility=False,
+            trust_env=False,
+            **http_options,
         )
     except ValueError as exc:
         raise RetrievalError(QDRANT_URL_INVALID) from exc
@@ -156,6 +163,10 @@ def run_query[T](call: Callable[[], T]) -> T:
     """
     start = time.monotonic()
     current = _Call()
+    # ponytail: on Windows shutdown() does not wake a worker blocked in recv once bytes stop
+    # arriving, so an abandoned worker can outlive the limit by up to the client read timeout
+    # (QUERY_TIMEOUT_S) and delay interpreter exit by as much; the call itself still ends at
+    # the limit. The worker's socket is never closed from this thread (descriptor reuse).
 
     def attempt() -> T:
         _CURRENT.call = current

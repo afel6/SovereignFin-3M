@@ -133,3 +133,15 @@ def block_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", guarded)
     return refused
+
+
+@pytest.fixture
+def use_qdrant_url(monkeypatch):
+    """Return use(url): point QDRANT_URL at url with a fresh query client; clear the cache after."""
+
+    def use(url: str) -> None:
+        monkeypatch.setenv("QDRANT_URL", url)
+        store.get_client.cache_clear()
+
+    yield use
+    store.get_client.cache_clear()

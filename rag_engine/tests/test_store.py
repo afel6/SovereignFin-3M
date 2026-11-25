@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -17,6 +18,17 @@ SHORT_LIMIT_S = 0.5
 STUCK_CALLS = 4
 TRICKLE_LENGTH = 1_000_000
 HEALTHY_BODY = b'{"result": [], "status": "ok", "time": 0.0}'
+PROXY_NAMES = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
+PROXY_VARIABLES = tuple(name for name in PROXY_NAMES if name.upper() != "NO_PROXY")
 
 
 class FailingClient:
@@ -59,11 +71,20 @@ def _fixed_handler(body: bytes, content_type: str):
     return Fixed
 
 
-def _trickle_handler(stop: threading.Event, hung_up: threading.Semaphore, part: str):
-    """Answer one byte every TRICKLE_GAP_S, in the headers or in the body, until hung up."""
+def _trickle_handler(
+    healthy: threading.Event,
+    hung_up: threading.Semaphore,
+    arrived: threading.Semaphore,
+    part: str,
+):
+    """Trickle a byte every TRICKLE_GAP_S, in headers or body, until hung up or healthy."""
 
     class Trickle(_QuietHandler):
         def answer(self):
+            arrived.release()
+            if healthy.is_set():
+                _fixed_handler(HEALTHY_BODY, "application/json").answer(self)
+                return
             if part == "headers":
                 self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Pad: ")
             else:
@@ -72,16 +93,33 @@ def _trickle_handler(stop: threading.Event, hung_up: threading.Semaphore, part: 
                 self.send_header("Content-Length", str(TRICKLE_LENGTH))
                 self.end_headers()
             self.wfile.flush()
-            while not stop.is_set():
+            while not healthy.is_set():
                 try:
                     self.wfile.write(b" ")
                     self.wfile.flush()
                 except OSError:
                     hung_up.release()
                     return
-                stop.wait(TRICKLE_GAP_S)
+                healthy.wait(TRICKLE_GAP_S)
 
     return Trickle
+
+
+def _counting_handler(seen: list):
+    """Record the address of every connection and let the server close it."""
+
+    class Counting(BaseHTTPRequestHandler):
+        def handle(self):
+            seen.append(self.client_address)
+
+    return Counting
+
+
+@pytest.fixture
+def no_proxy_settings(monkeypatch):
+    """Remove every proxy variable (both cases, NO_PROXY included) before a test sets one."""
+    for name in PROXY_NAMES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @contextlib.contextmanager
@@ -108,46 +146,125 @@ def _serving(handler, stop: threading.Event | None = None):
         (b"\xff\x80 not utf-8", "application/json"),
     ],
 )
-def test_unparseable_ok_reply_becomes_qdrant_down(monkeypatch, body, content_type):
+def test_unparseable_ok_reply_becomes_qdrant_down(use_qdrant_url, body, content_type):
     """Catches a 200 reply that is not JSON leaking a decode error instead of QDRANT_DOWN."""
     with _serving(_fixed_handler(body, content_type)) as url:
-        monkeypatch.setenv("QDRANT_URL", url)
-        store.get_client.cache_clear()
-        try:
-            with pytest.raises(store.RetrievalError) as err:
-                _run(store.get_client())
-        finally:
-            store.get_client.cache_clear()
+        use_qdrant_url(url)
+        with pytest.raises(store.RetrievalError) as err:
+            _run(store.get_client())
     assert str(err.value) == store.QDRANT_DOWN
 
 
 @pytest.mark.parametrize("part", ["headers", "body"])
-def test_timed_out_calls_end_their_requests(monkeypatch, part):
+def test_timed_out_calls_end_their_requests(monkeypatch, use_qdrant_url, part):
     """Catches a time limit that leaves a request running while bytes keep arriving."""
-    stop = threading.Event()
+    healthy = threading.Event()
     hung_up = threading.Semaphore(0)
-    original_limit = store.QUERY_TIMEOUT_S
-    try:
-        with (
-            _serving(_trickle_handler(stop, hung_up, part), stop) as slow_url,
-            _serving(_fixed_handler(HEALTHY_BODY, "application/json")) as healthy_url,
-        ):
-            monkeypatch.setattr(store, "QUERY_TIMEOUT_S", SHORT_LIMIT_S)
-            monkeypatch.setenv("QDRANT_URL", slow_url)
-            store.get_client.cache_clear()
-            stuck_client = store.get_client()
+    arrived = threading.Semaphore(0)
+    with _serving(_trickle_handler(healthy, hung_up, arrived, part), healthy) as url:
+        use_qdrant_url(url)
+        client = store.get_client()
+        with monkeypatch.context() as limit:
+            limit.setattr(store, "QUERY_TIMEOUT_S", SHORT_LIMIT_S)
             for _ in range(STUCK_CALLS):
                 with pytest.raises(store.RetrievalError) as err:
-                    _run(stuck_client)
+                    _run(client)
                 assert str(err.value) == store.QDRANT_TIMEOUT
-            monkeypatch.setattr(store, "QUERY_TIMEOUT_S", original_limit)
-            monkeypatch.setenv("QDRANT_URL", healthy_url)
-            store.get_client.cache_clear()
-            assert _run(store.get_client()) == []
-            for _ in range(STUCK_CALLS):
-                assert hung_up.acquire(timeout=HANG_GUARD_S)
-    finally:
-        store.get_client.cache_clear()
+        assert arrived.acquire(timeout=HANG_GUARD_S)
+        count = 1
+        while arrived.acquire(blocking=False):
+            count += 1
+        for _ in range(count):
+            assert hung_up.acquire(timeout=HANG_GUARD_S)
+        healthy.set()
+        assert store.get_client() is client
+        assert _run(client) == []
+
+
+class _SocketStream:
+    def __init__(self, sock: socket.socket) -> None:
+        self.sock = sock
+
+    def get_extra_info(self, name: str) -> socket.socket:
+        assert name == "socket"
+        return self.sock
+
+
+@pytest.mark.parametrize("event", store.SOCKET_EVENTS)
+@pytest.mark.parametrize("end_first", [True, False], ids=["end-before-trace", "trace-before-end"])
+def test_call_shuts_sockets_in_either_order(event: str, end_first: bool):
+    """Catches a call that leaves a socket open when it ends before or after the socket arrives."""
+    a, b = socket.socketpair()
+    with a, b:
+        call = store._Call()
+        if end_first:
+            call.end()
+            call.trace(event, {"return_value": _SocketStream(a)})
+        else:
+            call.trace(event, {"return_value": _SocketStream(a)})
+            call.end()
+        b.settimeout(HANG_GUARD_S)
+        assert b.recv(1) == b""
+
+
+def _query_with(client_name: str) -> list:
+    client = getattr(store, client_name)()
+    with contextlib.closing(client):
+        return _run(client)
+
+
+@pytest.mark.parametrize("client_name", ["get_client", "build_client"])
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"])
+def test_qdrant_calls_skip_proxy_settings(
+    monkeypatch, no_proxy_settings, use_qdrant_url, variable, client_name
+):
+    """Catches a Qdrant client that sends its request to the proxy named in the environment."""
+    seen: list = []
+    with (
+        _serving(_counting_handler(seen)) as proxy_url,
+        _serving(_fixed_handler(HEALTHY_BODY, "application/json")) as url,
+    ):
+        monkeypatch.setenv(variable, proxy_url)
+        use_qdrant_url(url)
+        assert _query_with(client_name) == []
+    assert seen == []
+
+
+@pytest.mark.parametrize("variable", ["HTTPS_PROXY", "https_proxy"])
+def test_https_qdrant_calls_skip_proxy_settings(
+    monkeypatch, no_proxy_settings, use_qdrant_url, variable
+):
+    """Catches an https Qdrant client that tunnels through the proxy named in the environment."""
+    proxy_seen: list = []
+    target_seen: list = []
+    with (
+        _serving(_counting_handler(proxy_seen)) as proxy_url,
+        _serving(_counting_handler(target_seen)) as target_url,
+    ):
+        monkeypatch.setenv(variable, proxy_url)
+        use_qdrant_url(target_url.replace("http://", "https://"))
+        with pytest.raises(store.RetrievalError):
+            _run(store.get_client())
+    assert proxy_seen == []
+    assert target_seen
+
+
+@pytest.mark.parametrize("client_name", ["get_client", "build_client"])
+@pytest.mark.parametrize("variable", PROXY_VARIABLES)
+@pytest.mark.parametrize("scheme", ["socks5", "ftp"])
+def test_unusable_proxy_settings_change_nothing(
+    monkeypatch, no_proxy_settings, use_qdrant_url, scheme, variable, client_name
+):
+    """Catches a socks5 or ftp proxy value that breaks client construction or diverts requests."""
+    seen: list = []
+    with (
+        _serving(_counting_handler(seen)) as proxy_url,
+        _serving(_fixed_handler(HEALTHY_BODY, "application/json")) as url,
+    ):
+        monkeypatch.setenv(variable, proxy_url.replace("http://", f"{scheme}://"))
+        use_qdrant_url(url)
+        assert _query_with(client_name) == []
+    assert seen == []
 
 
 @pytest.mark.parametrize(

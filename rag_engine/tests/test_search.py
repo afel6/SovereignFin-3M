@@ -192,28 +192,20 @@ def test_point_without_payload_becomes_empty_passage():
     assert (passage.context_id, passage.ticker, passage.row_ids, passage.score) == ("", "", [], 0.5)
 
 
-def test_malformed_qdrant_url_is_one_friendly_error(monkeypatch, fake_embedder):
+def test_malformed_qdrant_url_is_one_friendly_error(use_qdrant_url, fake_embedder):
     """Catches a ValueError from the client escaping search, or the URL leaking."""
-    monkeypatch.setenv("QDRANT_URL", "ftp://x")
-    store.get_client.cache_clear()
-    try:
-        with pytest.raises(store.RetrievalError) as err:
-            api.search("revenue words", k=3)
-    finally:
-        store.get_client.cache_clear()
+    use_qdrant_url("ftp://x")
+    with pytest.raises(store.RetrievalError) as err:
+        api.search("revenue words", k=3)
     assert str(err.value) == store.QDRANT_URL_INVALID
     assert "ftp" not in str(err.value)
 
 
-def test_unbuildable_qdrant_url_is_one_friendly_error(monkeypatch, fake_embedder, block_network):
+def test_unbuildable_qdrant_url_is_one_friendly_error(use_qdrant_url, fake_embedder, block_network):
     """Catches httpx.InvalidURL escaping search, or a connection attempt."""
-    monkeypatch.setenv("QDRANT_URL", BAD_HOST_URL)
-    store.get_client.cache_clear()
-    try:
-        with pytest.raises(store.RetrievalError) as err:
-            api.search("revenue words", k=3)
-    finally:
-        store.get_client.cache_clear()
+    use_qdrant_url(BAD_HOST_URL)
+    with pytest.raises(store.RetrievalError) as err:
+        api.search("revenue words", k=3)
     assert str(err.value) == store.QDRANT_URL_INVALID
     assert block_network == []
 
