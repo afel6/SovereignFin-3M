@@ -3,6 +3,10 @@ the evidence text it cites.
 
 The checker is conservative. A token it cannot parse, or cannot find in the evidence, is
 reported as unsupported, so an answer is only accepted when every number in it is traceable.
+Every text is read in its NFKC form without format characters, so superscript, circled or
+full-width digits count as digits; Roman numeral characters stay as written and count as
+numerals. Number words count as a figure when they hold a scale word (hundred, thousand,
+million, billion, trillion, dozen) or when two or more stand together ("ninety-nine").
 All value arithmetic uses Decimal.
 """
 
@@ -10,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -29,6 +34,10 @@ YEAR_DIGITS = 4
 
 UNIT_PERCENT = "%"
 UNIT_TIMES = "x"
+CURRENCY_SIGNS = "$€£¥"
+FORMAT_CATEGORY = "Cf"
+ASCII_DIGITS = frozenset("0123456789")
+MIN_RUN_WORDS = 2  # a run of plain number words this long reads as a figure
 
 # Scale words and suffixes, keyed by their casefolded singular form.
 _SCALE_WORDS: dict[str, Decimal] = {
@@ -55,6 +64,21 @@ _MONTH_RE = (
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 )
 
+# NFKC turns the Roman numeral characters into plain letters ("Ⅿ" -> "M"), so they stay as written.
+_ROMAN_NUMERALS_RE = re.compile("([Ⅰ-ⅿ]+)")
+_SMALL_NUMBER_WORDS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
+    "ninety"
+).split()
+_MAGNITUDE_WORDS = frozenset({"hundred", "thousand", "million", "billion", "trillion", "dozen"})
+_NUMBER_WORD = "(?:" + "|".join([*_SMALL_NUMBER_WORDS, *_MAGNITUDE_WORDS]) + ")(?![a-z])"
+_NUMBER_WORD_RE = re.compile(_NUMBER_WORD, re.IGNORECASE)
+# A run of number words joined by spaces or hyphens; "900-billion" stays one hyphen-joined label.
+_WORD_RUN_RE = re.compile(
+    rf"(?<!\w)(?<!\d-){_NUMBER_WORD}(?:(?:\s+|-){_NUMBER_WORD})*", re.IGNORECASE
+)
+
 _CITATION_RE = re.compile(r"\[E\d+\]")
 _EXEMPT_RE = re.compile(
     r"\b(?:10-K|10-Q|8-K)\b"
@@ -74,9 +98,11 @@ _DATE_PATTERNS = (
         re.IGNORECASE,
     ),
 )
+# A digit run glued to a fraction slash ("1⁄2", the NFKC form of "½") or to "&" and a word
+# ("M&A") is not a number.
 _NUMBER_RE = re.compile(
     r"""
-    (?<![\w.])(?<!\w-)
+    (?<![\w.\u2044])(?<!\w-)
     (?P<open>\()?
     (?P<cur>[$€£¥]\ ?)?
     (?P<digits>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)
@@ -85,13 +111,12 @@ _NUMBER_RE = re.compile(
         |\ ?[KkMBx]
     )?
     (?(open)\))
-    (?!\w|[.,]\d|-\w)
+    (?!\w|[.,]\d|-\w|&\w|\u2044)
     """,
     re.VERBOSE,
 )
 _DECLARED_RE = re.compile(r"\bin\s+(thousands|millions|billions)\b")
 _LABEL_STRIP = ".,;:!?()[]{}\"'‘’“”"
-_DIGIT_RE = re.compile(r"\d")
 _DIGIT_RUN_RE = re.compile(r"\d+")
 _CURRENCY_OR_PERCENT_RE = re.compile(r"[$€£¥%]")
 _FIGURE_LABEL_RE = re.compile(
@@ -112,6 +137,7 @@ class Number:
     sig_digits: int
     unit: str
     is_year: bool
+    currency: bool
 
 
 @dataclass(frozen=True)
@@ -125,7 +151,7 @@ class DateToken:
 
 @dataclass(frozen=True)
 class Tokens:
-    """Everything digit-bearing found in a text."""
+    """The numbers, dates, number-word runs and other numeral-bearing labels of a text."""
 
     numbers: tuple[Number, ...]
     dates: tuple[DateToken, ...]
@@ -196,6 +222,7 @@ def _number(match: re.Match[str]) -> Number:
         sig_digits=_sig_digits(clean),
         unit=unit,
         is_year=is_year,
+        currency=match["cur"] is not None,
     )
 
 
@@ -209,25 +236,57 @@ def _take_numbers(text: str) -> tuple[list[Number], str]:
     return found, _NUMBER_RE.sub(repl, text)
 
 
+def _is_word_figure(run: str) -> bool:
+    words = [w.casefold() for w in _NUMBER_WORD_RE.findall(run)]
+    return len(words) >= MIN_RUN_WORDS or any(w in _MAGNITUDE_WORDS for w in words)
+
+
+def _take_word_runs(text: str) -> tuple[list[str], str]:
+    found: list[str] = []
+
+    def repl(match: re.Match[str]) -> str:
+        if not _is_word_figure(match.group(0)):
+            return match.group(0)
+        found.append(match.group(0))
+        return _blank(match)
+
+    return found, _WORD_RUN_RE.sub(repl, text)
+
+
 def _labels(text: str) -> tuple[str, ...]:
     tokens = (word.strip(_LABEL_STRIP) for word in text.split())
-    return tuple(t for t in tokens if _DIGIT_RE.search(t))
+    return tuple(t for t in tokens if any(c.isnumeric() for c in t))
+
+
+@lru_cache(maxsize=512)
+def fold(text: str) -> str:
+    """Return the text as the checks read it: NFKC, without format characters.
+
+    Roman numeral characters stay as written, so they remain numerals.
+    """
+    kept = "".join(c for c in text if unicodedata.category(c) != FORMAT_CATEGORY)
+    parts = _ROMAN_NUMERALS_RE.split(kept)
+    return "".join(p if i % 2 else unicodedata.normalize("NFKC", p) for i, p in enumerate(parts))
 
 
 @lru_cache(maxsize=512)
 def extract(text: str) -> Tokens:
-    """Find the numbers, dates and other digit-bearing labels in a text."""
-    work = _CITATION_RE.sub(_blank, text)
+    """Find the numbers, dates, number-word runs and other numeral-bearing labels in a text.
+
+    Positions are offsets in fold(text).
+    """
+    work = _CITATION_RE.sub(_blank, fold(text))
     work = _EXEMPT_RE.sub(_blank, work)
     dates, work = _take_dates(work)
     numbers, work = _take_numbers(work)
-    return Tokens(tuple(numbers), tuple(dates), _labels(work))
+    runs, work = _take_word_runs(work)
+    return Tokens(tuple(numbers), tuple(dates), (*runs, *_labels(work)))
 
 
 @lru_cache(maxsize=512)
 def declared_scale(text: str) -> Decimal | None:
     """Return the scale a table declares ("in millions"), or None."""
-    found = _DECLARED_RE.search(text.casefold())
+    found = _DECLARED_RE.search(fold(text).casefold())
     return _DECLARED_SCALES[found.group(1)] if found else None
 
 
@@ -235,15 +294,28 @@ def _tolerance(n: Number) -> Decimal:
     return TOLERANCE_FACTOR * Decimal(10) ** (-n.decimals) * n.scale
 
 
+def _is_amount(n: Number) -> bool:
+    return n.currency or n.explicit_scale
+
+
 def matches(n: Number, m: Number, declared: Decimal | None) -> bool:
-    """Tell whether figure n of a sentence is backed by figure m of the evidence."""
+    """Tell whether figure n of a sentence is backed by figure m of the evidence.
+
+    An evidence year backs no figure here (years are matched as years), and a percent never
+    backs an amount with a currency sign or a scale, nor the reverse.
+    """
     target = n.value * n.scale
     if n.unit == UNIT_TIMES or m.unit == UNIT_TIMES:
         return n.unit == m.unit and target == m.value * m.scale
+    if m.is_year:
+        return False
+    percent = UNIT_PERCENT in (n.unit, m.unit)
+    if (m.unit == UNIT_PERCENT and _is_amount(n)) or (n.unit == UNIT_PERCENT and _is_amount(m)):
+        return False
     if m.explicit_scale:
         m_scales = {m.scale}
     else:
-        m_scales = {ONE} if declared is None else {ONE, declared}
+        m_scales = {ONE} if declared is None or percent else {ONE, declared}
     for scale in m_scales:
         evidence_value = m.value * scale
         if n.sig_digits < MIN_TOLERANCE_SIG_DIGITS:
@@ -260,6 +332,16 @@ class _Evidence:
     plain: str  # casefolded text with form, item, note and rule references blanked
     tokens: Tokens
     declared: Decimal | None
+
+
+def _evidence(text: str) -> _Evidence:
+    folded = fold(text)
+    return _Evidence(
+        folded.casefold(),
+        _EXEMPT_RE.sub(_blank, folded).casefold(),
+        extract(text),
+        declared_scale(text),
+    )
 
 
 def has_year(year: int | str, text: str) -> bool:
@@ -279,6 +361,8 @@ def _verbatim(token: str, folded: str) -> bool:
 def _figure_shaped(label: str) -> bool:
     """Tell whether a label reads like an amount ("$900b", "900-billion", "50%", "900-950")."""
     if _CURRENCY_OR_PERCENT_RE.search(label):
+        return True
+    if any(c.isnumeric() and c not in ASCII_DIGITS for c in label):
         return True
     if _FIGURE_LABEL_RE.fullmatch(label.casefold()) is not None:
         return True
@@ -308,6 +392,9 @@ def _date_supported(d: DateToken, evidence: Sequence[_Evidence]) -> bool:
 
 def _label_supported(label: str, evidence: Sequence[_Evidence], question: str) -> bool:
     folded = label.casefold()
+    if _WORD_RUN_RE.fullmatch(label):
+        # The whole run must be an evidence run: "four hundred" is not "four hundred thousand".
+        return any(folded == other.casefold() for e in evidence for other in e.tokens.labels)
     if not _figure_shaped(label) and _verbatim(folded, question.casefold()):
         return True
     return any(_verbatim(folded, e.plain) for e in evidence)
@@ -316,18 +403,13 @@ def _label_supported(label: str, evidence: Sequence[_Evidence], question: str) -
 def unsupported(sentence: str, evidence_texts: Sequence[str], question: str) -> list[str]:
     """List the tokens of a sentence that no cited evidence text backs, in text order.
 
-    An empty list means every number, date and label in the sentence is supported.
+    An empty list means every number, date and label in the sentence is supported. All three
+    texts are read in their folded form, and tokens are reported as they stand there.
     """
+    sentence = fold(sentence)
+    question = fold(question)
     tokens = extract(sentence)
-    evidence = [
-        _Evidence(
-            t.casefold(),
-            _EXEMPT_RE.sub(_blank, t).casefold(),
-            extract(t),
-            declared_scale(t),
-        )
-        for t in evidence_texts
-    ]
+    evidence = [_evidence(t) for t in evidence_texts]
     bad: list[tuple[int, str]] = []
     bad.extend(
         (n.start, n.raw) for n in tokens.numbers if not _number_supported(n, evidence, question)

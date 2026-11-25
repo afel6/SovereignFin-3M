@@ -10,7 +10,7 @@ import atlas_kv.api
 import orchestrator.llm
 import orchestrator.safety
 from database import queries
-from orchestrator import graph, messages
+from orchestrator import graph, messages, routing
 from orchestrator.api_contract import AskRequest
 from orchestrator.llm import LLMError
 from orchestrator.tests.conftest import (
@@ -385,6 +385,110 @@ def test_anomaly_year_fetches_200_and_filters(memory_graphs, stub_llm, fake_engi
     response = ask(memory_graphs, "Show the top anomalies for Tesla in 2023")
     assert fake_engines.calls == [("top_anomalies", ("TSLA", 200), {})]
     assert [c.id for c in response.citations] == [hit.transaction_id for hit in TESLA_HITS]
+
+
+def year_hits(*years):
+    """Anomaly hits with unique ids, one per given invoice year, in order."""
+    return [
+        TESLA_HITS[0].model_copy(
+            update={"transaction_id": str(70000 + i), "invoice_date": date(year, 5, 1)}
+        )
+        for i, year in enumerate(years)
+    ]
+
+
+FULL = routing.YEAR_FILTER_FETCH
+ALL_ANOMALY_Q = "Which transactions looked suspicious in 2023?"
+ALL_ANOMALY_PLAN = plan_json(routes=["anomaly"])
+
+
+@pytest.mark.parametrize(
+    ("question", "replies", "ticker"),
+    [
+        (ALL_ANOMALY_Q, [ALL_ANOMALY_PLAN], None),
+        ("Show the top anomalies for Tesla in 2023", list(CANNED["anomaly"].replies), "TSLA"),
+    ],
+    ids=["all_companies", "one_company"],
+)
+def test_full_anomaly_fetch_without_year_hits_is_not_found(
+    question, replies, ticker, memory_graphs, stub_llm, fake_engines
+):
+    """Catches an empty-score item cited after a full fetch, where more hits may exist."""
+    fake_engines.returns["top_anomalies"] = year_hits(*[2022] * FULL)
+    stub = stub_llm(replies)
+    response = ask(memory_graphs, question)
+    assert fake_engines.calls == [("top_anomalies", (ticker, FULL), {})]
+    assert (response.outcome, response.answer) == ("not_found", messages.NOT_FOUND)
+    assert "No stored anomaly scores" not in response.answer
+    assert messages.W_ANOMALY_TRUNCATED in response.warnings
+    assert len(stub.calls) == 1
+
+
+def test_short_anomaly_fetch_without_year_hits_cites_empty_item(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Catches a short fetch (every stored hit read) not answered with the empty item."""
+    fake_engines.returns["top_anomalies"] = year_hits(*[2022] * (FULL - 1))
+    stub_llm([ALL_ANOMALY_PLAN])
+    response = ask(memory_graphs, ALL_ANOMALY_Q)
+    assert response.outcome == "answered"
+    assert [c.id for c in response.citations] == ["anomaly:all:empty"]
+    assert "No stored anomaly scores for all companies with invoices in 2023" in response.answer
+    assert messages.W_ANOMALY_TRUNCATED not in response.warnings
+
+
+def test_truncated_fetch_of_one_company_warns_beside_the_other_companys_hits(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Catches a full fetch with no year hit dropped silently or cited as an empty score."""
+    other = year_hits(2023, 2023)
+
+    def top_anomalies(ticker, k):
+        return year_hits(*[2022] * FULL) if ticker == "AAPL" else other
+
+    fake_engines.returns["top_anomalies"] = top_anomalies
+    stub_llm([ALL_ANOMALY_PLAN])
+    response = ask(memory_graphs, "Show the top anomalies for Apple and Tesla in 2023")
+    ids = [c.id for c in response.citations]
+    assert response.outcome == "answered"
+    assert ids == [hit.transaction_id for hit in other]
+    assert not any(i.endswith(":empty") for i in ids)
+    assert messages.W_ANOMALY_TRUNCATED in response.warnings
+
+
+def test_full_anomaly_fetch_with_year_hits_cites_them_only(memory_graphs, stub_llm, fake_engines):
+    """Catches an empty-score citation beside real hits, or hits cited out of fetch order."""
+    years = [2022] * FULL
+    for position in (5, 50, 150):
+        years[position] = 2023
+    hits = year_hits(*years)
+    fake_engines.returns["top_anomalies"] = hits
+    stub_llm([ALL_ANOMALY_PLAN])
+    response = ask(memory_graphs, ALL_ANOMALY_Q)
+    ids = [c.id for c in response.citations]
+    assert response.outcome == "answered"
+    assert ids == [hits[i].transaction_id for i in (5, 50, 150)]
+    assert not any(i.endswith(":empty") for i in ids)
+
+
+def test_amount_is_not_an_out_of_corpus_year(memory_graphs, stub_llm, fake_engines):
+    """Catches a dollar amount such as $2050 million read as a year the filings do not cover."""
+    flow = CANNED["rag"]
+    fake_engines.returns.update(flow.returns)
+    stub_llm(list(flow.replies))
+    response = ask(memory_graphs, "Were Apple's total net sales in 2023 above $2050 million?")
+    assert response.outcome == "answered"
+    assert messages.W_OUT_OF_CORPUS_YEAR not in response.warnings
+
+
+def test_two_digit_year_outside_corpus_is_not_found(memory_graphs, stub_llm, fake_engines):
+    """Catches a two-digit year such as '19 that skips the year check and goes on to a draft."""
+    fake_engines.returns["search"] = [APPLE_PASSAGE]
+    stub = stub_llm([CANNED["rag"].replies[0]])
+    response = ask(memory_graphs, "What were Apple's total net sales in '19?")
+    assert (response.outcome, response.answer) == ("not_found", messages.YEAR_NOT_COVERED)
+    assert messages.W_OUT_OF_CORPUS_YEAR in response.warnings
+    assert len(stub.calls) == 1
 
 
 def test_busy_thread_times_out(memory_graphs, stub_llm, fake_engines):

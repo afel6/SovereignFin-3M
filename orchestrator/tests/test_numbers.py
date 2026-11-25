@@ -9,6 +9,10 @@ from orchestrator import numbers
 
 D = Decimal
 MILLION = D(10) ** 6
+RD = (
+    "Research and development expense (in millions): 2023 29,915; 2022 26,251. "
+    "R&D grew 14% in 2023."
+)
 
 
 def _one(text: str) -> numbers.Number:
@@ -101,6 +105,12 @@ def test_scale_words_and_suffixes(text, scale, unit):
     """Scale words and suffixes set the multiplier or the unit of the number."""
     n = _one(text)
     assert (n.value, n.scale, n.unit) == (D(5), scale, unit)
+
+
+def test_single_letter_suffix_glued_to_ampersand_word_is_not_a_scale():
+    """The M of "M&A" is no scale suffix: 2019 stays a year and M&A is a word."""
+    n = _one("Apple's 2019 M&A deals")
+    assert (n.is_year, n.value) == (True, D(2019))
 
 
 def test_spaced_single_letter_is_a_scale():
@@ -253,6 +263,31 @@ def test_matches_percent_vs_plain_not_compared():
     assert numbers.matches(_one("36%"), _one("36"), None) is True
 
 
+def test_matches_percent_ignores_declared_scale():
+    """A percent compares at scale 1, so a declared table scale never changes it."""
+    assert numbers.matches(_one("36%"), _one("36"), MILLION) is True
+
+
+@pytest.mark.parametrize(
+    "a,b,scale",
+    [
+        ("$2,023 million", "2023", MILLION),
+        ("$14 million", "14%", MILLION),
+        ("14,000,000", "14%", MILLION),
+        ("14%", "$14 million", None),
+    ],
+    ids=[
+        "year_cell_backs_amount",
+        "percent_cell_backs_currency_amount",
+        "percent_cell_backs_scaled_plain_amount",
+        "currency_cell_backs_percent",
+    ],
+)
+def test_matches_year_and_percent_cells_back_only_their_own_kind(a, b, scale):
+    """A year backs only a year and a percent only a percent, with no currency or scale."""
+    assert numbers.matches(_one(a), _one(b), scale) is False
+
+
 # --- unsupported: accepted pairs --------------------------------------------------
 
 ACCEPT = [
@@ -275,6 +310,21 @@ ACCEPT = [
     ("Note 12", "", "", "treats_note_as_number"),
     ("Rule 10b5-1", "", "", "treats_rule_as_number"),
     ("[E1]", "", "", "treats_citation_marker_as_number"),
+    ("$29,915 million", RD, "", "rejects_amount_in_declared_scale_table"),
+    ("$29.9 billion", RD, "", "rejects_rounded_amount_in_declared_scale_table"),
+    ("14%", RD, "", "rejects_percent_next_to_scaled_table"),
+    ("2023", RD, "", "rejects_year_backed_by_year_cell"),
+    (
+        "four hundred billion",
+        "sales of four hundred billion dollars",
+        "",
+        "rejects_same_run_in_evidence",
+    ),
+    ("Four Hundred Billion", "sales of four hundred billion", "", "compares_run_case_sensitively"),
+    ("Ⅻ", "see Chapter Ⅻ", "", "rejects_roman_numeral_verbatim_in_evidence"),
+    ("$³⁸³.³ billion", "$383,285 million", "", "reads_superscript_digits_as_text"),
+    ("$383.​3 billion", "$383,285 million", "", "keeps_format_character_inside_number"),
+    ("½", "one-half, written 1⁄2 in the table", "", "fraction_backed_by_same_folded_text"),
 ]
 
 
@@ -325,7 +375,42 @@ REJECT = [
     ("900-950", ["Apple sold units"], "Was it 900-950 billion?", "digit_range_backed_by_question"),
     ("19", ["COVID-19 cases"], "", "verbatim_not_glued_by_hyphen"),
     ("12", ["See Note 12"], "", "verbatim_ignores_exempt_note"),
+    ("$2,023 million", [RD], "", "year_cell_backs_amount"),
+    ("$2.022 billion", [RD], "", "year_cell_backs_scaled_amount"),
+    ("$14 million", [RD], "", "percent_cell_backs_currency_amount"),
+    ("14 million", [RD], "", "percent_cell_backs_scaled_amount"),
+    ("14,000,000", [RD], "", "percent_cell_backs_plain_amount"),
+    ("2,021 percent", ["Fiscal 2021 results"], "", "year_cell_backs_percent"),
+    ("14%", ["$14 million"], "", "currency_cell_backs_percent"),
+    ("14%", ["14 million units"], "", "scaled_cell_backs_percent"),
+    ("four hundred billion", ["Apple sold units"], "", "spelled_figure_needs_evidence"),
+    (
+        "nine hundred ninety-nine billion",
+        ["$383,285 million"],
+        "",
+        "spelled_figure_matches_unrelated_digits",
+    ),
+    ("twenty-five", ["Apple sold units"], "", "two_word_run_without_scale_word"),
+    ("million", ["Apple sold units"], "", "lone_scale_word_ignored"),
+    ("Four Hundred", ["Apple sold units"], "", "run_in_capitals_ignored"),
+    ("four hundred", ["four hundred thousand units"], "", "run_matched_as_prefix_of_longer_run"),
+    ("hundred million", ["two hundred million units"], "", "run_matched_as_tail_of_longer_run"),
+    (
+        "four hundred billion",
+        ["Apple sold units"],
+        "Was it four hundred billion?",
+        "question_supports_run",
+    ),
+    ("Ⅿ", ["Apple sold units"], "", "roman_numeral_turned_into_letter"),
+    ("Ⅿ", ["Apple sold units"], "Was it Ⅿ?", "question_supports_roman_numeral"),
+    ("三", ["Apple sold units"], "Was it 三?", "question_supports_numeric_character"),
 ]
+
+
+def test_fraction_is_one_label_backed_only_by_the_same_text():
+    """A vulgar fraction is reported as one folded label, not as the numbers 1 and 2."""
+    evidence = ["Level 1 inputs and Level 2 inputs"]
+    assert numbers.unsupported("It was ½", evidence, "") == ["1⁄2"]
 
 
 @pytest.mark.parametrize(
@@ -351,9 +436,50 @@ def test_year_needs_digit_boundaries():
     assert numbers.unsupported("In 2023", ["code 120234"], "") == ["2023"]
 
 
-def test_year_in_evidence_counts_as_number():
-    """A non-year number can be matched by a year-shaped number in evidence."""
-    assert numbers.unsupported("It was 2,023", ["Units 2023"], "") == []
+def test_year_in_evidence_does_not_back_an_amount():
+    """An evidence year never backs a non-year amount."""
+    assert numbers.unsupported("It was 2,023", ["Units 2023"], "") == ["2,023"]
+
+
+@pytest.mark.parametrize(
+    "token,evidence",
+    [
+        ("$³⁸³ billion", ["Apple sold units"]),
+        ("$⑨⑨⑨ billion", ["$383,285 million"]),
+        ("½", ["Apple sold units"]),
+        ("$Ⅺ billion", ["Apple sold units"]),
+        ("三", ["Apple sold units"]),
+    ],
+    ids=[
+        "superscript_digits_ignored",
+        "circled_digits_ignored",
+        "vulgar_fraction_ignored",
+        "roman_numeral_amount_ignored",
+        "cjk_numeral_ignored",
+    ],
+)
+def test_normalized_forms_are_reported(token, evidence):
+    """A figure written in special digit forms is read, checked and reported."""
+    assert numbers.unsupported(f"It was {token}", evidence, "") != []
+
+
+PROSE = [
+    "one of the largest",
+    "a second quarter",
+    "one-time charge",
+    "the two segments",
+    "one or two stores",
+    "millions of customers",
+    "hundreds of stores",
+    "someone often",
+]
+
+
+@pytest.mark.parametrize("phrase", PROSE, ids=[p.replace(" ", "_") for p in PROSE])
+def test_ordinary_prose_is_not_a_figure(phrase):
+    """Common words that look like number words are never flagged."""
+    assert numbers.unsupported(f"It was {phrase}", ["Apple sold units"], "") == []
+    assert numbers.extract(phrase).labels == ()
 
 
 def test_label_supported_case_insensitively_by_evidence():

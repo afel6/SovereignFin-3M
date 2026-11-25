@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from orchestrator import messages
+from orchestrator import messages, numbers
 from orchestrator.schemas import DEFAULT_LIMIT, Plan, QueryName, Route
 from orchestrator.state import AnomalyCall, SqlCall
 
@@ -41,7 +41,18 @@ SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
 ANOMALY_RULE = re.compile(
     r"anomal\w*|suspicious|fraudulent (transactions?|invoices?|payments?)|outliers?|red flags?"
 )
-_YEAR_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)")
+_YEAR_PATTERN = re.compile(
+    rf"(?<!\d)(?<![{numbers.CURRENCY_SIGNS}])(?<![{numbers.CURRENCY_SIGNS}] )"
+    r"(19\d{2}|20\d{2})(?!\d)"
+)
+# "FY21", "FY 21", "FY'21", "'21" and "Q1'22" name a year of this century; "'10-K" names a form.
+_SHORT_YEAR_PATTERN = re.compile(
+    r"(?:(?<![a-z])fy ?['‘’]?|['‘’])(\d{2})(?!\w|-[a-z](?!\w))", re.IGNORECASE
+)
+_CURRENCY_WORD_AFTER = re.compile(
+    r"\s*(?:dollars?|usd|euros?|eur|pounds?|gbp|yen|jpy)(?![a-z])", re.IGNORECASE
+)
+SHORT_YEAR_CENTURY = 2000
 
 Exit = Literal["refused", "not_found", "clarify"]
 
@@ -59,9 +70,29 @@ class Decision:
     warnings: tuple[str, ...]
 
 
+def _reads_as_amount(match: re.Match[str], text: str, amounts: Sequence[tuple[int, int]]) -> bool:
+    inside = any(start <= match.start() < end for start, end in amounts)
+    return inside or _CURRENCY_WORD_AFTER.match(text, match.end()) is not None
+
+
 def question_years(text: str) -> tuple[int, ...]:
-    """Return the sorted, unique four-digit years named in the text."""
-    return tuple(sorted({int(m.group(1)) for m in _YEAR_PATTERN.finditer(text)}))
+    """Return the sorted, unique years named in the text.
+
+    A four-digit 19xx or 20xx number is a year unless it is written as an amount: after a
+    currency sign, or with a scale, percent, decimal part or currency word after it. "FY21",
+    "FY'21" and "'21" name 2021.
+    """
+    folded = numbers.fold(text)
+    amounts = [
+        (n.start, n.start + len(n.raw)) for n in numbers.extract(folded).numbers if not n.is_year
+    ]
+    years = {
+        int(m.group(1))
+        for m in _YEAR_PATTERN.finditer(folded)
+        if not _reads_as_amount(m, folded, amounts)
+    }
+    years |= {SHORT_YEAR_CENTURY + int(m.group(1)) for m in _SHORT_YEAR_PATTERN.finditer(folded)}
+    return tuple(sorted(years))
 
 
 def rule_query(text: str) -> QueryName | None:

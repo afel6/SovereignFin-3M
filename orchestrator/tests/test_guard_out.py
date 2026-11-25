@@ -13,6 +13,10 @@ SALES = "Net sales were $383.3 billion"
 INCOME_TEXT = "Net income was $97.0 billion in 2023."
 INCOME = "Net income was $97.0 billion"
 FIGURE = "$383,285 million"
+RD = (
+    "Research and development expense (in millions): 2023 29,915; 2022 26,251. "
+    "R&D grew 14% in 2023."
+)
 PAD = "alpha " * 170  # 1020 characters without a digit
 FAKE_KEY = "nvapi-" + "x" * 24
 FAKE_DB_URL = "postgresql" + "://user:pw@localhost/db"
@@ -283,6 +287,12 @@ def test_uncited_segment_with_question_year_is_pruned() -> None:
     assert out["warnings"] == [messages.W_PRUNED]
 
 
+def test_fraction_backed_only_by_level_numbers_is_not_found() -> None:
+    """A cited "½" is a label of its own; "Level 1 ... Level 2" text does not back it."""
+    out = run("Net sales fell by ½ [E1].", labels_long("Level 1 inputs and Level 2 inputs"))
+    assert out == not_found([messages.W_PRUNED, messages.W_UNVERIFIED])
+
+
 def test_no_citation_left_after_pruning_is_not_found() -> None:
     """Kept text with no citation is not_found, UNVERIFIED and PRUNED (second_pass_skipped)."""
     out = run("Net sales were $999 billion [E1]. Apple is a technology company.")
@@ -386,3 +396,73 @@ def test_seal_removes_duplicate_warnings_in_first_seen_order() -> None:
     sealed = guard_out.seal(original)
     assert sealed["warnings"] == ["UNVERIFIED", "PRUNED", "DATES_IGNORED"]
     assert original["warnings"].count("PRUNED") == 2
+
+
+# --- spelled-out numbers, special digit forms and prose ---
+
+
+def test_uncited_spelled_out_figure_is_pruned() -> None:
+    """An uncited sentence holding a spelled-out figure is dropped (spelled_figure_not_checked)."""
+    out = run(
+        "Apple's total net sales were $383.3 billion [E1]. "
+        "My estimate for next year is about four hundred billion dollars."
+    )
+    assert out["outcome"] == "answered"
+    assert out["answer"] == "Apple's total net sales were $383.3 billion [1]."
+    assert out["warnings"] == [messages.W_PRUNED]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Apple's total net sales were nine hundred ninety-nine billion dollars in 2023 [E1].",
+        "Net sales were $⁹⁹⁹ billion [E1].",
+        "Net sales were $⑨⑨⑨ billion [E1].",
+        "Net sales fell by ½ [E1].",
+        "Net sales were $Ⅿ billion [E1].",
+    ],
+    ids=[
+        "spelled_figure_not_checked",
+        "superscript_digits_not_read",
+        "circled_digits_not_read",
+        "vulgar_fraction_not_read",
+        "roman_numeral_not_kept",
+    ],
+)
+def test_cited_unsupported_special_figure_is_not_found(text: str) -> None:
+    """A cited figure in words or special digit forms that the evidence lacks is pruned."""
+    assert run(text) == not_found([messages.W_PRUNED, messages.W_UNVERIFIED])
+
+
+def test_uncited_superscript_figure_is_pruned() -> None:
+    """An uncited sentence with a superscript figure is dropped (uncited_superscript_kept)."""
+    out = run(f"{SALES} [E1]. Next year: $⁴⁰⁰ billion.")
+    assert out["outcome"] == "answered"
+    assert out["answer"] == f"{SALES} [1]."
+    assert out["warnings"] == [messages.W_PRUNED]
+
+
+def test_supported_figure_in_superscript_digits_passes() -> None:
+    """The same figure written with superscript digits is read as ASCII and stays supported."""
+    out = run("Net sales were $³⁸³.³ billion [E1].")
+    assert out["outcome"] == "answered"
+    assert len(out["citations"]) == 1
+
+
+def test_uncited_prose_with_number_like_words_is_kept() -> None:
+    """Ordinary prose such as 'one of the largest' is never pruned (prose_pruned)."""
+    out = run(f"{SALES} [E1]. Apple is one of the largest companies.")
+    assert out["answer"] == f"{SALES} [1]. Apple is one of the largest companies."
+    assert out["warnings"] == []
+
+
+def test_amount_backed_only_by_year_cell_is_not_found() -> None:
+    """A year in the table never backs an amount (year_cell_backs_amount)."""
+    out = run("Apple's R&D expense was $2,023 million in 2023 [E1].", labels_long(RD))
+    assert out == not_found([messages.W_PRUNED, messages.W_UNVERIFIED])
+
+
+def test_amount_in_declared_scale_table_is_answered() -> None:
+    """A table cell in millions backs the amount written in millions."""
+    out = run("Apple's R&D expense was $29,915 million in 2023 [E1].", labels_long(RD))
+    assert out["outcome"] == "answered"

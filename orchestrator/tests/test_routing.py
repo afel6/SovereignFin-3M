@@ -70,10 +70,49 @@ def clarify(years=()) -> Decision:
         ("FY2023 and 2022", (2022, 2023)),
         ("1899", ()),
         ("12023", ()),
+        ("2022-2023", (2022, 2023)),
+        ("March 15, 2023", (2023,)),
+        ("2023-03-15", (2023,)),
+        ("in 21 days", ()),
+        ("FY2021", (2021,)),
+        ("$2000", ()),
+        ("$ 2000", ()),
+        ("US$2000", ()),
+        ("€2020", ()),
+        ("£2000", ()),
+        ("¥2000", ()),
+        ("2050 million", ()),
+        ("2000M", ()),
+        ("2000%", ()),
+        ("2000 bn", ()),
+        ("2000.5", ()),
+        ("2000 dollars", ()),
+        ("2000 USD", ()),
+        ("2000 Euros", ()),
+        ("2000 gbp", ()),
+        ("2000 yen", ()),
+        ("FY21", (2021,)),
+        ("fy21", (2021,)),
+        ("FY 21", (2021,)),
+        ("FY'21", (2021,)),
+        ("'21", (2021,)),
+        ("’21", (2021,)),
+        ("Q1'22", (2022,)),
+        ("the '90s", ()),
+        ("'215", ()),
+        ("Which vendors did Apple pay more than $2000 in 2023?", (2023,)),
+        ("Which vendors did Apple pay late in 2023 by more than 2000 dollars?", (2023,)),
+        ("Did Apple's 2023 revenue exceed $2050 million?", (2023,)),
+        ("What is in Apple's '10-K'?", ()),
+        ("Apple's '10-Q filing", ()),
+        ("FY21-FY22", (2021, 2022)),
+        ("'21-'22", (2021, 2022)),
+        ("FY21-Q3 results", (2021,)),
+        ("Apple's 2019 M&A payments", (2019,)),
     ],
 )
 def test_question_years(text, expected) -> None:
-    """Sorted unique 19xx/20xx years that are not part of a longer digit run."""
+    """Sorted unique years; amounts and longer digit runs are not years, FY and 'yy forms are."""
     assert question_years(text) == expected
 
 
@@ -278,6 +317,31 @@ def test_date_bounds(question, dates, bounds, warned) -> None:
 def test_db_routes_outside_db_period_are_not_found(question, years) -> None:
     """unbounded_sql_for_out_of_db_year: no sql or anomaly call for a year the data lacks."""
     assert decide(question, None, ["AAPL"]) == not_found(years)
+
+
+SQL_LATE_PLAN = make_plan(["sql"], sql_query="late_payments")
+
+
+def test_fiscal_year_outside_db_period_is_not_found() -> None:
+    """Catches a fiscal year FY21 that is ignored, so sql runs for a year the data lacks."""
+    got = decide("Which vendors did Apple pay late in FY21?", SQL_LATE_PLAN, ["AAPL"])
+    assert got == not_found((2021,))
+    assert got.sql_calls == ()
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Which vendors did Apple pay late in 2023 by more than 2000 dollars?",
+        "Which vendors did Apple pay late in 2023, more than $2000?",
+    ],
+)
+def test_amount_is_not_a_period(question) -> None:
+    """Catches an amount read as the year 2000, which would exit with the period not covered."""
+    got = decide(question, SQL_LATE_PLAN, ["AAPL"])
+    assert got.exit is None
+    assert got.years == (2023,)
+    assert got.sql_calls == (late(start="2023-01-01", end="2023-12-31"),)
 
 
 PERIOD_WARN = (messages.W_PERIOD_NOT_COVERED,)

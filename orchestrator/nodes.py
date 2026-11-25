@@ -178,8 +178,14 @@ def anomaly_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
             if messages.W_ANOMALY_NOT_RUN not in warnings:
                 warnings.append(messages.W_ANOMALY_NOT_RUN)
             continue
+        full = len(hits) >= call["fetch"]
         if years:
             hits = [h for h in hits if h.invoice_date.year in years]
+        if not hits and years and full:
+            # More scores may lie beyond a full fetch, so an empty year filter proves no absence.
+            if messages.W_ANOMALY_TRUNCATED not in warnings:
+                warnings.append(messages.W_ANOMALY_TRUNCATED)
+            continue
         hits = hits[: call["k"]]
         items += evidence.anomaly_evidence(hits, call["ticker"], years)
         rows += [evidence.chart_row(h.model_dump()) for h in hits]
