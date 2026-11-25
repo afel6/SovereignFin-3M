@@ -321,7 +321,7 @@ def test_import_pins_offline_and_tracing_off(import_report: Callable[[], dict[st
     assert report["httpx"] == logging.WARNING
 
 
-MAX_BODY = 16 * 1024
+MAX_BODY = 32 * 1024
 TOO_LARGE = {"detail": "Request body too large"}
 JSON_HEADERS = {"Content-Type": "application/json"}
 UI_ORIGIN = "http://localhost:5173"
@@ -360,7 +360,7 @@ def test_body_over_the_cap_is_413_by_content_length(
 
 
 def test_body_at_the_cap_is_accepted(app_client: TestClient, answer: Recorder) -> None:
-    """Fails an app whose cap is off by one and rejects exactly 16 KiB."""
+    """Fails an app whose cap is off by one and rejects exactly 32 KiB."""
     assert post_padded(app_client, MAX_BODY).status_code == 200
     assert len(answer.calls) == 1
 
@@ -375,7 +375,7 @@ def test_chunked_body_over_the_cap_is_413(app_client: TestClient, answer: Record
 
 
 def test_chunked_body_at_the_cap_is_accepted(app_client: TestClient, answer: Recorder) -> None:
-    """Fails an app that counts chunked bytes wrongly and rejects exactly 16 KiB."""
+    """Fails an app that counts chunked bytes wrongly and rejects exactly 32 KiB."""
     body = padded_body(MAX_BODY)
     reply = app_client.post("/ask", content=two_chunks(body), headers=JSON_HEADERS)
     assert "content-length" not in reply.request.headers
@@ -459,6 +459,16 @@ def test_long_question_within_its_own_bound_is_accepted(
     """Fails an app whose body cap is so low that a 2000-char question is rejected."""
     question = "q" * 2000
     assert app_client.post("/ask", json={"question": question}).status_code == 200
+    assert answer.calls[0][1].question == question
+
+
+def test_largest_valid_body_is_accepted(app_client: TestClient, answer: Recorder) -> None:
+    """Fails an app whose cap refuses a body the contract accepts: 2000 astral characters sent
+    as JSON escape pairs (12 bytes each) with a 64-character thread_id."""
+    question = "\U0001f600" * 2000
+    body = json.dumps({"question": question, "thread_id": "t" * 64}).encode()
+    assert 16 * 1024 < len(body) <= MAX_BODY
+    assert app_client.post("/ask", content=body, headers=JSON_HEADERS).status_code == 200
     assert answer.calls[0][1].question == question
 
 
