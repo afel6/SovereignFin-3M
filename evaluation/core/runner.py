@@ -1,0 +1,296 @@
+"""Runs the benchmark questions through each arm and keeps an append-only log of the answers."""
+
+import csv
+import os
+import subprocess
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import rag_engine.api as rag_api
+from evaluation.core import arms
+from evaluation.core.questions import Question
+from orchestrator import graph, llm
+
+RUN_COLUMNS = (
+    "id",
+    "kind",
+    "arm",
+    "outcome",
+    "error",
+    "answer",
+    "cited_ids",
+    "route",
+    "warnings",
+    "latency_ms",
+    "backoff_429_ms",
+    "llm_attempts",
+    "rate_limited_attempts",
+    "llm",
+    "code_version",
+)
+ARMS = ("system", "baseline")
+RETRY_ERRORS = frozenset({"rate_limited", "timeout"})
+MAX_RATE_LIMITED_IN_ROW = 3
+# At least 60/40 s for the 40 requests/minute free-tier limit reported for the NVIDIA build
+# API, doubled so other work can share the key.
+DEFAULT_DELAY_S = 3.0
+WARM_UP_QUERY = "total net sales"
+LIST_SEPARATOR = ";"
+GIT_TIMEOUT_S = 10
+UNKNOWN_VERSION = "unknown"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MS_PER_S = 1000
+RUNS_BAD_HEADER = "The runs file has unexpected columns; move it aside or use another folder."
+RATE_LIMIT_STORM = "The model service keeps refusing requests; try again later."
+
+_sleep = time.sleep
+_monotonic = time.monotonic
+_perf_counter = time.perf_counter
+
+
+class Pacer:
+    """Keeps at least delay_s between the starts of consecutive model attempts."""
+
+    def __init__(self, delay_s: float, clock: Callable[[], float], sleep: Callable[[float], None]):
+        self._delay_s = delay_s
+        self._clock = clock
+        self._sleep = sleep
+        self._last: float | None = None
+
+    def wait(self) -> float:
+        """Sleep as long as the delay still requires; return the seconds asked to sleep."""
+        asked = 0.0
+        if self._last is not None:
+            asked = max(0.0, self._delay_s - (self._clock() - self._last))
+            self._sleep(asked)
+        self._last = self._clock()
+        return asked
+
+
+@dataclass(frozen=True)
+class CallStats:
+    """Model-call figures of one question: attempts, 429 replies, pacing and backoff seconds."""
+
+    attempts: int
+    rate_limited: int
+    paced_s: float
+    backoff_429_s: float
+
+
+class _Recorder:
+    """Counts model attempts while the hooks are active."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        """Start counting from zero."""
+        self._attempts = 0
+        self._rate_limited = 0
+        self._paced_s = 0.0
+        self._backoff_s = 0.0
+        self._last_429 = False
+
+    def snapshot(self) -> CallStats:
+        """The counts so far, as a new object."""
+        return CallStats(self._attempts, self._rate_limited, self._paced_s, self._backoff_s)
+
+    def wrap_attempt(self, original: Callable, pacer: Pacer) -> Callable:
+        """An attempt function that paces, counts and notes whether the reply was a 429."""
+
+        def attempt(endpoint, body):
+            self._paced_s += pacer.wait()
+            self._attempts += 1
+            self._last_429 = False
+            status, data = original(endpoint, body)
+            self._last_429 = status == llm.HTTP_TOO_MANY_REQUESTS
+            self._rate_limited += int(self._last_429)
+            return status, data
+
+        return attempt
+
+    def wrap_sleep(self, original: Callable) -> Callable:
+        """A sleep function that adds the wait to the backoff total after a 429."""
+
+        def sleep(seconds):
+            if self._last_429:
+                self._backoff_s += seconds
+            original(seconds)
+
+        return sleep
+
+
+@contextmanager
+def llm_hooks(pacer: Pacer) -> Iterator[_Recorder]:
+    """Pace and count the model attempts made inside the block."""
+    recorder = _Recorder()
+    original_attempt, original_sleep = llm._attempt, llm._sleep
+    llm._attempt = recorder.wrap_attempt(original_attempt, pacer)
+    llm._sleep = recorder.wrap_sleep(original_sleep)
+    try:
+        yield recorder
+    finally:
+        llm._attempt, llm._sleep = original_attempt, original_sleep
+
+
+def code_version() -> str:
+    """The short git commit of the repository, or "unknown"."""
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_S,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return UNKNOWN_VERSION
+    return done.stdout.strip() or UNKNOWN_VERSION
+
+
+def llm_label(dry_run: bool) -> str:
+    """Name of the models behind a run: "stub" or "fast|strong"."""
+    if dry_run:
+        return "stub"
+    fast = os.environ.get("SF_LLM_FAST_MODEL", "").strip() or llm.DEFAULT_MODELS["fast"]
+    strong = os.environ.get("SF_LLM_STRONG_MODEL", "").strip() or llm.DEFAULT_MODELS["strong"]
+    return f"{fast}|{strong}"
+
+
+def read_runs(path: Path) -> list[dict[str, str]]:
+    """The rows of the run log; a truncated last line is skipped."""
+    if not path.exists() or path.stat().st_size == 0:
+        return []
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    if tuple(rows[0]) != RUN_COLUMNS:
+        raise ValueError(RUNS_BAD_HEADER)
+    return [
+        dict(zip(RUN_COLUMNS, row, strict=True)) for row in rows[1:] if len(row) == len(RUN_COLUMNS)
+    ]
+
+
+def append_run(path: Path, row: Mapping[str, str]) -> None:
+    """Add one row to the run log, writing the header first for a new file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = not path.exists() or path.stat().st_size == 0
+    needs_break = False
+    if not fresh:
+        with path.open("rb") as handle:
+            handle.seek(-1, os.SEEK_END)
+            needs_break = handle.read(1) != b"\n"
+    with path.open("a", encoding="utf-8", newline="") as handle:
+        if needs_break:
+            handle.write("\n")
+        writer = csv.writer(handle, lineterminator="\n")
+        if fresh:
+            writer.writerow(RUN_COLUMNS)
+        writer.writerow([row[column] for column in RUN_COLUMNS])
+
+
+def _planned(questions: Sequence[Question], arm_names: Sequence[str]) -> list[tuple[Question, str]]:
+    """Every (question, arm) pair the selection covers; the baseline only on tenk questions."""
+    return [
+        (question, arm)
+        for question in questions
+        for arm in ARMS
+        if arm in arm_names and (arm == "system" or question.kind == "tenk")
+    ]
+
+
+def pending(
+    questions: Sequence[Question],
+    runs: Sequence[Mapping[str, str]],
+    arm_names: Sequence[str],
+    redo_ids: frozenset[str] | set[str],
+) -> list[tuple[Question, str]]:
+    """The (question, arm) pairs still to ask, in question order, system before baseline."""
+    last = {(r["id"], r["arm"]): r for r in runs}
+    todo = []
+    for question, arm in _planned(questions, arm_names):
+        row = last.get((question.id, arm))
+        done = row is not None and row["error"] not in RETRY_ERRORS
+        if not done or question.id in redo_ids:
+            todo.append((question, arm))
+    return todo
+
+
+@dataclass(frozen=True)
+class RunCounts:
+    """How many asks were made, how many were already done, and how many ended in an error."""
+
+    asked: int
+    skipped: int
+    errors: int
+
+
+def _ask(arm: str, graphs: object, question: Question) -> arms.ArmResult:
+    """Ask one arm with a fresh deadline."""
+    deadline = _monotonic() + arms.ASK_DEADLINE_S
+    if arm == "system":
+        return arms.ask_system(graphs, question.question, deadline)
+    return arms.ask_baseline(question.question, deadline)
+
+
+def _row(
+    question: Question,
+    arm: str,
+    result: arms.ArmResult,
+    stats: CallStats,
+    elapsed: float,
+    meta: tuple[str, str],
+) -> dict[str, str]:
+    """One run-log row; latency leaves out the harness's own pacing waits."""
+    return {
+        "id": question.id,
+        "kind": question.kind,
+        "arm": arm,
+        "outcome": result.outcome,
+        "error": result.error,
+        "answer": result.answer,
+        "cited_ids": LIST_SEPARATOR.join(result.cited_ids),
+        "route": LIST_SEPARATOR.join(result.route),
+        "warnings": LIST_SEPARATOR.join(result.warnings),
+        "latency_ms": str(max(0, round((elapsed - stats.paced_s) * MS_PER_S))),
+        "backoff_429_ms": str(round(stats.backoff_429_s * MS_PER_S)),
+        "llm_attempts": str(stats.attempts),
+        "rate_limited_attempts": str(stats.rate_limited),
+        "llm": meta[0],
+        "code_version": meta[1],
+    }
+
+
+def run(
+    questions: Sequence[Question],
+    runs_path: Path,
+    *,
+    arms: Sequence[str] = ARMS,
+    delay_s: float = DEFAULT_DELAY_S,
+    redo_ids: frozenset[str] | set[str] = frozenset(),
+    llm_label: str = "stub",
+) -> RunCounts:
+    """Ask every pending (question, arm) pair and append one row per answer."""
+    todo = pending(questions, read_runs(runs_path), arms, redo_ids)
+    skipped = len(_planned(questions, arms)) - len(todo)
+    if not todo:
+        return RunCounts(0, skipped, 0)
+    graphs = graph.build_graphs(None) if any(a == "system" for _, a in todo) else None
+    rag_api.search(WARM_UP_QUERY, None, 1)
+    meta = (llm_label, code_version())
+    errors = storm = 0
+    with llm_hooks(Pacer(delay_s, _monotonic, _sleep)) as recorder:
+        for question, arm in todo:
+            recorder.reset()
+            started = _perf_counter()
+            result = _ask(arm, graphs, question)
+            elapsed = _perf_counter() - started
+            append_run(runs_path, _row(question, arm, result, recorder.snapshot(), elapsed, meta))
+            errors += bool(result.error)
+            storm = storm + 1 if result.error == "rate_limited" else 0
+            if storm >= MAX_RATE_LIMITED_IN_ROW:
+                raise llm.LLMError("rate_limited", RATE_LIMIT_STORM)
+    return RunCounts(len(todo), skipped, errors)
