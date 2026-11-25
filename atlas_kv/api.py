@@ -7,7 +7,13 @@ from pydantic import BaseModel, Field, field_validator
 
 from atlas_kv.schema import Relation
 
-LOOKUP_NOT_IMPLEMENTED = "atlas_kv.lookup is not implemented yet (slice S5)."
+# Raised by stand-ins for a lookup that has no knowledge graph behind it.
+LOOKUP_NOT_IMPLEMENTED = "Knowledge-graph lookup is not available."
+KG_NOT_BUILT = "The knowledge graph is not built: run `uv run python -m atlas_kv build`."
+KG_MISMATCH = (
+    "The knowledge graph files are unreadable or do not match: "
+    "run `uv run python -m atlas_kv build` again."
+)
 _NUMBER_WORDS = re.compile(
     r"(?<![a-z])(?:thousand|million|billion|trillion)s?(?![a-z])", re.IGNORECASE
 )
@@ -49,6 +55,18 @@ class Fact(BaseModel):
     score: float
 
 
+class KGNotBuiltError(NotImplementedError):
+    """The knowledge-graph files are missing or do not match each other: run the build."""
+
+
 def lookup(query: str, tickers: list[str] | None = None, k: int = 8) -> list[Fact]:
-    """Return the k facts that best match the query, optionally limited to tickers."""
-    raise NotImplementedError(LOOKUP_NOT_IMPLEMENTED)
+    """Return the k facts that best match the query, optionally limited to tickers.
+
+    k < 1 or a blank query gives [] without reading anything. Raises KGNotBuiltError when the
+    knowledge graph is not built or its files do not match.
+    """
+    if k < 1 or not query.strip():
+        return []
+    from atlas_kv import index
+
+    return index.search(index.get_index(index.KG_DIR), query, tickers, k)

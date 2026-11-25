@@ -41,6 +41,15 @@ SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
 ANOMALY_RULE = re.compile(
     r"anomal\w*|suspicious|fraudulent (transactions?|invoices?|payments?)|outliers?|red flags?"
 )
+# Questions about how companies relate: sector, competitors, suppliers, shared vendors.
+KG_RULE = re.compile(
+    r"\b(sectors?|industry|industries|competitors?|rivals?)\b"
+    r"|\b(suppliers?|vendors?)\s+(of|for|to|used\s+by)\b"
+    r"|(\w['’]s|\bits|\btheir)\s+(suppliers?|vendors?)\b"
+    r"|\b(who|which\s+\w+)\s+suppl(y|ies)\b|\bsupplied\s+by\b"
+    r"|\b(shared?|common|same)\s+(vendors?|suppliers?)\b"
+    r"|\bshares?\s+(\w+\s+)?(vendors?|suppliers?)\b"
+)
 _YEAR_PATTERN = re.compile(
     rf"(?<!\d)(?<![{numbers.CURRENCY_SIGNS}])(?<![{numbers.CURRENCY_SIGNS}] )"
     r"(19\d{2}|20\d{2})(?!\d)"
@@ -111,12 +120,19 @@ def rule_query(text: str) -> QueryName | None:
 
 
 def rule_routes(text: str) -> frozenset[Route]:
-    """Return the tools the keyword rules call for."""
+    """Return the tools the keyword rules call for.
+
+    The knowledge-graph rule applies only when no SQL or anomaly rule matched, so those keep the
+    routes they had before it.
+    """
     routes: set[Route] = set()
+    folded = text.casefold()
     if rule_query(text) is not None:
         routes.add("sql")
-    if ANOMALY_RULE.search(text.casefold()):
+    if ANOMALY_RULE.search(folded):
         routes.add("anomaly")
+    if not routes and KG_RULE.search(folded):
+        routes.add("kg")
     return frozenset(routes)
 
 

@@ -137,9 +137,3 @@ def test_lookup_signature():
     assert hints["tickers"] == (list[str] | None)
     assert hints["k"] is int
     assert hints["return"] == list[api.Fact]
-
-
-def test_lookup_not_implemented_names_slice():
-    """Fails if lookup returns, or the message omits the slice S5."""
-    with pytest.raises(NotImplementedError, match="S5"):
-        api.lookup("risk")

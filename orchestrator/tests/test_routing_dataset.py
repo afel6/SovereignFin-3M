@@ -12,6 +12,8 @@ pytestmark = pytest.mark.needs_data
 PARQUET = Path(__file__).resolve().parents[2] / "data/processed/cleaned_10k_reports.parquet"
 ROW_COUNT = 6987
 MAX_FALSE_ROUTE_SHARE = 0.001
+MIN_KG_ROUTE_SHARE = 0.002
+MAX_KG_ROUTE_SHARE = 0.03
 
 
 @pytest.fixture(scope="module")
@@ -43,3 +45,20 @@ def test_sql_and_anomaly_rules_rarely_fire_on_filing_questions(rows):
         if routing.rule_routes(question) & {"sql", "anomaly"}
     ]
     assert len(fired) <= len(rows) * MAX_FALSE_ROUTE_SHARE, fired
+
+
+def test_kg_rule_fires_on_a_small_share_of_filing_questions(rows):
+    """The kg keyword rule fires on 0.2% to 3% of the filing questions."""
+    fired = sum(1 for q in rows["question"] if routing.KG_RULE.search(q.casefold()))
+    assert len(rows) * MIN_KG_ROUTE_SHARE <= fired <= len(rows) * MAX_KG_ROUTE_SHARE
+
+
+def test_kg_is_never_routed_beside_a_sql_or_anomaly_rule(rows):
+    """No question that a sql or anomaly rule matches gets kg from rule_routes."""
+    clashes = [
+        question
+        for question in rows["question"]
+        if (routing.rule_query(question) or routing.ANOMALY_RULE.search(question.casefold()))
+        and "kg" in routing.rule_routes(question)
+    ]
+    assert clashes == []

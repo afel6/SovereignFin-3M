@@ -1,0 +1,116 @@
+"""Command line: compare the answering graph with and without the knowledge-graph route."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import sys
+from pathlib import Path
+
+from atlas_kv import index
+from database.queries import QueryError
+from evaluation.kg import harness, questions, report
+from orchestrator import graph, llm
+from rag_engine.store import RetrievalError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_OUT = REPO_ROOT / "evaluation" / "kg" / "results.md"
+DEFAULT_PACE_S = 2.5
+DEFAULT_MAX_CALLS = 80
+REPORT_UNWRITABLE = "The report cannot be written: choose an --out file in a writable folder."
+TRIPLES_UNREADABLE = "The knowledge graph file cannot be read: build it again."
+FILE_FAILED = "A file could not be read or written: {reason}."
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Read the command line."""
+    parser = argparse.ArgumentParser(prog="python -m evaluation.kg", description=__doc__)
+    parser.add_argument("--split", choices=("test", "dev"), default="test")
+    parser.add_argument("--kg-dir", type=Path, default=None)
+    parser.add_argument("--live", type=int, default=0, help="questions to ask the real LLM")
+    parser.add_argument("--pace", type=float, default=DEFAULT_PACE_S, help="seconds between asks")
+    parser.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    return parser.parse_args(argv)
+
+
+def _load(args: argparse.Namespace, kg_dir: Path) -> list[questions.KGQuestion]:
+    path = kg_dir / index.TRIPLES_FILE
+    try:
+        triples = questions.load_triples(path)
+    except OSError as error:
+        reason = error.strerror or type(error).__name__
+        raise ValueError(
+            f"The knowledge graph file {path.name} cannot be read: {reason}."
+        ) from error
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError(TRIPLES_UNREADABLE) from error
+    return questions.build_questions(triples, held_out=args.split == "test")
+
+
+def _run(args: argparse.Namespace, kg_dir: Path) -> tuple[list, list, int, dict]:
+    index.get_index(kg_dir)
+    asked = _load(args, kg_dir)
+    graphs = graph.build_graphs(None)
+    retrieval = harness.run_retrieval(graphs, asked)
+    live: list[harness.Outcome] = []
+    used = 0
+    picked = harness.sample(asked, args.live) if args.live > 0 else []
+    if picked:
+        llm.ensure_configured("cloud")
+        live, used = harness.run_live(graphs, picked, args.pace, args.max_calls)
+    meta = {
+        "date": datetime.date.today().isoformat(),
+        "questions": len(asked),
+        "split": args.split,
+        "live_questions": len(live) // 2,
+    }
+    return retrieval, live, used, meta
+
+
+def _summary_line(retrieval: list, live: list) -> str:
+    stats = report.summarize(retrieval)
+    parts = [
+        f"{cfg} evidence hit {stats[(report.ALL, cfg)]['evidence_hit']:.1%}"
+        for cfg in harness.CONFIGS
+    ]
+    if live:
+        stats = report.summarize(live)
+        parts += [
+            f"{cfg} answer hit {stats[(report.ALL, cfg)]['answer_hit']:.1%}"
+            for cfg in harness.CONFIGS
+        ]
+    return "; ".join(parts)
+
+
+def _write_report(out: Path, text: str) -> None:
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as error:
+        raise ValueError(REPORT_UNWRITABLE) from error
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the comparison, write the report and print one summary line."""
+    args = parse_args(argv)
+    kg_dir = args.kg_dir if args.kg_dir is not None else index.KG_DIR
+    saved_dir = index.KG_DIR
+    index.KG_DIR = kg_dir
+    try:
+        retrieval, live, used, meta = _run(args, kg_dir)
+        _write_report(args.out, report.render(retrieval, live, used, meta))
+    except (ValueError, RetrievalError, QueryError, llm.LLMError, NotImplementedError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(FILE_FAILED.format(reason=error.strerror or type(error).__name__), file=sys.stderr)
+        return 1
+    finally:
+        index.KG_DIR = saved_dir
+    print(_summary_line(retrieval, live))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
