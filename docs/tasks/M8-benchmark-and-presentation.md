@@ -155,8 +155,11 @@ answered has at least 1 citation; not_found, refused and clarify have citations 
 chart null.
 route lists the tools that ran, in the order rag, sql, anomaly, kg; it is [] when no tool ran.
 IDs are strings in JSON.
-answer and Citation.text are untrusted plain text: clients display them escaped, never as HTML
-or Markdown, and never make a link in them clickable.
+Every string the server sends is untrusted plain text: answer, warnings, each Citation field, the
+chart title, field names and cells, and the detail of an error reply. Clients show them as text,
+never as HTML or Markdown, and never make a link in them clickable.
+answer may contain line breaks ("\n"), for example a blank line and a heading line before the
+stored anomaly hits; clients keep them.
 ```
 
 ```contract timeouts
@@ -171,14 +174,14 @@ Target: /ask p95 at most 15 s on the reference laptop, excluding 429 backoff.
 ```contract server-and-mock
 The server binds 127.0.0.1:8000.
 CORS allows http://localhost:5173 and http://localhost:8501 only.
-Mock server: same models, and the same status codes except 413; canned answers chosen by keyword
+Mock server: same models, and the same 413 and 422 replies; canned answers chosen by keyword
 in the question:
   "revenue"     -> route rag, with citations
   "late"        -> route sql, with a bar chart
   "anomal"      -> route anomaly, with a table chart
   mode "local"  -> 503 {"detail": "Local mode is not configured on this machine."}
-The mock server has no body size limit, and its 422 body is FastAPI's default error list, which
-includes the submitted input.
+The mock server has no Host check (a request whose Host is not 127.0.0.1 or localhost gets 400
+from the real server only) and sends no other 500 or 503 than the mode "local" one.
 Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```
 
@@ -322,7 +325,8 @@ the contributor.
 CLI:
 
 ```bash
-uv run python -m evaluation.benchmark.run_benchmark --questions evaluation/benchmark/questions.csv \
+uv run --env-file .env python -m evaluation.benchmark.run_benchmark \
+  --questions evaluation/benchmark/questions.csv \
   --out-dir evaluation/benchmark/results [--base-url URL] [--baseline-search module:function] \
   [--delay-seconds S] [--timeout-seconds 100] [--target mock|real]
 ```

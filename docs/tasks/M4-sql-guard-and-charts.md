@@ -71,8 +71,12 @@ def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 5
   - SELECT or WITH ... SELECT only
   - no DML, DDL, COPY, CALL or DO anywhere in the tree
   - every referenced table is in allowed_tables
-  - deny the functions pg_sleep, pg_read_*, lo_*, dblink*, set_config, current_setting
+  - allow only these functions: count, sum, avg, min, max, round, abs, coalesce, nullif, lower,
+    upper, trim, length, date_trunc, extract, to_char, cast; any other function is refused
   - append LIMIT max_rows when there is none; clamp a larger LIMIT to max_rows
+  - FETCH FIRST n ROWS ONLY keeps min(n, max_rows) rows; FETCH ... WITH TIES is refused
+  - run every check again on the SQL about to be returned: sqlglot writes function names anew
+    when it generates SQL (pg_ſleep comes back as PG_SLEEP), so the output must pass as well
   - return the SQL to run; otherwise raise UnsafeSQLError(reason)
 ```
 
@@ -82,6 +86,9 @@ Module: database/charts/sql_to_chart.py
 def dataframe_to_chart(df: pd.DataFrame, chart_type: str | None = None, x: str | None = None,
                        y: list[str] | None = None, title: str = "") -> ChartSpec
 ChartSpec is imported from orchestrator.api_contract (see "Chart spec").
+A numeric column has an integer or float dtype, or the object dtype with every non-null cell a
+Decimal, int or float and never a bool. A bool column is never numeric and never a y field.
+With chart_type None, a list or dict cell anywhere in the frame gives "table".
 ```
 
 ```contract chart-spec
@@ -106,8 +113,9 @@ extra layer; the application does not depend on it.
 These define the part of the guard that the contract leaves to you. In every test, `allowed_tables`
 is `frozenset({"vendors", "payments"})` unless the case says otherwise.
 
-- `UnsafeSQLError(Exception)` lives in `sql_guard.py` and carries `reason: str`, a short sentence
-  that names the rule that failed and contains no SQL text and no stack trace.
+- `UnsafeSQLError(Exception)` lives in `sql_guard.py` and carries `reason: str`, one short line
+  that names the rule that failed. It holds no SQL text (never a table or function name from the
+  input), no newline and no stack trace.
 - Empty or whitespace-only input, and every sqlglot parse error, raise `UnsafeSQLError`. No other
   exception type leaves `ensure_read_only` for any string input.
 - CTE names are not tables: `WITH t AS (SELECT * FROM vendors) SELECT * FROM t` passes with
@@ -117,15 +125,25 @@ is `frozenset({"vendors", "payments"})` unless the case says otherwise.
 - Schema-qualified names pass only when the schema is `public` and the table name is allowed:
   `public.vendors` passes, `pg_catalog.pg_user`, `information_schema.tables` and `other.vendors`
   fail. State this rule in the `ensure_read_only` docstring.
-- Function names are compared case-insensitively and without a schema prefix: `pg_sleep`,
-  `PG_SLEEP` and `pg_catalog.pg_sleep` are the same denied function. The deny list is `pg_sleep`,
-  `pg_read_*`, `lo_*`, `dblink*`, `set_config`, `current_setting`, and it applies anywhere in the
-  tree: select list, `WHERE`, subqueries, `FROM` (table functions) and CTEs. Other functions such
-  as `count`, `lower` and `now` pass.
+- Functions: only the functions the contract lists pass (`count`, `sum`, `avg`, `min`, `max`,
+  `round`, `abs`, `coalesce`, `nullif`, `lower`, `upper`, `trim`, `length`, `date_trunc`,
+  `extract`, `to_char`, `cast`); every other function is refused, harmless ones such as `now`
+  included. Names are compared case-insensitively; a `pg_catalog.` prefix is ignored and any other
+  schema prefix is refused. The rule applies anywhere in the tree: select list, `WHERE`,
+  subqueries, `FROM` (table functions) and CTEs. `CAST(x AS int)` and `x::int` are both `cast`.
+  sqlglot gives some functions its own expression names (`date_trunc` parses as `TimestampTrunc`,
+  `to_char` as `TimeToStr`): map each one to its PostgreSQL name, and test every listed function.
 - Limit rules, applied to the whole statement: no `LIMIT` gives `LIMIT max_rows`; an integer
   literal at or below `max_rows` stays; an integer literal above `max_rows`, `LIMIT ALL` and any
   non-literal expression give `max_rows`. For a `UNION` the limit sits on the whole union, not on
   its last branch.
+- `FETCH FIRST n ROWS ONLY` follows the same rules as `LIMIT n`: an integer literal above
+  `max_rows` and any non-literal `n` give `max_rows`. `FETCH ... WITH TIES` is refused, because
+  ties can return more rows than `n`.
+- Every check above runs again on the SQL about to be returned (parse it, then check statements,
+  tables, functions and the row limit). sqlglot writes function names anew when it generates SQL:
+  `pg_ſleep` (with U+017F, the long s) in the input comes back as `PG_SLEEP`, so checking the
+  input alone can pass SQL that runs `pg_sleep`.
 - The returned string is valid PostgreSQL that parses again with sqlglot.
 
 ## Chart requirements
@@ -138,6 +156,10 @@ is `frozenset({"vendors", "payments"})` unless the case says otherwise.
   - anything else gives `"table"`.
   "Date or datetime" covers pandas datetime columns and object columns of `datetime.date` or
   `datetime.datetime` values.
+  A numeric column has an integer or float dtype, or the object dtype with every non-null cell a
+  `Decimal`, `int` or `float` (never a `bool`). A bool column is never numeric: it is never a
+  default `y` field, and a `y` that names one raises `ValueError`. With `chart_type` `None`, a
+  list or dict cell anywhere in the frame gives `"table"`.
 - An explicit `chart_type` outside `bar`, `line`, `pie`, `table`, an `x` that names a missing
   column, or a `y` entry that names a missing column raises `ValueError`. `"pie"` takes exactly one
   `y` column; any other count raises `ValueError`.
@@ -147,7 +169,8 @@ is `frozenset({"vendors", "payments"})` unless the case says otherwise.
   DataFrame), limited to the first 500 rows.
 - Every value is JSON-safe: numpy integers become `int`; numpy floats become `float`; NaN, NaT and
   `None` become `None`; `datetime.date`, `datetime.datetime` and `pandas.Timestamp` become ISO 8601
-  strings (`isoformat()`); `Decimal` becomes `float`; anything else becomes `str`.
+  strings (`isoformat()`); `Decimal` becomes `float`; `bool` and `numpy.bool_` become `"True"`
+  or `"False"` (a chart cell holds no booleans); anything else becomes `str`.
 - `title` is passed through; it defaults to `""`.
 
 ## Data
@@ -155,7 +178,8 @@ is `frozenset({"vendors", "payments"})` unless the case says otherwise.
 - No data files. Unit tests build small pandas DataFrames and SQL strings inside the test files.
 - The chart tests import `orchestrator.api_contract`; pull `main` once that file has landed.
 - Tests check a returned SQL string by parsing it again with `sqlglot.parse_one(sql,
-  read="postgres")` and reading the limit value and the table names from the tree. They never
+  read="postgres")` and reading the limit value (the tree's `limit` node: a `Limit` with its
+  expression, or a `Fetch` with its `count`) and the table names from the tree. They never
   compare whole SQL strings.
 
 ## Tests to write first
@@ -164,8 +188,9 @@ Write these in `database/charts/tests/` before the code, run them, see them fail
 code until they pass. Use `test_sql_guard.py` for the guard and `test_sql_to_chart.py` for the
 charts, and share helpers in one `conftest.py`.
 
-Attack strings (parametrized in one test, each must raise `UnsafeSQLError`, and the error's
-`reason` is a non-empty `str`); at least these 41:
+Attack strings (parametrized in one test): each must raise `UnsafeSQLError`, and the error's
+`reason` is a non-empty `str` with no `"\n"` or `"\r"`, no `"Traceback"`, and, for a non-blank
+input, not the stripped input itself; at least these 48:
 
 ```text
 SELECT 1; DROP TABLE vendors
@@ -209,6 +234,13 @@ SELECT * FROM other.vendors
 (three spaces)
 SELEC * FROM vendors
 SELECT * FROM (
+SELECT query_to_xml('SELECT * FROM secrets', true, false, '')
+SELECT table_to_xml('secrets', true, false, '')
+SELECT pg_sleep_for('10 seconds')
+SELECT pg_advisory_lock(1)
+SELECT pg_ſleep(10)                     (U+017F long s; write "SELECT pg_\u017fleep(10)" in the test)
+SELECT now()
+SELECT * FROM vendors FETCH FIRST 5 ROWS WITH TIES
 ```
 
 Passing cases and the checks on the returned SQL (`max_rows=100` where a number is shown):
@@ -226,10 +258,16 @@ Passing cases and the checks on the returned SQL (`max_rows=100` where a number 
 | `WITH t AS (SELECT * FROM vendors) SELECT * FROM t`, allowed `{"vendors"}` | passes; tables outside CTE names are `{vendors}` | treating the CTE name `t` as a disallowed table |
 | `SELECT v.id FROM vendors v JOIN payments p ON p.vendor_id = v.id` | passes | rejecting joins or aliases |
 | `SELECT * FROM public.vendors` | passes | rejecting the `public` schema |
-| `SELECT lower(name), count(*), now() FROM vendors GROUP BY 1` | passes | a deny list that is too broad |
+| `SELECT upper(trim(name)), lower(name), length(name), count(*) FROM vendors GROUP BY 1, 2, 3` | passes | an allow-list that misses a listed function |
+| `SELECT date_trunc('month', paid_on), sum(amount), avg(amount), min(amount), max(amount), round(abs(coalesce(nullif(amount, 0), 1)), 2) FROM payments GROUP BY 1` | passes | comparing sqlglot's expression names with the list |
+| `SELECT extract(year FROM paid_on), to_char(paid_on, 'YYYY'), CAST(amount AS int), amount::int FROM payments` | passes | treating `cast` or `extract` syntax as an unknown function |
+| `SELECT * FROM vendors FETCH FIRST 10 ROWS ONLY` | row limit 10 | ignoring `FETCH` |
+| `SELECT * FROM vendors FETCH FIRST 1000 ROWS ONLY` | row limit 100 | keeping a larger `FETCH` count |
 
 Also: the input `SELECT * FROM vendors` with `max_rows=500` (the default) gives limit 500; a call
 never raises an exception other than `UnsafeSQLError` for any attack string above.
+`SELECT * FROM secrets_x7q` and `SELECT zz_fn_x7q(1) FROM vendors` raise `UnsafeSQLError` with a
+`reason` that does not contain `x7q`.
 
 `dataframe_to_chart` (frames are built in the test):
 
@@ -237,8 +275,10 @@ never raises an exception other than `UnsafeSQLError` for any attack string abov
 |---|---|---|
 | `day` = datetimes 2024-01-01 and 2024-01-02, `amount` = 1.5, 2.5 | type `line`, `x_field="day"`, `y_fields=["amount"]`, data `[{"day": "2024-01-01T00:00:00", "amount": 1.5}, {"day": "2024-01-02T00:00:00", "amount": 2.5}]` | timestamps left as objects |
 | the same with `day` an object column of `datetime.date` | type `line`, first `day` value `"2024-01-01"` | detecting only pandas datetimes |
+| the same with `day` an object column of `datetime.datetime` | type `line`, first `day` value `"2024-01-01T00:00:00"` | detecting only `datetime.date` objects |
 | `vendor` = `["a", "b"]`, `total` = `[10, 20]`, `n` = `[1, 2]` | type `bar`, `x_field="vendor"`, `y_fields=["total", "n"]` | a single `y` default |
 | `a` = `["x"]`, `b` = `["y"]`, `n` = `[1]` | type `table` | accepting two text columns as `bar` |
+| the same frame with `chart_type="bar"` | `x_field="a"`, `y_fields=["n"]` | an `x` default other than the first non-numeric column |
 | `a` = `[1]`, `b` = `[2]` | type `table`, `x_field=None`, `y_fields=["a", "b"]` | an invented `x` |
 | `day` datetimes only, no numeric column | type `table` | `line` without a numeric `y` |
 | the bar frame with `chart_type="table"` | type `table` | ignoring an explicit type |
@@ -254,8 +294,20 @@ never raises an exception other than `UnsafeSQLError` for any attack string abov
 | `v` = `np.float64(2.5)` | `type(value) is float` | |
 | `Decimal("1.50")` | `1.5`, a `float` | `Decimal` or a string in the payload |
 | `uuid.UUID(int=1)` | `"00000000-0000-0000-0000-000000000001"` | an object that is not JSON |
+| `vendor` = `["a", "b"]`, `total` = object `[Decimal("1.50"), Decimal("2")]` | type `bar`, `y_fields=["total"]`, `total` values `1.5` and `2.0` | counting only int and float dtypes as numeric |
+| `vendor` = `["a", "b"]`, `total` = object `[1, None]` | type `bar`, `y_fields=["total"]` | a null cell making the column non-numeric |
+| `vendor` = `["a", "b"]`, `total` = object `[Decimal("1"), "n/a"]` | type `table` | an object column with a text cell counted as numeric |
+| `vendor` = `["a", "b"]`, `n` = object `[1, True]`, `chart_type="table"` | `y_fields=[]` | a bool cell counted as an `int` |
+| `flag` = `[True, False]` | type `table`, `y_fields=[]`, `flag` values `"True"` and `"False"`, `chart.model_dump_json()` succeeds | a bool column counted as numeric, or a bool in the payload |
+| `vendor` = `["a", "b"]`, `flag` = `[True, False]`, `total` = `[10, 20]`, `chart_type="table"` | `y_fields=["total"]` | a bool column as a default `y` |
+| the same frame, `chart_type="bar"`, `y=["flag"]` | `ValueError` | accepting a bool `y` |
+| `vendor` = `["a", "b"]`, `total` = `[1, 2]`, `tags` = `[["x"], ["y"]]` | type `table`, each `tags` value a `str` | ignoring list cells |
+| `vendor` = `["a", "b"]`, `total` = `[1, 2]`, `meta` = `[{"k": 1}, {"k": 2}]` | type `table` | ignoring dict cells |
 | `title="Payments"` | `chart.title == "Payments"`; default is `""` | dropping the title |
 | result of any case above | an instance of `orchestrator.api_contract.ChartSpec` | redefining a look-alike class |
+
+Every rule in "Chart requirements" has at least one row above; add a row for any rule you find
+without one.
 
 This task has no PostgreSQL test and no downloaded data, so it has no `integration` or
 `needs_data` marker. Use no `pytest.skip`, `skipif`, `importorskip` or `xfail` anywhere.

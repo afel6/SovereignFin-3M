@@ -202,7 +202,7 @@ These define the part of the task that the contract leaves to you.
 - Most 10-K facts fit the first nine relations of the vocabulary. `supplied_by`, `pays_late_to`
   and `shares_vendor_with` come from the synthetic database; a 10-K run rarely produces them.
 - CLI:
-  `uv run python -m atlas_kv.contrib.extract_triples --cleaned data/processed/cleaned_10k_reports.parquet --out data/kg/triples_10k.parquet [--limit N] [--delay-seconds S] [--sample-out atlas_kv/contrib/samples/triples_sample.csv]`.
+  `uv run --env-file .env python -m atlas_kv.contrib.extract_triples --cleaned data/processed/cleaned_10k_reports.parquet --out data/kg/triples_10k.parquet [--limit N] [--delay-seconds S] [--sample-out atlas_kv/contrib/samples/triples_sample.csv]`.
   `--limit N` processes the first N rows; `--sample-out` writes at most 200 of the extracted rows
   to that CSV.
 - The delay between LLM calls defaults to a named constant (for example
@@ -286,8 +286,8 @@ parquet file whose every tail passes the grounding filter against its row's cont
 Mark these tests with `@pytest.mark.integration` or `@pytest.mark.needs_data`. Both are
 deselected by default. CI's integration job runs the `integration` tests with a PostgreSQL service
 only: no downloaded data and no other services. `needs_data` tests run only on your machine. Run
-both locally with `uv run pytest -m "integration or needs_data" atlas_kv/contrib`. Use no
-`pytest.skip`, `skipif`, `importorskip` or `xfail` anywhere.
+both locally with `uv run --env-file .env pytest -m "integration or needs_data" atlas_kv/contrib`.
+Use no `pytest.skip`, `skipif`, `importorskip` or `xfail` anywhere.
 
 ### Live run
 
@@ -311,7 +311,7 @@ in the pull request body.
 
 - `uv run pytest atlas_kv/contrib` passes.
 - The integration and data tests pass locally:
-  `uv run pytest -m "integration or needs_data" atlas_kv/contrib`.
+  `uv run --env-file .env pytest -m "integration or needs_data" atlas_kv/contrib`.
 - The live run is done, the sample is committed, and the precision of 20 hand-checked rows is in
   the pull request body.
 - The repository gate passes: `uv run python scripts/gate.py`.
@@ -326,8 +326,9 @@ in the pull request body.
 3. Fill in the pull request template: task id M5; what changed; what the agent generated and what
    the contributor checked by hand (for example: read the grounding filter line by line, checked
    20 sample rows against their contexts); how to run it; the checklist.
-   CI does not run `needs_data` tests: run them with `uv run pytest -m needs_data atlas_kv/contrib`
-   and say in the body that you ran them and that they passed.
+   CI does not run `needs_data` tests: run them with
+   `uv run --env-file .env pytest -m needs_data atlas_kv/contrib` and say in the body that you
+   ran them and that they passed.
 4. Keep each pull request to one concern and under about 400 changed lines; for example, the
    extractor and filter first and the CLI and sample second.
 5. Mark it ready for review by 2026-12-07. CI must be green, and the code owner's approval is

@@ -40,6 +40,7 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default); ev
 - Write SQL with parameters only (psycopg `%s` or `%(name)s`). Pass values as parameters and keep them out of SQL text.
 - Use the read-only `DATABASE_URL` in query-time code.
 - Make CLIs print one friendly line and exit non-zero on an expected failure.
+- Keep functions under 50 lines, nesting at most 4 levels deep and files to about 400 lines; pull request reviews grade code against these limits.
 
 ### Commits
 

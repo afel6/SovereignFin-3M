@@ -248,8 +248,11 @@ answered has at least 1 citation; not_found, refused and clarify have citations 
 chart null.
 route lists the tools that ran, in the order rag, sql, anomaly, kg; it is [] when no tool ran.
 IDs are strings in JSON.
-answer and Citation.text are untrusted plain text: clients display them escaped, never as HTML
-or Markdown, and never make a link in them clickable.
+Every string the server sends is untrusted plain text: answer, warnings, each Citation field, the
+chart title, field names and cells, and the detail of an error reply. Clients show them as text,
+never as HTML or Markdown, and never make a link in them clickable.
+answer may contain line breaks ("\n"), for example a blank line and a heading line before the
+stored anomaly hits; clients keep them.
 ```
 
 ### Chart spec
@@ -316,14 +319,14 @@ GET /health -> 200
 ```contract server-and-mock
 The server binds 127.0.0.1:8000.
 CORS allows http://localhost:5173 and http://localhost:8501 only.
-Mock server: same models, and the same status codes except 413; canned answers chosen by keyword
+Mock server: same models, and the same 413 and 422 replies; canned answers chosen by keyword
 in the question:
   "revenue"     -> route rag, with citations
   "late"        -> route sql, with a bar chart
   "anomal"      -> route anomaly, with a table chart
   mode "local"  -> 503 {"detail": "Local mode is not configured on this machine."}
-The mock server has no body size limit, and its 422 body is FastAPI's default error list, which
-includes the submitted input.
+The mock server has no Host check (a request whose Host is not 127.0.0.1 or localhost gets 400
+from the real server only) and sends no other 500 or 503 than the mode "local" one.
 Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```
 
@@ -432,8 +435,12 @@ def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 5
   - SELECT or WITH ... SELECT only
   - no DML, DDL, COPY, CALL or DO anywhere in the tree
   - every referenced table is in allowed_tables
-  - deny the functions pg_sleep, pg_read_*, lo_*, dblink*, set_config, current_setting
+  - allow only these functions: count, sum, avg, min, max, round, abs, coalesce, nullif, lower,
+    upper, trim, length, date_trunc, extract, to_char, cast; any other function is refused
   - append LIMIT max_rows when there is none; clamp a larger LIMIT to max_rows
+  - FETCH FIRST n ROWS ONLY keeps min(n, max_rows) rows; FETCH ... WITH TIES is refused
+  - run every check again on the SQL about to be returned: sqlglot writes function names anew
+    when it generates SQL (pg_ſleep comes back as PG_SLEEP), so the output must pass as well
   - return the SQL to run; otherwise raise UnsafeSQLError(reason)
 ```
 
@@ -445,6 +452,9 @@ Module: database/charts/sql_to_chart.py
 def dataframe_to_chart(df: pd.DataFrame, chart_type: str | None = None, x: str | None = None,
                        y: list[str] | None = None, title: str = "") -> ChartSpec
 ChartSpec is imported from orchestrator.api_contract (see "Chart spec").
+A numeric column has an integer or float dtype, or the object dtype with every non-null cell a
+Decimal, int or float and never a bool. A bool column is never numeric and never a y field.
+With chart_type None, a list or dict cell anywhere in the frame gives "table".
 ```
 
 ## 6. Environment variables

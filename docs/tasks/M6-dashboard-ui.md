@@ -40,6 +40,10 @@ You create and change files only under these paths:
 
 - `frontend/`
 
+The folder `frontend/fallback/` holds the maintainer's dashboard and stays untouched: never change,
+add or delete a file there, and never import from it. Your app is `frontend/app.py` and your tests
+are in `frontend/tests/`.
+
 Every other path is off-limits: other folders, every `api.py`, `orchestrator/api_contract.py`,
 `pyproject.toml`, `uv.lock`, `.github/`, `AGENTS.md`, `CLAUDE.md`. A CI check rejects a pull request
 that changes any file outside the allowed paths. When you need a new dependency or a contract
@@ -99,8 +103,11 @@ answered has at least 1 citation; not_found, refused and clarify have citations 
 chart null.
 route lists the tools that ran, in the order rag, sql, anomaly, kg; it is [] when no tool ran.
 IDs are strings in JSON.
-answer and Citation.text are untrusted plain text: clients display them escaped, never as HTML
-or Markdown, and never make a link in them clickable.
+Every string the server sends is untrusted plain text: answer, warnings, each Citation field, the
+chart title, field names and cells, and the detail of an error reply. Clients show them as text,
+never as HTML or Markdown, and never make a link in them clickable.
+answer may contain line breaks ("\n"), for example a blank line and a heading line before the
+stored anomaly hits; clients keep them.
 ```
 
 ```contract chart-spec
@@ -157,14 +164,14 @@ GET /health -> 200
 ```contract server-and-mock
 The server binds 127.0.0.1:8000.
 CORS allows http://localhost:5173 and http://localhost:8501 only.
-Mock server: same models, and the same status codes except 413; canned answers chosen by keyword
+Mock server: same models, and the same 413 and 422 replies; canned answers chosen by keyword
 in the question:
   "revenue"     -> route rag, with citations
   "late"        -> route sql, with a bar chart
   "anomal"      -> route anomaly, with a table chart
   mode "local"  -> 503 {"detail": "Local mode is not configured on this machine."}
-The mock server has no body size limit, and its 422 body is FastAPI's default error list, which
-includes the submitted input.
+The mock server has no Host check (a request whose Host is not 127.0.0.1 or localhost gets 400
+from the real server only) and sends no other 500 or 503 than the mode "local" one.
 Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```
 
@@ -185,9 +192,12 @@ These define the part of the task that the contract leaves to you.
      "Not found", `refused` shows "Refused", `clarify` shows "Needs clarification".
    - The citations as a list; each entry shows its source, its ticker (or a dash when null) and its
      text. A 10-K citation identifies a passage, not a page; show no page number.
-   - Show the answer and each citation text exactly as received, as plain text: never as HTML or
-     Markdown, and with no clickable link. `st.text` shows text without Markdown or HTML parsing;
-     `st.write` and `st.markdown` parse Markdown, so never pass these texts to them.
+   - Show every string from the server exactly as received, as plain text: the answer, each
+     citation's fields, the warnings, the chart title, field names and cells, and the `detail` of
+     an error reply. Never show them as HTML or Markdown, and make no link in them clickable.
+     `st.text` shows text without Markdown or HTML parsing and, with its default `wrap=True`,
+     keeps the answer's line breaks. `st.write`, `st.markdown`, `st.caption`, `st.subheader`,
+     `st.error`, `st.warning` and `st.info` parse Markdown, so never pass these strings to them.
    - Any `warnings` as plain lines under the answer.
 2. Chart panel
    - Render `ChartSpec` of type `bar`, `line` and `pie` with Altair (it ships with Streamlit) and
@@ -198,13 +208,13 @@ These define the part of the task that the contract leaves to you.
 3. Mode toggle and health
    - A Local/Cloud toggle with a text label, default Cloud, that sends `mode` as `"local"` or
      `"cloud"` in the request body.
-   - A 503 response shows its `detail` text unchanged, for example the Local "not configured"
-     message.
+   - A 503 response shows its `detail` text unchanged, as plain text, for example the Local "not
+     configured" message.
    - A health indicator from `GET /health` shows the `status` and each component as text, for
      example "llm: up" and "status: degraded". Colour may add to the text, never replace it.
 4. API access
-   - The API base is read from the environment variable `SF_API_BASE` and defaults to
-     `http://127.0.0.1:8000`.
+   - The API base is read from the environment variable `SF_API_BASE`. When it is unset or empty,
+     the base is `http://127.0.0.1:8000`.
    - The client timeout is 100 seconds, above the server's 90 second cap, kept in a named constant.
    - Connection errors, timeouts, 422 and 503 each show one friendly line in the UI, and the UI
      never shows a stack trace. A 503 shows the server's `detail`; the other three use fixed
@@ -264,15 +274,19 @@ escapes):
 | status 503 with `{"detail": "LLM unavailable"}` | the text `"LLM unavailable"` unchanged | replacing the server's `detail` |
 
 Also assert the timeout constant equals 100 and the default API base is `http://127.0.0.1:8000`
-when `SF_API_BASE` is unset (use `monkeypatch.delenv`), and that setting `SF_API_BASE` changes it.
+when `SF_API_BASE` is unset (use `monkeypatch.delenv`) and when it is empty
+(`monkeypatch.setenv("SF_API_BASE", "")`), and that setting `SF_API_BASE` changes it.
 
 Streamlit `AppTest` (`streamlit.testing.v1.AppTest.from_file("frontend/app.py")`) with the client
 replaced by one that uses `httpx.MockTransport`; run the app and read the element tree:
 
 - A response with two citations renders both, each with its source, ticker and text.
-- An answer and a citation text that hold `<b>bold</b>` and `[link](https://example.com)` appear
-  character for character inside `at.text` element values and in no `at.markdown` element. This
-  catches rendering untrusted text as HTML or Markdown.
+- An answer, a citation text and a warning that hold `<b>bold</b>` and
+  `[link](https://example.com)` appear character for character inside `at.text` element values
+  and in no `at.markdown` element; so does a 503 `detail` that holds them, which also appears in no
+  `at.error` element. A chart `title` that holds them appears in no `at.markdown` or
+  `at.subheader` element. This catches rendering untrusted text as HTML or Markdown.
+- An answer `"Line one.\n\nLine two."` appears in one `at.text` value with both line breaks.
 - Each of `bar`, `line`, `pie` and `table` charts renders without an exception
   (`at.exception` is empty), with the title shown and a table view present.
 - A response with `chart` null shows no chart panel.
@@ -287,7 +301,7 @@ Mark any test that needs PostgreSQL with `@pytest.mark.integration` and any that
 data with `@pytest.mark.needs_data`; this task needs neither. Both markers are deselected by
 default. CI's integration job runs the `integration` tests with a PostgreSQL service only: no
 downloaded data and no other services. Run both locally with
-`uv run pytest -m "integration or needs_data" frontend`. Use no `pytest.skip`, `skipif`,
+`uv run pytest -m "integration or needs_data" frontend/tests`. Use no `pytest.skip`, `skipif`,
 `importorskip` or `xfail` anywhere.
 
 ## Rules
@@ -301,7 +315,7 @@ downloaded data and no other services. Run both locally with
 
 ## Definition of done
 
-- `uv run pytest frontend` passes.
+- `uv run pytest frontend/tests` passes.
 - The app runs against the mock server and shows an answer with citations, a bar chart, the Local
   503 message and the health text: `uv run uvicorn orchestrator.mock_server:app --port 8000` and
   `uv run streamlit run frontend/app.py`.
@@ -318,6 +332,7 @@ downloaded data and no other services. Run both locally with
    the contributor checked by hand (for example: used the app by keyboard only, checked each chart
    type against the mock server); how to run it; the checklist.
 4. Keep each pull request to one concern and under about 400 changed lines; for example, the API
-   client and chat first and the chart panel second.
+   client and chat first and the chart panel second. Give each one its own branch named
+   `m6/<topic>`, for example `m6/chart-panel`, made from an up-to-date `main`.
 5. Mark it ready for review by 2026-12-07. CI must be green, and the code owner's approval is
    required before it merges.

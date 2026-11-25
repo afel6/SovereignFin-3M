@@ -35,8 +35,8 @@ It checks the lock file, runs `ruff check`, `ruff format --check` and pytest wit
 Write the failing test first. Tests that need PostgreSQL carry the marker `integration`; tests that need downloaded data or models carry `needs_data`.
 Both are deselected by default: `uv run --env-file .env pytest -m "integration or needs_data" <path>`.
 CI's integration job runs the `integration` tests against a PostgreSQL service. CI never runs
-`needs_data` tests: run them locally with `uv run pytest -m needs_data <path>` and say in the
-pull request body that you ran them.
+`needs_data` tests: run them locally with `uv run --env-file .env pytest -m needs_data <path>`
+and say in the pull request body that you ran them.
 
 ## Pull requests
 
