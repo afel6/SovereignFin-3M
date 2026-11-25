@@ -3,50 +3,248 @@
 Run it with `uv run --env-file .env python -m orchestrator` (binds 127.0.0.1:8000).
 """
 
-import asyncio
-import time
-from collections.abc import AsyncIterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+import logging
+import os
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
-from starlette.middleware.trustedhost import TrustedHostMiddleware
+os.environ["HF_HUB_OFFLINE"] = "1"
+for _tracing_name in (
+    "LANGSMITH_TRACING_V2",
+    "LANGCHAIN_TRACING_V2",
+    "LANGSMITH_TRACING",
+    "LANGCHAIN_TRACING",
+):
+    os.environ[_tracing_name] = "false"
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
-from orchestrator import graph, llm
-from orchestrator.api_contract import (
+import asyncio  # noqa: E402
+import sqlite3  # noqa: E402
+import sys  # noqa: E402
+import time  # noqa: E402
+from collections.abc import AsyncIterator, Callable  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+from contextlib import ExitStack, asynccontextmanager  # noqa: E402
+from pathlib import Path  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
+
+import psycopg  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
+from langgraph.checkpoint.base import BaseCheckpointSaver  # noqa: E402
+from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
+from psycopg.conninfo import conninfo_to_dict  # noqa: E402
+from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
+
+from database.queries import QueryError  # noqa: E402
+from orchestrator import graph, llm, safety  # noqa: E402
+from orchestrator.api_contract import (  # noqa: E402
     AskRequest,
     AskResponse,
     ErrorDetail,
     HealthComponents,
     HealthResponse,
 )
-from orchestrator.mock_server import ALLOWED_ORIGINS
+from orchestrator.mock_server import ALLOWED_ORIGINS  # noqa: E402
+from rag_engine import api as rag_api  # noqa: E402
+from rag_engine.store import RetrievalError  # noqa: E402
 
-if TYPE_CHECKING:
-    from langgraph.checkpoint.base import BaseCheckpointSaver
+logger = logging.getLogger(__name__)
 
 ASK_WORKERS = 4
 ASK_TIMEOUT_S = 90.0
 GRAPH_DEADLINE_S = 88.0
+RETRY_AFTER_S = "20"
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+LIBPQ_OVERRIDES = ("PGHOSTADDR", "PGSERVICE")
+CHECKPOINT_PATH = (
+    Path(__file__).resolve().parents[1] / "data" / "checkpoints" / "orchestrator.sqlite"
+)
+POSTGRES_CONNECT_TIMEOUT_S = 2
+WARM_UP_QUERY = "warm up"
+HEALTH_QUERY = "health"
 MS_PER_SECOND = 1000
+REDACTED_LOGGERS = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+
+LLM_UNAVAILABLE = "LLM unavailable"
+QDRANT_UNAVAILABLE = "Qdrant unavailable"
+POSTGRES_UNAVAILABLE = "Postgres unavailable"
+INTERNAL_ERROR = "Internal error"
+NOT_LOOPBACK = "{key} must point to 127.0.0.1"
+CHECKPOINT_FOLDER_FAILED = "The checkpoint folder data/checkpoints cannot be created ({error})."
+CHECKPOINT_FILE_FAILED = (
+    "The checkpoint database data/checkpoints/orchestrator.sqlite "
+    "cannot be opened for writing ({error})."
+)
 
 
-def create_app(checkpointer: "BaseCheckpointSaver | None" = None, warm_up: bool = True) -> FastAPI:
+class StartupError(RuntimeError):
+    """The server cannot start safely; the message is one friendly line."""
+
+
+def _not_loopback(key: str) -> StartupError:
+    return StartupError(NOT_LOOPBACK.format(key=key))
+
+
+def _entries_are_loopback(value: str) -> bool:
+    return all(entry in LOOPBACK_HOSTS for entry in value.split(","))
+
+
+def _check_database_url(url: str) -> None:
+    for name in LIBPQ_OVERRIDES:
+        if name in os.environ:
+            raise _not_loopback(name)
+    try:
+        parts = conninfo_to_dict(url)
+    except Exception:
+        raise _not_loopback("DATABASE_URL") from None
+    if "service" in parts or "host" not in parts:
+        raise _not_loopback("DATABASE_URL")
+    if not _entries_are_loopback(str(parts["host"])):
+        raise _not_loopback("DATABASE_URL")
+    if "hostaddr" in parts and not _entries_are_loopback(str(parts["hostaddr"])):
+        raise _not_loopback("DATABASE_URL")
+
+
+def _check_qdrant_url(url: str) -> None:
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        raise _not_loopback("QDRANT_URL") from None
+    if host not in LOOPBACK_HOSTS:
+        raise _not_loopback("QDRANT_URL")
+
+
+def _check_loopback() -> None:
+    """Refuse to start when the database or vector store is not on this machine."""
+    url = os.environ.get("DATABASE_URL", "")
+    if url:
+        _check_database_url(url)
+    qdrant = os.environ.get("QDRANT_URL", "")
+    if qdrant:
+        _check_qdrant_url(qdrant)
+
+
+def _open_checkpoint_db() -> sqlite3.Connection:
+    """Open the checkpoint database and prove it can be written."""
+    path = CHECKPOINT_PATH
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise StartupError(CHECKPOINT_FOLDER_FAILED.format(error=type(exc).__name__)) from None
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(path, check_same_thread=False)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("CREATE TABLE sf_write_probe (x)")
+        conn.rollback()
+    except (sqlite3.Error, OSError) as exc:
+        if conn is not None:
+            conn.close()
+        raise StartupError(CHECKPOINT_FILE_FAILED.format(error=type(exc).__name__)) from None
+    return conn
+
+
+def check_startup() -> None:
+    """Run the checks that must pass before the server binds its port."""
+    _check_loopback()
+    _open_checkpoint_db().close()
+
+
+def _install_redaction() -> Callable[[], None]:
+    """Hide secret values in every log handler; the result undoes it."""
+    secret_filter = safety.RedactSecretsFilter()
+    root = logging.getLogger()
+    added = None
+    if not root.handlers:
+        added = logging.StreamHandler(sys.stderr)
+        root.addHandler(added)
+    handlers = [h for name in REDACTED_LOGGERS for h in logging.getLogger(name).handlers]
+    for handler in handlers:
+        handler.addFilter(secret_filter)
+
+    def remove() -> None:
+        for handler in handlers:
+            handler.removeFilter(secret_filter)
+        if added is not None:
+            root.removeHandler(added)
+
+    return remove
+
+
+@asynccontextmanager
+async def _run_lifespan(
+    app: FastAPI, checkpointer: BaseCheckpointSaver | None, warm_up: bool
+) -> AsyncIterator[None]:
+    with ExitStack() as stack:
+        stack.callback(_install_redaction())
+        _check_loopback()
+        saver = checkpointer
+        if saver is None:
+            conn = _open_checkpoint_db()
+            stack.callback(conn.close)
+            saver = SqliteSaver(conn)
+        app.state.graphs = graph.build_graphs(saver)
+        pool = ThreadPoolExecutor(max_workers=ASK_WORKERS, thread_name_prefix="ask")
+        app.state.pool = pool
+        stack.callback(pool.shutdown, wait=False, cancel_futures=True)
+        if warm_up:
+            _warm_up()
+        yield
+
+
+def _warm_up() -> None:
+    try:
+        rag_api.search(WARM_UP_QUERY, k=1)
+    except Exception as exc:
+        logger.warning("Warm-up search failed: %s", type(exc).__name__)
+
+
+def _error_reply(status: int, text: str, retry_after: bool = False) -> JSONResponse:
+    headers = {"Retry-After": RETRY_AFTER_S} if retry_after else None
+    return JSONResponse(status_code=status, content={"detail": text}, headers=headers)
+
+
+def _map_error(exc: Exception) -> JSONResponse:
+    if isinstance(exc, llm.LLMError):
+        if exc.kind == "not_configured":
+            return _error_reply(503, str(exc))
+        return _error_reply(503, LLM_UNAVAILABLE, retry_after=exc.kind == "rate_limited")
+    if isinstance(exc, RetrievalError):
+        return _error_reply(503, QDRANT_UNAVAILABLE)
+    if isinstance(exc, QueryError):
+        return _error_reply(503, POSTGRES_UNAVAILABLE)
+    logger.error("POST /ask failed: %s", type(exc).__name__)
+    return _error_reply(500, INTERNAL_ERROR)
+
+
+async def _answer(app: FastAPI, request: AskRequest) -> AskResponse | JSONResponse:
+    started = time.perf_counter()
+    work: asyncio.Future[AskResponse] | None = None
+    try:
+        llm.ensure_configured(request.mode)
+        deadline = time.monotonic() + GRAPH_DEADLINE_S
+        work = asyncio.get_running_loop().run_in_executor(
+            app.state.pool, graph.answer, app.state.graphs, request, deadline
+        )
+        response = await asyncio.wait_for(work, ASK_TIMEOUT_S)
+    except TimeoutError as exc:
+        if work is not None and work.cancelled():  # the cap, not a TimeoutError from the graph
+            return _error_reply(503, LLM_UNAVAILABLE)
+        return _map_error(exc)
+    except Exception as exc:
+        return _map_error(exc)
+    latency_ms = max(0, round((time.perf_counter() - started) * MS_PER_SECOND))
+    return response.model_copy(update={"latency_ms": latency_ms, "mode": request.mode})
+
+
+def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = True) -> FastAPI:
     """Build the API; the lifespan compiles the graphs and starts the worker pool."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.graphs = graph.build_graphs(checkpointer)
-        pool = ThreadPoolExecutor(max_workers=ASK_WORKERS, thread_name_prefix="ask")
-        app.state.pool = pool
-        try:
+        async with _run_lifespan(app, checkpointer, warm_up):
             yield
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="SovereignFin-3M API", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
@@ -58,17 +256,13 @@ def create_app(checkpointer: "BaseCheckpointSaver | None" = None, warm_up: bool 
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
-    @app.post("/ask", response_model=AskResponse, responses={503: {"model": ErrorDetail}})
+    @app.post(
+        "/ask",
+        response_model=AskResponse,
+        responses={500: {"model": ErrorDetail}, 503: {"model": ErrorDetail}},
+    )
     async def ask(request: AskRequest) -> Response | AskResponse:
-        started = time.perf_counter()
-        llm.ensure_configured(request.mode)
-        deadline = time.monotonic() + GRAPH_DEADLINE_S
-        work = asyncio.get_running_loop().run_in_executor(
-            app.state.pool, graph.answer, app.state.graphs, request, deadline
-        )
-        response = await asyncio.wait_for(work, ASK_TIMEOUT_S)
-        latency_ms = max(0, round((time.perf_counter() - started) * MS_PER_SECOND))
-        return response.model_copy(update={"latency_ms": latency_ms, "mode": request.mode})
+        return await _answer(app, request)
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -86,15 +280,31 @@ def _status(up: bool) -> str:
 
 
 def _llm_up() -> bool:
-    return False
+    try:
+        llm.ensure_configured("cloud")
+    except Exception:
+        return False
+    return True
 
 
 def _qdrant_up() -> bool:
-    return False
+    try:
+        rag_api.search(HEALTH_QUERY, k=1)
+    except Exception:
+        return False
+    return True
 
 
 def _postgres_up() -> bool:
-    return False
+    url = os.environ.get("DATABASE_URL", "")
+    if not url:
+        return False
+    try:
+        with psycopg.connect(url, connect_timeout=POSTGRES_CONNECT_TIMEOUT_S):
+            pass
+    except Exception:
+        return False
+    return True
 
 
 app = create_app()
