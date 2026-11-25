@@ -74,9 +74,10 @@ _SMALL_NUMBER_WORDS = (
 _MAGNITUDE_WORDS = frozenset({"hundred", "thousand", "million", "billion", "trillion", "dozen"})
 _NUMBER_WORD = "(?:" + "|".join([*_SMALL_NUMBER_WORDS, *_MAGNITUDE_WORDS]) + ")(?![a-z])"
 _NUMBER_WORD_RE = re.compile(_NUMBER_WORD, re.IGNORECASE)
-# A run of number words joined by spaces or hyphens; "900-billion" stays one hyphen-joined label.
+# A run of number words joined by spaces, hyphens or an en dash; "900-billion" stays one
+# hyphen-joined label.
 _WORD_RUN_RE = re.compile(
-    rf"(?<!\w)(?<!\d-){_NUMBER_WORD}(?:(?:\s+|-){_NUMBER_WORD})*", re.IGNORECASE
+    rf"(?<!\w)(?<!\d-){_NUMBER_WORD}(?:(?:\s+|[-\u2010-\u2013]){_NUMBER_WORD})*", re.IGNORECASE
 )
 
 _CITATION_RE = re.compile(r"\[E\d+\]")

@@ -391,6 +391,8 @@ REJECT = [
         "spelled_figure_matches_unrelated_digits",
     ),
     ("twenty-five", ["Apple sold units"], "", "two_word_run_without_scale_word"),
+    ("twenty\u2010five", ["Apple sold units"], "", "run_split_at_unicode_hyphen"),
+    ("twenty\u2013five", ["Apple sold units"], "", "run_split_at_en_dash"),
     ("million", ["Apple sold units"], "", "lone_scale_word_ignored"),
     ("Four Hundred", ["Apple sold units"], "", "run_in_capitals_ignored"),
     ("four hundred", ["four hundred thousand units"], "", "run_matched_as_prefix_of_longer_run"),
