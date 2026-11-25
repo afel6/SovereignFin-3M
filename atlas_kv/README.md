@@ -34,7 +34,8 @@ Write the AtlasKV dataset (`sovfin_kv.json` and `sovfin_kv_split.json`):
 
 The notebook `notebooks/atlaskv_colab.ipynb` trains a Llama-3.2-1B AtlasKV model on the synthetic graph
 and compares it with the same facts placed in the prompt. Only seeded synthetic data is used, and it is
-regenerated inside Colab and checked against `data/manifest.json`.
+regenerated inside Colab and checked against the hashes committed in
+`data_pipeline/tests/test_synth.py`, which the laptop's data also matches.
 
 1. Push the branch that holds `atlas_kv/kg2kv.py`, then set `REPO_REF` in the first code cell to it.
 2. Open `notebooks/atlaskv_colab.ipynb` in Google Colab.
