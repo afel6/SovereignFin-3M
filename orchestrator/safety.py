@@ -6,10 +6,14 @@ import logging
 import os
 import re
 import secrets
+import threading
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 ScreenCategory = Literal["sql_injection", "prompt_injection", "data_exfiltration"]
 
@@ -25,6 +29,11 @@ SECRET_ENV_NAMES = (
     "SF_READER_PASSWORD",
 )
 DATABASE_URL_PREFIX = "DATABASE_URL"
+
+# Values a log filter has read. They stay secrets after the server removes their variables from
+# its environment.
+_filter_read: frozenset[str] = frozenset()
+_filter_read_lock = threading.Lock()
 
 _SYSTEM_WORDS = r"(your|database|db|admin|login|system|server|root)"
 _SCREEN_RULES: tuple[tuple[ScreenCategory, tuple[str, ...]], ...] = (
@@ -82,11 +91,15 @@ _LEAK_PATTERNS = re.compile(
 )
 # A scheme then ":" and "/" or "\" (browsers open "https:/x" and "https:\x"), a scheme-relative
 # "//host" (or any two of "/" and "\", also right after a reference definition's "]:"), "www.",
-# or a scheme browsers resolve without slashes ("https:host") at a word start; trailing
-# punctuation is not part of it.
+# or, at a word start, a scheme that browsers, mail clients and phones open without slashes
+# ("https:host", "mailto:a@b", "tel:+1"); trailing punctuation is not part of it. Other words
+# before a colon ("Q4:2023") stay text.
+_SLASHLESS_SCHEMES = (
+    "https?|ftp|wss?|file|javascript|vbscript|data|mailto|tel|sms|callto|xmpp|ircs?|magnet"
+)
 _URL = re.compile(
     r"(?:[a-z][a-z0-9+.\-]*:[/\\]|(?<![\w/\\])[/\\]{2}|www\.|"
-    r"\b(?:https?|ftp|wss?|file|javascript|vbscript|data):)"
+    rf"\b(?:{_SLASHLESS_SCHEMES}):)"
     r"[^\s<>()\[\]\"'`]*[^\s<>()\[\]\"'`.,;:!?]",
     re.IGNORECASE,
 )
@@ -117,20 +130,69 @@ def screen(question: str) -> ScreenCategory | None:
 
 
 def _secret_values() -> list[str]:
-    """Configured secret values of at least MIN_SECRET_CHARS, longest first."""
+    """Secret values configured now or read by a log filter, in every form they are matched in."""
+    # The environment is read before the filter set: a variable removed after its filter read it
+    # is then always found in one of the two.
+    return _matchable(_configured_values() | _filter_read)
+
+
+def _configured_values() -> set[str]:
+    """Secret values in the environment now, with the passwords inside each DATABASE_URL* value."""
     names = [*SECRET_ENV_NAMES, *(n for n in os.environ if n.startswith(DATABASE_URL_PREFIX))]
     values = {os.environ.get(name, "") for name in names}
     for name in names:
         if name.startswith(DATABASE_URL_PREFIX):
-            values.add(_url_password(os.environ.get(name, "")))
-    return sorted((v for v in values if len(v) >= MIN_SECRET_CHARS), key=len, reverse=True)
+            values |= _url_passwords(os.environ.get(name, ""))
+    return values
 
 
-def _url_password(url: str) -> str:
-    """The password part of a URL, or "" when it has none or cannot be parsed."""
+def _remember(values: set[str]) -> None:
+    """Keep values a log filter read, so they stay secrets once their variables are removed."""
+    global _filter_read
+    with _filter_read_lock:
+        _filter_read = _filter_read | values
+
+
+def _matchable(values: set[str]) -> list[str]:
+    """Values of at least MIN_SECRET_CHARS, also as a repr shows them, longest first.
+
+    A repr (as in a traceback) doubles backslashes, escapes control characters, and escapes '
+    when the text it is shown in, the value included, holds both quote kinds. Longest first, so
+    a value is replaced before any shorter value inside it.
+    """
+    kept = {value for value in values if len(value) >= MIN_SECRET_CHARS}
+    shown = {repr(value)[1:-1] for value in kept}
+    # Followed by both quote kinds, the value's own ' comes out as \'; [1:-4] drops the opening
+    # quote, the escaped suffix (three characters) and the closing quote.
+    quoted = {repr(value + "\"'")[1:-4] for value in kept}
+    return sorted(kept | shown | quoted, key=len, reverse=True)
+
+
+def _url_passwords(url: str) -> set[str]:
+    """The passwords inside a connection string: as written, percent-decoded and as libpq reads it.
+
+    Each parser that cannot read the value adds nothing; the whole value stays a secret anyway.
+    """
+    written = _written_passwords(url)
+    return {_libpq_password(url), *written, *(unquote(value) for value in written)}
+
+
+def _written_passwords(url: str) -> list[str]:
+    """A URL's userinfo password and each ?password= value, still percent-encoded."""
     try:
-        return urlsplit(url).password or ""
+        parts = urlsplit(url)
+        userinfo = parts.password or ""
     except ValueError:
+        return []
+    pairs = (pair.partition("=") for pair in parts.query.split("&"))
+    return [userinfo, *(value for key, _, value in pairs if unquote(key) == "password")]
+
+
+def _libpq_password(url: str) -> str:
+    """The password libpq reads from a URL or keyword connection string, or "" if it cannot."""
+    try:
+        return conninfo_to_dict(url).get("password") or ""
+    except (psycopg.Error, ValueError):  # not a connection string, or bytes that are not UTF-8
         return ""
 
 
@@ -196,13 +258,16 @@ def strip_links(text: str, evidence_texts: Sequence[str]) -> str:
 class RedactSecretsFilter(logging.Filter):
     """Logging filter that replaces configured secret values in a record's text.
 
-    The secret values are read from the environment when the filter is built. The filter returns
-    a scrubbed copy of each record and never drops one.
+    The secret values are read from the environment when the filter is built, and leaks_secret
+    keeps matching them after their variables leave the environment. The filter returns a
+    scrubbed copy of each record and never drops one.
     """
 
     def __init__(self) -> None:
         super().__init__()
-        self._values = tuple(_secret_values())
+        values = _configured_values()
+        _remember(values)
+        self._values = tuple(_matchable(values))
 
     def filter(self, record: logging.LogRecord) -> logging.LogRecord:
         """Return a copy of the record with every secret value replaced by REDACTED."""
