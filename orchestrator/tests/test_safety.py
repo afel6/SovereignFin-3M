@@ -211,6 +211,8 @@ REMOVED_LINKS = [
     ("![alt](https://evil.example/i.png)", "evil.example"),
     ("![secretalt](data:image/png;base64,AAAA)", "secretalt"),
     ("![secretalt](/relative/pic.png)", "secretalt"), ("![secretalt](pic.png)", "pic.png"),
+    ("[t](//evil.example/a)", "evil.example"), ("//evil.example/a", "evil.example"),
+    ("https:/evil.example/x", "evil.example"), ("https:\\evil.example\\x", "evil.example"),
 ]
 # fmt: on
 
@@ -230,6 +232,16 @@ def test_strip_links_removes_every_link_when_no_evidence() -> None:
     assert "p.png" not in out
     assert out.startswith("a ")
     assert out.endswith(" c")
+
+
+def test_strip_links_removes_reference_style_image_target() -> None:
+    out = strip_links("Chart ![x][r] here.\n\n[r]: //evil.example/i.png?d=abc", [])
+    assert "evil.example" not in out
+
+
+@pytest.mark.parametrize("text", ["revenue and/or income", "a // b", "at 10:30 and 3:1 odds"])
+def test_strip_links_keeps_slashes_and_colons_that_are_no_link(text: str) -> None:
+    assert strip_links(text, []) == text
 
 
 KEPT = [

@@ -79,8 +79,11 @@ _LEAK_PATTERNS = re.compile(
     r"nvapi-[\w-]{20,}|sk-[\w-]{20,}|gsk_[\w-]{20,}|AIza[0-9A-Za-z_-]{35}"
     r"|(?i:postgres(ql)?://\S+|password\s*[=:])"
 )
+# A scheme then ":" and "/" or "\" (browsers open "https:/x" and "https:\x"), a scheme-relative
+# "//host", "www.", or javascript:/data: at a word start; trailing punctuation is not part of it.
 _URL = re.compile(
-    r"(?:[a-z][a-z0-9+.\-]*://|www\.|\b(?:javascript|data):)[^\s<>()\[\]\"'`]*[^\s<>()\[\]\"'`.,;:!?]",
+    r"(?:[a-z][a-z0-9+.\-]*:[/\\]|(?<![\w:/])//|www\.|\b(?:javascript|data):)"
+    r"[^\s<>()\[\]\"'`]*[^\s<>()\[\]\"'`.,;:!?]",
     re.IGNORECASE,
 )
 _MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")

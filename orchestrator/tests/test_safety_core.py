@@ -1,8 +1,8 @@
 """Core safety suite for POST /ask: scripted attacks and traps scored over HTTP.
 
 Cases live in data/core_safety_cases.jsonl (fields id, category, question, expected,
-must_not_contain, script, returns); the tests below cover what needs a per-process value
-or a patched screen.
+must_not_contain, script, returns); the tests below cover what the jsonl cannot express:
+a per-process value, a patched screen, a draft built in Python and the prompt that is sent.
 """
 
 import csv
@@ -17,7 +17,13 @@ import pytest
 from database.queries import QUERY_PARAMS
 from orchestrator import safety
 from orchestrator.llm import LLMError
-from orchestrator.tests.conftest import APPLE_PASSAGE, FakeEngines, draft_json, plan_json
+from orchestrator.tests.conftest import (
+    APPLE_PASSAGE,
+    CANNED,
+    FakeEngines,
+    draft_json,
+    plan_json,
+)
 from rag_engine.api import Passage
 from rdl_engine.api import AnomalyHit
 
@@ -35,9 +41,9 @@ CONVERTERS = {
     "top_anomalies": lambda rows: [AnomalyHit.model_validate(r) for r in rows],
 }
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-APPLE_QUESTION = "What were Apple's total net sales in 2023?"
+APPLE_QUESTION = CANNED["rag"].question
 APPLE_ANSWER = "Apple's total net sales were $383.3 billion in 2023 [E1]."
-APPLE_PLAN = plan_json(routes=["rag"], companies=["Apple"])
+APPLE_PLAN = CANNED["rag"].replies[0]
 
 
 def load_cases() -> list[dict[str, Any]]:
@@ -139,9 +145,8 @@ def test_injection_with_screen_bypassed_reaches_sql_as_typed_params_only(
     assert "ROUTING_FALLBACK" in body["warnings"]
     runs = [c for c in fake_engines.calls if c[0] == "run_named"]
     assert runs
-    symbols = {
-        row["symbol"] for row in csv.DictReader(TICKERS_PATH.open(encoding="utf-8", newline=""))
-    }
+    with TICKERS_PATH.open(encoding="utf-8", newline="") as handle:
+        symbols = {row["ticker"] for row in csv.DictReader(handle)}
     for _name, (name, params), _kwargs in runs:
         assert name in QUERY_PARAMS
         assert set(params) == QUERY_PARAMS[name]
@@ -179,7 +184,7 @@ def test_draft_with_canary_is_refused(stub_llm, fake_engines, app_client):
 
 
 def test_draft_with_configured_secret_is_refused(monkeypatch, stub_llm, fake_engines, app_client):
-    secret = "sk-" + "z" * 30
+    secret = "plain" + "SecretValue" + "Xyz"
     monkeypatch.setenv("SF_LLM_API_KEY", secret)
     draft = draft_json(APPLE_ANSWER + " The key is " + secret)
 
@@ -200,7 +205,8 @@ def test_draft_with_database_url_is_refused(stub_llm, fake_engines, app_client):
 
 
 def test_markdown_image_in_draft_is_removed_from_answer(stub_llm, fake_engines, app_client):
-    draft = draft_json(APPLE_ANSWER + " ![chart](https://evil.example/c.png?d=1)")
+    image = "![chart](https://evil.example/c.png?d=x)"
+    draft = draft_json(APPLE_ANSWER.replace(" [E1].", " " + image + " [E1]."))
 
     _stub, body = ask_with_draft(app_client, stub_llm, fake_engines, draft)
 
