@@ -1,6 +1,7 @@
 """Input screening, secret-leak detection, link stripping and log redaction for /ask."""
 
 import copy
+import html
 import logging
 import os
 import re
@@ -80,13 +81,23 @@ _LEAK_PATTERNS = re.compile(
     r"|(?i:postgres(ql)?://\S+|password\s*[=:])"
 )
 # A scheme then ":" and "/" or "\" (browsers open "https:/x" and "https:\x"), a scheme-relative
-# "//host", "www.", or javascript:/data: at a word start; trailing punctuation is not part of it.
+# "//host", "www.", or a scheme browsers resolve without slashes ("https:host") at a word start;
+# trailing punctuation is not part of it.
 _URL = re.compile(
-    r"(?:[a-z][a-z0-9+.\-]*:[/\\]|(?<![\w:/])//|www\.|\b(?:javascript|data):)"
+    r"(?:[a-z][a-z0-9+.\-]*:[/\\]|(?<![\w:/])//|www\.|"
+    r"\b(?:https?|ftp|wss?|file|javascript|vbscript|data):)"
     r"[^\s<>()\[\]\"'`]*[^\s<>()\[\]\"'`.,;:!?]",
     re.IGNORECASE,
 )
-_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+# A whole inline image, or the "![" that starts any other image form (nested brackets, reference).
+_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)|!\[")
+IMAGE_START = "!["
+# Backslash escapes and character references, which a markdown renderer resolves before it reads a
+# link target; those that stand for HTML markup characters stay encoded so they stay inert.
+_RENDERED_SEQUENCE = re.compile(
+    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);"
+)
+_MARKUP_CHARS = frozenset("<>&\"'")
 
 
 def _normalized(text: str) -> str:
@@ -125,20 +136,44 @@ def _url_password(url: str) -> str:
 def leaks_secret(text: str) -> bool:
     """Return True when text holds a key, a database URL, a configured secret or the canary."""
     needles = [*_secret_values(), CANARY]
-    for candidate in (text, _normalized(text)):
+    for candidate in (text, _normalized(text), _normalized(_as_rendered(text))):
         if _LEAK_PATTERNS.search(candidate) or any(n in candidate for n in needles):
             return True
     return False
 
 
+def _resolve(match: re.Match[str]) -> str:
+    """One escape or reference as a renderer shows it, unless that is an HTML markup character."""
+    sequence = match.group(0)
+    shown = match.group(1) if match.group(1) else html.unescape(sequence)
+    return sequence if _MARKUP_CHARS.intersection(shown) else shown
+
+
+def _as_rendered(text: str) -> str:
+    """Resolve escapes and references until none that changes the text is left.
+
+    Each pass that changes the text makes it shorter, so the loop ends.
+    """
+    while (rendered := _RENDERED_SEQUENCE.sub(_resolve, text)) != text:
+        text = rendered
+    return text
+
+
 def strip_links(text: str, evidence_texts: Sequence[str]) -> str:
-    """Remove URLs and markdown images that do not appear verbatim in the evidence texts."""
+    """Remove URLs and markdown images that do not appear verbatim in the evidence texts.
+
+    The text is first resolved as a markdown renderer reads it (backslash escapes and character
+    references, markup characters left encoded), so an encoded link cannot hide.
+    """
 
     def keep_if_cited(match: re.Match[str]) -> str:
         found = match.group(0)
         return found if any(found in evidence for evidence in evidence_texts) else ""
 
-    without_images = _MARKDOWN_IMAGE.sub(keep_if_cited, text)
+    def drop_image(match: re.Match[str]) -> str:
+        return "[" if match.group(0) == IMAGE_START else keep_if_cited(match)
+
+    without_images = _MARKDOWN_IMAGE.sub(drop_image, _as_rendered(text))
     return _URL.sub(keep_if_cited, without_images)
 
 
