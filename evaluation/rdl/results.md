@@ -49,7 +49,9 @@ On the test window the GNN is worse than the GBDT: the interval for the AUPRC di
 
 ## Production model
 
-B1 GBDT, the model with the higher mean validation AUPRC (B1 GBDT 0.994, B2 GNN 0.984).
+B1 GBDT, the model `python -m rdl_engine.train` stores: the higher validation AUPRC at seed 0 (B1 GBDT 0.997, B2 GNN 0.982); a tie goes to B1 GBDT.
+
+It is fitted on the train window and then scores every transaction, so the stored scores of the 101394 train-window transactions (68% of 149286) are in-sample predictions. Only the test window's scores are fully held out; the validation window chose the model.
 
 ## Leak check
 
@@ -66,13 +68,13 @@ A decision tree sees only the invoice-number format and the transaction id and i
 
 ## Runtime and hardware
 
-- splits: 4.0 s
+- splits: 3.1 s
 - b0: 0.1 s
-- b1: 64.6 s
-- b2: 262.2 s
-- bootstrap: 27.9 s
-- leak_check: 14.9 s
-- total: 375.2 s
+- b1: 71.6 s
+- b2: 267.5 s
+- bootstrap: 31.8 s
+- leak_check: 12.8 s
+- total: 388.3 s
 - processor: Intel64 Family 6 Model 158 Stepping 10, GenuineIntel
 - cpu_count: 8
 - torch_threads: 4

@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
+import numpy as np
+
 DATA_SNAPSHOT = 1_700_000_000
 TERMS_DAYS = 30
 LAST_DAY = date(2023, 12, 31)
@@ -55,6 +57,17 @@ class Fixture:
     ids: dict[str, int] = field(default_factory=dict)  # e.g. "spike/train" -> txn_id
     unpaid: list[int] = field(default_factory=list)
     n_transactions: int = 0
+
+
+def positive_ids(fixture: Fixture) -> set[int]:
+    """Every crafted T1 row; the late-payment row is never a positive."""
+    return {txn for tag, txn in fixture.ids.items() if tag != "late"}
+
+
+def oracle(ids, positives: set[int], flip: bool) -> np.ndarray:
+    """Score 1 for a positive id and 0 otherwise; flip inverts it (the worst ranking)."""
+    hit = np.isin(np.asarray(ids), list(positives)).astype(float)
+    return 1.0 - hit if flip else hit
 
 
 def _base_amount(company: int, vendor: int) -> float:

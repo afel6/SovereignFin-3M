@@ -1,17 +1,23 @@
 """Tests for evaluation/rdl/run.py and report.py on the small hand-built data set."""
 
 import dataclasses
+import subprocess
+import sys
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from evaluation.rdl import report, run
-from rdl_engine.data import T1_TYPES
+from rdl_engine import gbdt, gnn
+from rdl_engine.data import MISSING_MESSAGE, T1_TYPES
 from rdl_engine.gnn import GnnConfig
-from rdl_engine.tests.fixture_data import DATA_SNAPSHOT, write_fixture
+from rdl_engine.tests.fixture_data import DATA_SNAPSHOT, oracle, positive_ids, write_fixture
 
 MODELS = report.MODELS
 SEEDS = (0, 1)
 BOOTSTRAP = 20
+SUBPROCESS_LIMIT_SECONDS = 300  # only catches a hang; a start takes about 35 s
 POSITIVES_PER_WINDOW = 7  # spike, duplicate, weekend, new vendor and 3 split rows
 SMALL = run.EvalConfig(
     seeds=SEEDS, gnn=GnnConfig(hidden=8, epochs=3, eval_every=1), bootstrap_samples=BOOTSTRAP
@@ -182,3 +188,96 @@ def test_main_data_file_that_is_a_folder_is_one_line_failure(tmp_path, capsys):
     code = run.main(["--data-dir", str(data_dir), "--out", str(tmp_path / "r.md")])
     assert code == 1
     assert _failure_line(capsys) == "companies.csv is a folder, not a data file.\n"
+
+
+PRODUCTION_HEAD = "## Production model"
+
+
+def production_lines(text):
+    start = text.index(PRODUCTION_HEAD) + len(PRODUCTION_HEAD)
+    section = text[start : text.index("\n## ", start)]
+    return [ln for ln in section.splitlines() if ln.strip()]
+
+
+def test_production_model_is_the_training_seed_choice(fixture, monkeypatch):
+    """Fails if the model is named by the mean, the first run or not by choose at seed 0."""
+    positives = positive_ids(fixture)
+    monkeypatch.setattr(gbdt, "fit_gbdt", lambda features, y, seed: seed)
+    monkeypatch.setattr(
+        gbdt, "predict_gbdt", lambda model, f: oracle(f.index, positives, flip=(model != 0))
+    )
+    monkeypatch.setattr(gnn, "fit_gnn", lambda *args, **kwargs: args[-1])
+
+    def predict_gnn(model, graph):
+        n = graph["transaction"].x.shape[0]
+        return oracle(np.arange(1, n + 1), positives, flip=(model == 0))
+
+    monkeypatch.setattr(gnn, "predict_gnn", predict_gnn)
+    config = run.EvalConfig(seeds=(1, 0, 2), gnn=SMALL.gnn, bootstrap_samples=BOOTSTRAP)
+    out = run.evaluate(fixture.data_dir, config)
+    assert out.production == "B1 GBDT"
+    assert out.production_seed == 0
+    assert out.production_val["B1 GBDT"] == pytest.approx(1.0)
+    assert out.production_val["B2 GNN"] < 1.0 - 1e-9
+    text = report.render(out)
+    first = production_lines(text)[0]
+    v1, v2 = out.production_val["B1 GBDT"], out.production_val["B2 GNN"]
+    assert first.startswith("B1 GBDT, ")
+    assert "at seed 0" in first
+    assert f"B1 GBDT {v1:.3f}, B2 GNN {v2:.3f}" in first
+    assert "mean" not in "\n".join(production_lines(text))
+
+
+def test_render_production_line_names_model_and_validation_scores(results):
+    """Fails if the production line lacks the model, the seed, both scores or the tie rule."""
+    changed = dataclasses.replace(
+        results,
+        production="B2 GNN",
+        production_seed=0,
+        production_val={"B1 GBDT": 0.5, "B2 GNN": 0.75},
+    )
+    assert production_lines(report.render(changed))[0] == (
+        "B2 GNN, the model `python -m rdl_engine.train` stores: the higher validation AUPRC "
+        "at seed 0 (B1 GBDT 0.500, B2 GNN 0.750); a tie goes to B1 GBDT."
+    )
+
+
+def test_eval_config_requires_the_training_seed():
+    """Fails if seeds without the training seed 0 are accepted, or ones with it are refused."""
+    with pytest.raises(ValueError):
+        run.EvalConfig(seeds=(1, 2))
+    assert run.EvalConfig(seeds=(2, 0)).seeds == (2, 0)
+
+
+@pytest.mark.parametrize(
+    ("targets", "n_train", "share"),
+    [((68, 12, 20), 68, "68%"), ((30, 10, 60), 30, "30%")],
+)
+def test_render_discloses_in_sample_train_scores(results, targets, n_train, share):
+    """Fails if the in-sample disclosure is missing or its counts and share are not computed."""
+    counts = {
+        name: {**results.counts[name], "targets": n}
+        for name, n in zip(("train", "val", "test"), targets, strict=True)
+    }
+    text = report.render(dataclasses.replace(results, counts=counts))
+    assert production_lines(text)[1] == (
+        "It is fitted on the train window and then scores every transaction, so the stored "
+        f"scores of the {n_train} train-window transactions ({share} of 100) are in-sample "
+        "predictions. Only the test window's scores are fully held out; the validation "
+        "window chose the model."
+    )
+
+
+def test_missing_data_dir_prints_only_the_friendly_line(tmp_path):
+    """Fails if a missing data folder prints anything but the friendly line, or writes the file."""
+    root = Path(__file__).resolve().parents[3]
+    out = tmp_path / "r.md"
+    done = subprocess.run(
+        [sys.executable, "-m", "evaluation.rdl.run", "--data-dir", str(tmp_path / "nowhere"),
+         "--out", str(out)],
+        cwd=root, capture_output=True, text=True, timeout=SUBPROCESS_LIMIT_SECONDS, check=False,
+    )  # fmt: skip
+    assert done.returncode == 1
+    assert done.stdout == MISSING_MESSAGE + "\n"
+    assert done.stderr == ""
+    assert not out.exists()

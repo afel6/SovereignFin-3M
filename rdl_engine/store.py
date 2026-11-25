@@ -23,6 +23,8 @@ MISSING_TRANSACTIONS_MESSAGE = (
 )
 WRITE_FAILED_MESSAGE = "Writing anomaly scores failed."
 READ_FAILED_MESSAGE = "The database query failed."
+# PostgreSQL's LIMIT is a bigint; a larger k asks for every row, which this limit already gives.
+LIMIT_MAX = 2**63 - 1
 
 UPSERT_SQL = """
 INSERT INTO anomaly_scores (txn_id, model_version, score, reasons, data_snapshot)
@@ -101,6 +103,24 @@ def write_scores(
         conn.close()
 
 
+def _storable(text: str, encoding: str) -> bool:
+    """True when PostgreSQL text can hold the string: no NUL and encodable for the connection."""
+    if "\x00" in text:
+        return False
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _top_params(ticker: str | None, k: int, encoding: str) -> dict:
+    if ticker is not None and not _storable(ticker, encoding):
+        # No stored ticker can equal it: like an unknown ticker, the query runs and returns nothing.
+        return {"ticker": None, "k": 0}
+    return {"ticker": ticker, "k": min(k, LIMIT_MAX)}
+
+
 def _clean_reasons(row: dict) -> dict:
     return {**row, "reasons": ["" if r is None else r for r in (row["reasons"] or [])]}
 
@@ -113,7 +133,7 @@ def read_top(ticker: str | None, k: int) -> list[dict]:
     conn = _connect(url, row_factory=dict_row)
     try:
         conn.read_only = True
-        rows = _execute(conn, TOP_SQL, {"ticker": ticker, "k": k})
+        rows = _execute(conn, TOP_SQL, _top_params(ticker, k, conn.info.encoding))
     except psycopg.errors.QueryCanceled as exc:
         raise QueryTimeoutError(TIMEOUT_MESSAGE) from exc
     except psycopg.OperationalError:

@@ -122,12 +122,20 @@ def _comparison(r: EvalResults) -> list[str]:
 
 
 def _production(r: EvalResults) -> list[str]:
-    val = {m: r.metrics[m]["val_auprc"][0] for m in MODELS[1:]}
+    val = r.production_val
+    n_train = r.counts["train"]["targets"]
+    n_all = sum(c["targets"] for c in r.counts.values())
     return [
         "## Production model",
         "",
-        f"{r.production}, the model with the higher mean validation AUPRC "
-        f"({B1} {_num(val[B1])}, {B2} {_num(val[B2])}).",
+        f"{r.production}, the model `python -m rdl_engine.train` stores: the higher validation "
+        f"AUPRC at seed {r.production_seed} ({B1} {_num(val[B1])}, {B2} {_num(val[B2])}); "
+        f"a tie goes to {B1}.",
+        "",
+        "It is fitted on the train window and then scores every transaction, so the stored "
+        f"scores of the {n_train} train-window transactions ({n_train / n_all:.0%} of {n_all}) "
+        "are in-sample predictions. Only the test window's scores are fully held out; the "
+        "validation window chose the model.",
         "",
     ]
 

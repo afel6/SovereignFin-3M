@@ -1,17 +1,24 @@
 """Tests for rdl_engine/train.py: model choice, the rows written, and the command line."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from database.queries import DatabaseUnavailableError, QueryError
 from rdl_engine import api, data, dataset, gbdt, gnn, store, train
 from rdl_engine.gnn import GnnConfig
-from rdl_engine.tests.fixture_data import DATA_SNAPSHOT, write_fixture
+from rdl_engine.tests.fixture_data import DATA_SNAPSHOT, oracle, positive_ids, write_fixture
 
 OWNER_URL = "postgresql://owner:" + "pass" + "word123@host/db"
 SMALL_GNN = GnnConfig(hidden=8, epochs=3, eval_every=1)
 VERSIONS = {"rdl-gbdt-r1", "rdl-gnn-r1"}
 ENV_NAME = "DATABASE_URL_OWNER"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SUBPROCESS_LIMIT_SECONDS = 300
 TRAIN_NOTE_TAIL = "rows whose stored data_snapshot is newer were kept"
 
 
@@ -26,11 +33,6 @@ class Recorder:
             (owner_url, list(txn_ids), list(scores), list(reasons), model_version, data_snapshot)
         )
         return len(self.calls[-1][1])
-
-
-def positive_ids(fixture):
-    """Every crafted T1 row; the late-payment row is never a positive."""
-    return {txn for tag, txn in fixture.ids.items() if tag != "late"}
 
 
 @pytest.fixture(scope="module")
@@ -88,11 +90,6 @@ def test_run_notes_name_choice_and_row_counts(fixture, real_run):
     assert report.notes.startswith(f"chose {chosen} (val AUPRC gbdt ")
     assert f"wrote {n} of {n} rows" in report.notes
     assert report.notes.endswith(TRAIN_NOTE_TAIL)
-
-
-def oracle(ids, positives, flip):
-    hit = np.isin(np.asarray(ids), list(positives)).astype(float)
-    return 1.0 - hit if flip else hit
 
 
 @pytest.mark.parametrize(
@@ -190,3 +187,32 @@ def test_main_success_prints_one_scored_line(monkeypatch, capsys):
     assert seen == [OWNER_URL]
     assert text == "Scored all transactions with rdl-gbdt-r1 (test AUPRC 0.812); chose gbdt (x)\n"
     assert OWNER_URL not in text
+
+
+def _run_python(*args, env=None):
+    return subprocess.run(
+        [sys.executable, *args],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=SUBPROCESS_LIMIT_SECONDS,
+    )
+
+
+def test_command_line_without_owner_url_prints_one_line_and_nothing_else():
+    """Fails if a library warning reaches stderr or the message or exit code differs."""
+    env = {k: v for k, v in os.environ.items() if k != ENV_NAME}
+    result = _run_python("-m", "rdl_engine.train", env=env)
+    assert result.returncode == 1
+    assert result.stdout == "DATABASE_URL_OWNER is not set.\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("module", ["rdl_engine.graph", "rdl_engine.gnn"])
+def test_importing_a_module_prints_nothing(module):
+    """Fails if importing the module emits a warning or any output."""
+    result = _run_python("-c", f"import {module}")
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == ""

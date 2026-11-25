@@ -3,6 +3,7 @@
 import contextlib
 import re
 import traceback
+import types
 
 import psycopg
 import pytest
@@ -101,6 +102,7 @@ class FakeReadConn:
         self.executed = []
         self.read_only = False
         self.closed = False
+        self.info = types.SimpleNamespace(encoding="utf-8")
 
     def execute(self, sql, params=None):
         self.executed.append((sql, params))
@@ -120,6 +122,49 @@ class FakeReadConn:
     def __exit__(self, *exc):
         self.closed = True
         return False
+
+
+BIGINT_MAX = 2**63 - 1
+TOP_KEYS = (
+    "txn_id",
+    "ticker",
+    "vendor_id",
+    "vendor_name",
+    "amount",
+    "invoice_date",
+    "score",
+    "reasons",
+    "model_version",
+)
+
+
+def top_row(txn_id, ticker):
+    values = (txn_id, ticker, 1, "Vendor", 10.0, "2024-01-01", 1.0 / txn_id, [], "m1")
+    return dict(zip(TOP_KEYS, values, strict=True))
+
+
+TOP_ROWS = [top_row(1, "AAA"), top_row(2, "BBB"), top_row(3, "AAA")]
+
+
+class PostgresLikeReadConn(FakeReadConn):
+    """Behaves like psycopg and PostgreSQL for TOP_SQL: text checks, bigint LIMIT, filter."""
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+        for value in params.values():
+            if isinstance(value, str):
+                if "\x00" in value:
+                    raise psycopg.DataError(
+                        "PostgreSQL text fields cannot contain NUL (0x00) bytes"
+                    )
+                value.encode(self.info.encoding)
+        if params["k"] > BIGINT_MAX:
+            raise errors.NumericValueOutOfRange("bigint out of range")
+        if self.error is not None:
+            raise self.error
+        ticker = params["ticker"]
+        rows = [r for r in self.rows if ticker is None or r["ticker"] == ticker]
+        return FakeResult(rows[: params["k"]])
 
 
 def patch_connect(monkeypatch, conn=None, error=None):
@@ -354,3 +399,57 @@ def test_read_top_lost_connection_traceback_leaks_nothing(monkeypatch):
     with pytest.raises(DatabaseUnavailableError) as exc:
         store.read_top(None, 1)
     assert SECRET not in traceback_text(exc.value)
+
+
+# tickers PostgreSQL text cannot hold
+
+UNHOLDABLE_TICKERS = ["A\x00AA", "AAA\ud800"]
+UNHOLDABLE_IDS = ["nul", "lone-surrogate"]
+
+
+@pytest.mark.parametrize("ticker", UNHOLDABLE_TICKERS, ids=UNHOLDABLE_IDS)
+def test_read_top_unholdable_ticker_is_unknown_and_empty(monkeypatch, ticker):
+    """Fails if the ticker is stripped or ignored, or raises instead of matching no row."""
+    monkeypatch.setenv("DATABASE_URL", URL)
+    patch_connect(monkeypatch, PostgresLikeReadConn(TOP_ROWS))
+    assert store.read_top("AAA", 5) != []
+    assert store.read_top(ticker, 5) == []
+
+
+@pytest.mark.parametrize("ticker", UNHOLDABLE_TICKERS, ids=UNHOLDABLE_IDS)
+def test_read_top_unholdable_ticker_needs_database_url(monkeypatch, ticker):
+    """Fails if an unholdable ticker answers before the missing DATABASE_URL is reported."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    patch_connect(monkeypatch, PostgresLikeReadConn(TOP_ROWS))
+    with pytest.raises(DatabaseUnavailableError) as exc:
+        store.read_top(ticker, 5)
+    assert str(exc.value) == "DATABASE_URL is not set."
+
+
+@pytest.mark.parametrize("ticker", UNHOLDABLE_TICKERS, ids=UNHOLDABLE_IDS)
+def test_read_top_unholdable_ticker_connect_failure_is_unavailable(monkeypatch, ticker):
+    """Fails if an unholdable ticker answers without connecting, hiding a connect failure."""
+    monkeypatch.setenv("DATABASE_URL", URL)
+    patch_connect(monkeypatch, error=psycopg.OperationalError("refused " + URL))
+    with pytest.raises(DatabaseUnavailableError) as exc:
+        store.read_top(ticker, 5)
+    assert str(exc.value) == UNAVAILABLE
+
+
+@pytest.mark.parametrize("ticker", UNHOLDABLE_TICKERS, ids=UNHOLDABLE_IDS)
+def test_read_top_unholdable_ticker_cancelled_statement_is_timeout(monkeypatch, ticker):
+    """Fails if an unholdable ticker returns early without querying, hiding a cancelled query."""
+    monkeypatch.setenv("DATABASE_URL", URL)
+    conn = PostgresLikeReadConn(TOP_ROWS, error=errors.QueryCanceled("canceled " + URL))
+    patch_connect(monkeypatch, conn)
+    with pytest.raises(QueryTimeoutError):
+        store.read_top(ticker, 5)
+
+
+@pytest.mark.parametrize("k", [2**63, 2**64, 10**30], ids=["2**63", "2**64", "10**30"])
+def test_read_top_k_beyond_bigint_returns_all_rows(monkeypatch, k):
+    """Fails if a k above the bigint limit is sent as is or raises a query error."""
+    monkeypatch.setenv("DATABASE_URL", URL)
+    patch_connect(monkeypatch, PostgresLikeReadConn(TOP_ROWS))
+    assert store.read_top(None, BIGINT_MAX) == TOP_ROWS
+    assert store.read_top(None, k) == TOP_ROWS

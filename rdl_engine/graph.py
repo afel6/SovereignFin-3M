@@ -5,10 +5,10 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import torch
-from torch_geometric.data import HeteroData
 
 from rdl_engine.data import COUNTRIES, PAYMENT_METHODS, SIZE_TIERS, VENDOR_CATEGORIES, Tables
 from rdl_engine.features import CATEGORICAL_COLUMNS, FEATURE_COLUMNS
+from rdl_engine.pyg import HeteroData
 
 TXN, COMPANY, VENDOR = "transaction", "company", "vendor"
 EDGE_TYPES = (

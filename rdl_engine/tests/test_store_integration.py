@@ -169,3 +169,21 @@ def test_unknown_transaction_asks_for_rebuild_and_writes_nothing(built, reader_u
         _write(built, [low, UNKNOWN_TXN], [0.5, 0.5])
     assert str(exc.value) == REBUILD_MESSAGE
     assert api.top_anomalies(None, 10) == []
+
+
+def test_ticker_postgresql_cannot_hold_is_unknown_and_empty(built, reader_url):
+    """Fails if a NUL or lone-surrogate ticker raises, or is stripped to match a real one."""
+    _write(built, list(_trio(built)), [0.25, 0.75, 0.5])
+    ticker = _expected(built, _trio(built)[1])["ticker"]
+    assert api.top_anomalies(ticker=ticker) != []
+    assert api.top_anomalies(ticker=ticker[:1] + "\x00" + ticker[1:]) == []
+    assert api.top_anomalies(ticker=ticker + "\ud800") == []
+
+
+def test_k_beyond_bigint_returns_every_row_of_the_latest_model(built, reader_url):
+    """Fails if a k above the bigint limit raises or returns fewer rows than k = 2**63 - 1."""
+    ids = list(_trio(built))
+    _write(built, ids, [0.25, 0.75, 0.5])
+    everything = api.top_anomalies(k=2**63 - 1)
+    assert len(everything) == len(ids)
+    assert api.top_anomalies(k=2**63) == everything

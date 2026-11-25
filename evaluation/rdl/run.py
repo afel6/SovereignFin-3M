@@ -25,7 +25,7 @@ from rdl_engine.data import (
 from rdl_engine.dataset import Split, build_splits, check_splits
 from rdl_engine.gnn import GnnConfig
 from rdl_engine.rules import rule_score
-from rdl_engine.train import FittedModel, TrainConfig, fit_b1, fit_b2
+from rdl_engine.train import GNN, FittedModel, TrainConfig, choose, fit_b1, fit_b2
 
 DEFAULT_SEEDS = (0, 1, 2, 3, 4)
 DEFAULT_OUT = Path(__file__).resolve().parent / "results.md"
@@ -34,6 +34,9 @@ OUTPUT_ERROR = "The results file could not be written."
 OUTPUT_MISSING_FOLDER = "The output folder does not exist."
 OUTPUT_IS_FOLDER = "The output path is a folder."
 OUTPUT_DENIED = "The results file cannot be written: permission denied."
+# python -m rdl_engine.train fits this seed; the report names the model it stores.
+TRAINING_SEED = TrainConfig().seed
+SEED_MISSING = f"The seeds must include the training seed {TRAINING_SEED}."
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,10 @@ class EvalConfig:
     seeds: tuple[int, ...] = DEFAULT_SEEDS
     gnn: GnnConfig = field(default_factory=GnnConfig)
     bootstrap_samples: int = metrics.BOOTSTRAP_SAMPLES
+
+    def __post_init__(self) -> None:
+        if TRAINING_SEED not in self.seeds:
+            raise ValueError(SEED_MISSING)
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,8 @@ class EvalResults:
     bootstrap_high: float
     verdict: str
     production: str
+    production_seed: int
+    production_val: dict[str, float]
     leak: dict[str, tuple[float, float] | None]
     runtime: dict[str, float]
     hardware: dict[str, str]
@@ -73,6 +82,7 @@ class Run:
     test_recall: float
     type_recall: dict[str, float]
     test_scores: np.ndarray
+    model: FittedModel | None = None
 
 
 def _timed(fn, *args):
@@ -91,16 +101,19 @@ def _type_recall(weights: np.ndarray, column: np.ndarray) -> float:
     return float((weights * column).sum() / total) if total > 0 else 0.0
 
 
-def _make_run(val: Split, test: Split, val_scores: np.ndarray, test_scores: np.ndarray) -> Run:
+def _make_run(
+    val_ap: float, test: Split, test_scores: np.ndarray, model: FittedModel | None = None
+) -> Run:
     weights = metrics.alert_weights(test_scores, test.months)
     per_type = {t: _type_recall(weights, test.types[t].to_numpy()) for t in T1_TYPES}
     return Run(
-        val_ap=metrics.average_precision(val.y, val_scores),
+        val_ap=val_ap,
         test_ap=metrics.average_precision(test.y, test_scores),
         test_auc=metrics.roc_auc(test.y, test_scores),
         test_recall=metrics.budget_recall(test.y, test_scores, test.months),
         type_recall=per_type,
         test_scores=test_scores,
+        model=model,
     )
 
 
@@ -108,23 +121,22 @@ def _run_b0(splits: dict[str, Split]) -> list[Run]:
     val, test = splits["val"], splits["test"]
     val_scores = rule_score(val.features)[val.target_pos]
     test_scores = rule_score(test.features)[test.target_pos]
-    return [_make_run(val, test, val_scores, test_scores)]
+    return [_make_run(metrics.average_precision(val.y, val_scores), test, test_scores)]
 
 
-def _model_run(model: FittedModel, val: Split, test: Split) -> Run:
-    val_scores = model.predict(val)[val.target_pos]
-    return _make_run(val, test, val_scores, model.predict(test)[test.target_pos])
+def _model_run(model: FittedModel, test: Split) -> Run:
+    return _make_run(model.val_ap, test, model.predict(test)[test.target_pos], model)
 
 
 def _run_b1(splits: dict[str, Split], seeds: tuple[int, ...]) -> list[Run]:
     train, val, test = splits["train"], splits["val"], splits["test"]
-    return [_model_run(fit_b1(train, val, seed), val, test) for seed in seeds]
+    return [_model_run(fit_b1(train, val, seed), test) for seed in seeds]
 
 
 def _run_b2(splits: dict[str, Split], config: EvalConfig) -> list[Run]:
     train, val, test = splits["train"], splits["val"], splits["test"]
     return [
-        _model_run(fit_b2(train, val, TrainConfig(gnn=config.gnn, seed=seed)), val, test)
+        _model_run(fit_b2(train, val, TrainConfig(gnn=config.gnn, seed=seed)), test)
         for seed in config.seeds
     ]
 
@@ -176,9 +188,14 @@ def _hardware() -> dict[str, str]:
     }
 
 
-def _production(summary: dict[str, dict[str, tuple[float, float]]]) -> str:
-    gbdt, gnn = summary[B1]["val_auprc"][0], summary[B2]["val_auprc"][0]
-    return B2 if gnn > gbdt else B1
+def _production(
+    b1: list[Run], b2: list[Run], seeds: tuple[int, ...]
+) -> tuple[str, dict[str, float]]:
+    """The model train.run stores: train.choose on the two fits of the training seed."""
+    training_run = seeds.index(TRAINING_SEED)
+    gbdt, gnn = b1[training_run].model, b2[training_run].model
+    name = B2 if choose(gbdt, gnn).name == GNN else B1
+    return name, {B1: gbdt.val_ap, B2: gnn.val_ap}
 
 
 def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> EvalResults:
@@ -197,6 +214,7 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
     )  # fmt: skip
     leak, t_leak = _timed(leak_ratios, tables.transactions, labels)
     summary = {B0: _summarize(b0), B1: _summarize(b1), B2: _summarize(b2)}
+    production, production_val = _production(b1, b2, config.seeds)
     runtime = {
         "splits": t_splits, "b0": t_b0, "b1": t_b1, "b2": t_b2,
         "bootstrap": t_boot, "leak_check": t_leak, "total": time.perf_counter() - start,
@@ -222,7 +240,9 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
         bootstrap_low=boot.low,
         bootstrap_high=boot.high,
         verdict=metrics.verdict(boot),
-        production=_production(summary),
+        production=production,
+        production_seed=TRAINING_SEED,
+        production_val=production_val,
         leak=leak,
         runtime=runtime,
         hardware=_hardware(),

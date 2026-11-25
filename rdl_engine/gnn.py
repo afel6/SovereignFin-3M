@@ -6,11 +6,10 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 from torch import nn
-from torch_geometric.data import HeteroData
-from torch_geometric.nn import HeteroConv, SAGEConv
 
 from rdl_engine.graph import EDGE_TYPES, TXN
 from rdl_engine.metrics import average_precision
+from rdl_engine.pyg import HeteroConv, HeteroData, SAGEConv
 
 NUM_CONV_LAYERS = 2
 
