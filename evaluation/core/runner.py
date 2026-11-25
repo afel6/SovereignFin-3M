@@ -39,7 +39,9 @@ MAX_RATE_LIMITED_IN_ROW = 3
 DEFAULT_DELAY_S = 3.0
 WARM_UP_QUERY = "total net sales"
 LIST_SEPARATOR = ";"
-GIT_TIMEOUT_S = 10
+# Only a guard against a hung git: the lookup usually takes well under a second, but it took over
+# 10 s on a busy machine and the run then recorded "unknown".
+GIT_TIMEOUT_S = 60
 UNKNOWN_VERSION = "unknown"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MS_PER_S = 1000

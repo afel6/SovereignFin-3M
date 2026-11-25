@@ -254,7 +254,20 @@ def test_code_version_reads_the_short_head_in_the_repository_root(monkeypatch) -
     args, kwargs = seen[0]
     assert list(args) == ["git", "rev-parse", "--short", "HEAD"]
     assert Path(kwargs["cwd"]).resolve() == REPO_ROOT
-    assert kwargs["timeout"] == 10
+    assert kwargs["timeout"] == 60
+
+
+def test_code_version_still_reads_a_head_that_git_reports_slowly_under_load(monkeypatch) -> None:
+    """Fails if a git that needs 30 s on a busy machine (seen: over 10 s) gives "unknown"."""
+    slow_git_s = 30
+
+    def slow(args, **kwargs):
+        if kwargs["timeout"] < slow_git_s:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return subprocess.CompletedProcess(args, 0, stdout="abc1234\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    assert runner.code_version() == "abc1234"
 
 
 @pytest.mark.parametrize(
