@@ -18,8 +18,8 @@ NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 LOCAL_MSG = "Local mode is not configured on this machine."
 NVIDIA_MSG = "Cloud mode is not configured: set NVIDIA_API_KEY."
 COMPAT_MSG = "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."
-FAST_DEFAULT = "meta/llama-3.1-8b-instruct"
-STRONG_DEFAULT = "meta/llama-3.3-70b-instruct"
+FAST_DEFAULT = "nvidia/nemotron-3.5-bolt-e4b"
+STRONG_DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b"
 ENV_VARS = (
     "SF_LLM_PROVIDER",
     "NVIDIA_API_KEY",
@@ -551,10 +551,9 @@ def test_fast_clock_reply_is_accepted(script, nvidia, monkeypatch):
     [
         httpx.Response(200, content=b"not json"),
         httpx.Response(200, json={"choices": []}),
-        httpx.Response(200, json={"choices": [{"message": {"content": None}}]}),
         httpx.Response(200, json={"choices": [{"message": {"content": 5}}]}),
     ],
-    ids=["not-json", "no-choices", "null-content", "int-content"],
+    ids=["not-json", "no-choices", "int-content"],
 )
 def test_unreadable_envelope_is_bad_output_without_repair(script, nvidia, sleeps, response):
     """A 200 with an unusable envelope is bad_output after one request, in text and JSON."""

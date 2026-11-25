@@ -5,7 +5,8 @@ come from environment variables read at each call: SF_LLM_PROVIDER (nvidia, open
 stub) for mode "cloud"; SF_LLM_LOCAL_MODEL and OLLAMA_HOST for mode "local". A key is sent only to
 its own host, over https or to this machine's loopback, and no error message ever holds a key or a
 configured URL. SF_LLM_PROVIDER=stub
-answers from the scripted `stub` (a `StubLLM`) without any network call.
+answers from the scripted `stub` (a `StubLLM`) without any network call. A `deadline` (an absolute
+`time.monotonic()` value) stops any attempt or retry that could not finish before it.
 
 This module imports only the standard library, pydantic and httpx, so any folder may import it.
 """
@@ -34,14 +35,16 @@ OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
 OLLAMA_API_PATH = "v1"
 CHAT_PATH = "chat/completions"
 DEFAULT_MODELS: dict[str, str] = {
-    "fast": "meta/llama-3.1-8b-instruct",
-    "strong": "meta/llama-3.3-70b-instruct",
+    "fast": "nvidia/nemotron-3.5-bolt-e4b",
+    "strong": "nvidia/nemotron-3-ultra-550b-a55b",
 }
+NO_THINKING_MODELS = frozenset({"nvidia/nemotron-3-ultra-550b-a55b"})
 TIER_MODEL_VARIABLES: dict[str, str] = {
     "fast": "SF_LLM_FAST_MODEL",
     "strong": "SF_LLM_STRONG_MODEL",
 }
 DEFAULT_MAX_TOKENS = 1024
+MAX_RESEND_TOKENS = 4096
 
 ATTEMPT_TIMEOUT_S = 20.0
 RETRY_BACKOFF_S = (1.0, 4.0)
@@ -66,6 +69,8 @@ CLEAR_TEXT_KEY = (
 RATE_LIMITED = "The LLM provider is rate limiting requests (HTTP 429)."
 TIMED_OUT = f"The LLM provider did not answer within {ATTEMPT_TIMEOUT_S:g} s."
 UNREADABLE_REPLY = "The LLM reply could not be read."
+EMPTY_REPLY = "The LLM reply was empty."
+DEADLINE_REACHED = "The request ran out of time before the LLM could be asked."
 SCHEMA_MISMATCH = "The LLM reply did not match the expected JSON schema."
 STUB_EXHAUSTED = "The stub LLM has no scripted reply left."
 CLIENT_SETUP_FAILED = (
@@ -104,11 +109,7 @@ class StubCall(NamedTuple):
 
 
 class StubLLM:
-    """Scripted LLM for tests, used when SF_LLM_PROVIDER=stub and mode is "cloud".
-
-    Each call takes the next scripted item: a str is the reply, an LLMError is raised. Install one
-    with `monkeypatch.setattr(orchestrator.llm, "stub", StubLLM([...]))`.
-    """
+    """Scripted LLM for SF_LLM_PROVIDER=stub: each call takes the next str reply or LLMError."""
 
     def __init__(self, replies: Iterable[str | LLMError] = ()) -> None:
         self._replies = deque(replies)
@@ -135,6 +136,7 @@ class _Endpoint:
     key_variable: str
     model: str  # "" lets the endpoint choose its default model
     json_mode: bool  # the provider documents response_format {"type": "json_object"}
+    no_thinking: bool = False  # the model must be asked not to think before it answers
 
 
 def complete_text(
@@ -146,12 +148,11 @@ def complete_text(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     deadline: float | None = None,
 ) -> str:
-    """Return the model's reply to one system + user message pair.
-
-    `deadline` is an absolute time.monotonic() value; None sets no limit.
-    """
+    """Return the model's reply to one system + user message pair."""
     backend = _backend(mode, tier)
-    return _complete(backend, tier, _messages(system, user), max_tokens, json_mode=False)
+    refused = LLMError("timeout", DEADLINE_REACHED)
+    messages = _messages(system, user)
+    return _complete(backend, tier, messages, max_tokens, False, deadline, refused)
 
 
 def complete_json[T: BaseModel](
@@ -163,14 +164,12 @@ def complete_json[T: BaseModel](
     mode: Mode = "cloud",
     deadline: float | None = None,
 ) -> T:
-    """Return the model's reply validated as `schema`, after at most one repair request.
-
-    `deadline` is an absolute time.monotonic() value; None sets no limit.
-    """
+    """Return the model's reply validated as `schema`, after at most one repair request."""
     backend = _backend(mode, tier)
     instruction = JSON_INSTRUCTION + json.dumps(schema.model_json_schema())
     messages = _messages(f"{system}\n\n{instruction}", user)
-    reply = _complete(backend, tier, messages, DEFAULT_MAX_TOKENS, json_mode=True)
+    refused = LLMError("timeout", DEADLINE_REACHED)
+    reply = _complete(backend, tier, messages, DEFAULT_MAX_TOKENS, True, deadline, refused)
     try:
         return schema.model_validate_json(reply)
     except ValidationError as error:
@@ -180,7 +179,8 @@ def complete_json[T: BaseModel](
         {"role": "assistant", "content": reply},
         {"role": "user", "content": REPAIR_INSTRUCTION.format(problems=problems)},
     ]
-    reply = _complete(backend, tier, repair, DEFAULT_MAX_TOKENS, json_mode=True)
+    refused = LLMError("bad_output", SCHEMA_MISMATCH)
+    reply = _complete(backend, tier, repair, DEFAULT_MAX_TOKENS, True, deadline, refused)
     try:
         return schema.model_validate_json(reply)
     except ValidationError:
@@ -216,7 +216,9 @@ def _backend(mode: Mode, tier: Tier) -> _Endpoint | StubLLM:
         if not key:
             raise LLMError("not_configured", NVIDIA_NOT_CONFIGURED)
         url = _join(NVIDIA_BASE_URL, CHAT_PATH)
-        return _Endpoint(url, "", key, "NVIDIA_API_KEY", model or DEFAULT_MODELS[tier], False)
+        resolved = model or DEFAULT_MODELS[tier]
+        no_thinking = resolved in NO_THINKING_MODELS
+        return _Endpoint(url, "", key, "NVIDIA_API_KEY", resolved, False, no_thinking)
     if provider == "openai_compatible":
         base = _env("SF_LLM_BASE_URL")
         if not base:
@@ -267,26 +269,48 @@ def _complete(
     tier: Tier,
     messages: list[Message],
     max_tokens: int,
-    *,
     json_mode: bool,
+    deadline: float | None,
+    refused: LLMError,
 ) -> str:
     if isinstance(backend, StubLLM):
         return backend.reply(tier, messages)
-    payload: dict[str, object] = {"messages": messages, "max_tokens": max_tokens}
-    if backend.model:
-        payload["model"] = backend.model
-    if json_mode and backend.json_mode:
+    for resend in (False, True):
+        tokens = min(2 * max_tokens, MAX_RESEND_TOKENS) if resend else max_tokens
+        body = _payload(backend, messages, tokens, json_mode)
+        error = LLMError("bad_output", EMPTY_REPLY) if resend else refused
+        content = _read_content(_send(backend, body, deadline, error))
+        if content is not None and content.strip():
+            return content
+    raise LLMError("bad_output", EMPTY_REPLY)
+
+
+def _payload(endpoint: _Endpoint, messages: list[Message], tokens: int, json_mode: bool) -> bytes:
+    payload: dict[str, object] = {"messages": messages, "max_tokens": tokens}
+    if endpoint.model:
+        payload["model"] = endpoint.model
+    if json_mode and endpoint.json_mode:
         payload["response_format"] = {"type": "json_object"}
+    if endpoint.no_thinking:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     # ASCII escapes keep every character sendable, lone surrogates included.
-    return _read_content(_send(backend, json.dumps(payload).encode("ascii")))
+    return json.dumps(payload).encode("ascii")
 
 
-def _send(endpoint: _Endpoint, body: bytes) -> bytes:
-    """POST with up to MAX_ATTEMPTS attempts; retry on 429, 5xx and timeouts only."""
-    failure = LLMError("http", UNREADABLE_REPLY)  # replaced by every failed attempt
+def _time_left(deadline: float | None, backoff: float) -> bool:
+    """True when a wait of `backoff` plus one full attempt fits before `deadline`."""
+    return deadline is None or deadline - _monotonic() >= backoff + ATTEMPT_TIMEOUT_S
+
+
+def _send(endpoint: _Endpoint, body: bytes, deadline: float | None, refused: LLMError) -> bytes:
+    """POST up to MAX_ATTEMPTS times, retrying 429, 5xx and timeouts, while the deadline allows."""
+    failure: LLMError | None = None
     for attempt in range(MAX_ATTEMPTS):
+        backoff = RETRY_BACKOFF_S[attempt - 1] if attempt else 0.0
+        if not _time_left(deadline, backoff):
+            raise failure or refused
         if attempt:
-            _sleep(RETRY_BACKOFF_S[attempt - 1])
+            _sleep(backoff)
         try:
             status, reply = _attempt(endpoint, body)
         except LLMError as error:
@@ -299,15 +323,11 @@ def _send(endpoint: _Endpoint, body: bytes) -> bytes:
         failure = _status_error(status, endpoint)
         if status != HTTP_TOO_MANY_REQUESTS and status not in HTTP_SERVER_ERRORS:
             raise failure
-    raise failure
+    raise failure or refused
 
 
 def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
-    """One request, from connect to the last body byte, limited to ATTEMPT_TIMEOUT_S.
-
-    The exchange runs on a worker thread so the wait can end at the limit even while the body is
-    still arriving; closing the client then aborts the request.
-    """
+    """One request, connect to last body byte, limited to ATTEMPT_TIMEOUT_S (worker thread)."""
     started = _monotonic()
     client = _build_client(endpoint)
     worker = ThreadPoolExecutor(max_workers=1)
@@ -333,11 +353,7 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
 
 
 def _build_client(endpoint: _Endpoint) -> httpx.Client:
-    """Build the HTTP client; proxy and TLS settings read from the environment can make this fail.
-
-    Any failure becomes one line naming those variables, never their values (a proxy URL can hold
-    credentials).
-    """
+    """Build the HTTP client; a failure names the proxy/TLS variables, never their values."""
     # A keyed plain-http request goes to loopback only, so it skips any configured proxy.
     mounts = {"http://": None} if endpoint.key else None
     try:
@@ -367,12 +383,12 @@ def _status_error(status: int, endpoint: _Endpoint) -> LLMError:
     return LLMError("http", f"LLM request failed with HTTP {status}.")
 
 
-def _read_content(reply: bytes) -> str:
+def _read_content(reply: bytes) -> str | None:
     try:
         content = json.loads(reply)["choices"][0]["message"]["content"]
     except (ValueError, LookupError, TypeError, RecursionError):
         raise LLMError("bad_output", UNREADABLE_REPLY) from None
-    if not isinstance(content, str):
+    if content is not None and not isinstance(content, str):
         raise LLMError("bad_output", UNREADABLE_REPLY)
     return content
 
