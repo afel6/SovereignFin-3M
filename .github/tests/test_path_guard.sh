@@ -68,4 +68,12 @@ run_case unknown-author         1 stranger 1 frontend/app.py
 run_case too-many-files         1 "$m6" 3000 frontend/app.py
 run_case wildcard-filename      1 "$m6" 1 "*"
 run_case cmd-injection-name     1 "$m6" 1 "::error::fake"
+# Maintainer-owned folders inside an allowed prefix (m6-own and m8-slides cover the accepted side).
+run_case m6-fallback            1 "$m6" 1 frontend/fallback/app.py
+run_case m6-fallback-in-mix     1 "$m6" 2 frontend/app.py frontend/fallback/tests/test_client.py
+run_case m6-fallback-lookalike  0 "$m6" 1 frontend/fallback_old/app.py
+run_case m8-presentation-core   1 "$m8" 1 docs/presentation/core/slides.md
+run_case m8-core-lookalike      0 "$m8" 1 docs/presentation/core.md
+run_case lead-fallback          0 "$lead" 1 frontend/fallback/app.py
+run_case lead-presentation-core 0 "$lead" 1 docs/presentation/core/slides.md
 exit $fails
