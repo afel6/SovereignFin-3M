@@ -27,6 +27,10 @@ GRID = "#e4e3df"
 DPI = 130
 FIGSIZE = (9.0, 5.0)
 BAR_GAP = 0.04
+GROUP_WIDTH = 0.8
+ACCURACY_HEADROOM = 1.1
+BAR_WIDTH = 0.6
+LEGEND_OFFSET_Y = -0.15
 MS_PER_S = 1000.0
 ACCURACY_METRICS = (
     ("numeric_match_rate", "numeric match"),
@@ -78,19 +82,19 @@ def _accuracy(summaries: Sequence[GroupSummary], out_dir: Path) -> Path:
     fig, ax = _new_figure("Core benchmark on 10-K questions: system vs baseline")
     tenk = {s.arm: s for s in summaries if s.kind == "tenk"}
     arms = [arm for arm in ARM_COLORS if arm in tenk]
-    width = 0.8 / max(len(arms), 1)
+    width = GROUP_WIDTH / max(len(arms), 1)
     for a, arm in enumerate(arms):
         xs, heights, labels = [], [], []
         for m, (attr, _) in enumerate(ACCURACY_METRICS):
             value = getattr(tenk[arm], attr)
-            xs.append(m - 0.4 + width * (a + 0.5))
+            xs.append(m - GROUP_WIDTH / 2 + width * (a + 0.5))
             heights.append(0.0 if math.isnan(value) else value)
             labels.append("n/a" if math.isnan(value) else f"{value:.3f}")
         ax.bar(xs, heights, width - BAR_GAP, color=ARM_COLORS[arm], label=arm)
         for x, h, text in zip(xs, heights, labels, strict=True):
             _value_label(ax, x, h, text)
     ax.set_xticks(range(len(ACCURACY_METRICS)), [label for _, label in ACCURACY_METRICS])
-    ax.set_ylim(0, 1.1)
+    ax.set_ylim(0, ACCURACY_HEADROOM)
     ax.set_ylabel("rate", color=INK_SECONDARY)
     if arms:
         ax.legend(frameon=False, labelcolor=INK)
@@ -107,7 +111,7 @@ def _latency(scored: Sequence[Scored], out_dir: Path) -> Path:
     groups = [g for g in groups if g[2]]
     if groups:
         box = ax.boxplot(
-            [g[2] for g in groups], patch_artist=True, medianprops={"color": INK}, widths=0.6
+            [g[2] for g in groups], patch_artist=True, medianprops={"color": INK}, widths=BAR_WIDTH
         )
         for patch, (_, arm, _) in zip(box["boxes"], groups, strict=True):
             patch.set_facecolor(ARM_COLORS[arm])
@@ -136,7 +140,7 @@ def _outcomes(summaries: Sequence[GroupSummary], out_dir: Path) -> Path:
         ax.bar(
             names,
             shares,
-            0.6,
+            BAR_WIDTH,
             bottom=bottoms,
             color=color,
             edgecolor=SURFACE,
@@ -151,7 +155,7 @@ def _outcomes(summaries: Sequence[GroupSummary], out_dir: Path) -> Path:
         labelcolor=INK,
         ncols=len(OUTCOME_COLORS),
         loc="upper center",
-        bbox_to_anchor=(0.5, -0.15),
+        bbox_to_anchor=(0.5, LEGEND_OFFSET_Y),
     )
     return _save(fig, out_dir / OUTCOMES_PNG)
 

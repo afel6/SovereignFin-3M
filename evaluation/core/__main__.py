@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import math
 import os
 import sys
 import tempfile
@@ -122,10 +123,10 @@ def _live_checks(chosen: Sequence) -> None:
 def _run(args: argparse.Namespace) -> str:
     from evaluation.core import questions, report, runner
 
-    delay = runner.DEFAULT_DELAY_S if args.delay is None else args.delay
-    if not delay >= 0:
-        raise ValueError(BAD_DELAY)
     chosen, redo = _select(questions.read_questions(args.questions), args.ids, args.limit)
+    delay = runner.DEFAULT_DELAY_S if args.delay is None else args.delay
+    if not (math.isfinite(delay) and delay >= 0):
+        raise ValueError(BAD_DELAY)
     out_dir = args.out_dir
     if out_dir is None:
         out_dir = (

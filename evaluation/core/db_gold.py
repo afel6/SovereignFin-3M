@@ -266,7 +266,10 @@ def anomaly_questions(facts: CompanyFacts, tag: str) -> list[Question]:
     if not ids:
         return []
     if len(ids) == 1:
-        answer = f"The top anomaly of {facts.name} is transaction {ids[0]}."
+        answer = (
+            f"The top anomaly of {facts.name} is transaction {ids[0]}, "
+            f"with amount {facts.top_anomaly_amount}."
+        )
     else:
         answer = (
             f"{len(ids)} transactions share the top anomaly score of {facts.name}; "

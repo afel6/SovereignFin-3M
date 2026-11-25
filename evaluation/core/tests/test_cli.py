@@ -329,6 +329,27 @@ def test_bad_limit_and_delay_are_rejected(qfile, tmp_path, capsys, fake_run, ext
     assert calls == []
 
 
+def test_delay_is_checked_after_the_questions_file_and_the_limit(tmp_path, capsys, fake_run):
+    calls, _ = fake_run
+    missing = ["run", "--questions", str(tmp_path / "none.csv"), "--out-dir", str(tmp_path)]
+    assert cli.main([*missing, "--dry-run", "--delay", "-1"]) == 1
+    assert one_line(capsys.readouterr().err) == qmod.QUESTIONS_MISSING
+    assert calls == []
+
+
+def test_bad_limit_wins_over_bad_delay(qfile, tmp_path, capsys, fake_run):
+    args = run_args(qfile, tmp_path / "out", "--dry-run", "--limit", "0", "--delay", "-1")
+    assert cli.main(args) == 1
+    assert one_line(capsys.readouterr().err) == cli.BAD_LIMIT
+
+
+def test_infinite_delay_is_rejected(qfile, tmp_path, capsys, fake_run):
+    calls, _ = fake_run
+    assert cli.main(run_args(qfile, tmp_path / "out", "--dry-run", "--delay", "inf")) == 1
+    assert one_line(capsys.readouterr().err) == cli.BAD_DELAY
+    assert calls == []
+
+
 def test_unknown_id_is_rejected(qfile, tmp_path, capsys, fake_run):
     calls, _ = fake_run
     args = run_args(qfile, tmp_path / "out", "--dry-run", "--ids", "tenk-1,nope-9")

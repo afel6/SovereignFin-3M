@@ -352,6 +352,46 @@ def test_rate_limited_rows_are_counted_in_the_whole_log(tmp_path):
     assert any(re.search(r"\b2\b", ln) for ln in lines)
 
 
+def test_latest_rate_limited_row_is_not_counted_as_done(tmp_path):
+    qs = [make_q("t1", gold_number=1.0), make_q("t2", gold_number=1.0)]
+    rows = [make_row("t1", answer="1"), make_row("t2", outcome="error", error="rate_limited")]
+    run_report(tmp_path, qs, rows)
+    lines = [ln for ln in md_of(tmp_path).splitlines() if "Progress" in ln]
+    assert "1 of 4 planned" in lines[0]
+
+
+def test_note_says_equals_when_the_difference_is_exactly_zero(tmp_path):
+    qs = [make_q(f"t{i}", gold_number=100.0, gold_answer="100") for i in range(4)]
+    rows = []
+    for i in range(4):
+        rows.append(make_row(f"t{i}", answer="100"))
+        rows.append(make_row(f"t{i}", arm="baseline", answer="100"))
+    run_report(tmp_path, qs, rows)
+    text = md_of(tmp_path)
+    assert "System numeric match equals the baseline (1.000)" in text
+    assert "equal than" not in text
+
+
+def test_infinite_number_in_runs_is_a_friendly_error(tmp_path):
+    runs_path = tmp_path / "runs.csv"
+    write_runs(runs_path, [make_row("t1", latency="inf")])
+    with pytest.raises(ValueError, match="cannot be read"):
+        report.write_report([make_q("t1")], runs_path, tmp_path)
+
+
+def test_notes_md_is_appended_under_reading_the_rows(tmp_path):
+    (tmp_path / "notes.md").write_text("\n  Hand-written remark.  \n\n", encoding="utf-8")
+    run_report(tmp_path, [make_q("t1")], [make_row("t1")])
+    text = md_of(tmp_path)
+    assert "## Reading the rows\n\nHand-written remark.\n" in text
+    assert text.index("## Notes") < text.index("## Reading the rows")
+
+
+def test_no_notes_md_means_no_reading_heading(tmp_path):
+    run_report(tmp_path, [make_q("t1")], [make_row("t1")])
+    assert "Reading the rows" not in md_of(tmp_path)
+
+
 def test_note_trades_recall_when_system_has_fewer_wrong_and_more_not_found(tmp_path):
     qs = [make_q(f"t{i}", gold_number=100.0, gold_answer="100") for i in range(4)]
     rows = []

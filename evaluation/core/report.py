@@ -41,7 +41,7 @@ ID_SEPARATOR = ";"
 MS_PER_S = 1000.0
 RESULTS_CSV = "results.csv"
 RESULTS_MD = "results.md"
-RUNS_CSV = "runs.csv"
+NOTES_MD = "notes.md"
 RATE_LIMITED = "rate_limited"
 BAD_NUMBER = "A number in runs.csv cannot be read: check the file."
 NAN = math.nan
@@ -102,7 +102,7 @@ class GroupSummary:
 def _int(row: Mapping[str, str], key: str) -> int:
     try:
         return int(float(row.get(key, "") or 0))
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         raise ValueError(BAD_NUMBER) from error
 
 
@@ -269,7 +269,9 @@ def write_report(questions: Sequence[qmod.Question], runs_path: Path, out_dir: P
     csv_path, md_path = out_dir / RESULTS_CSV, out_dir / RESULTS_MD
     write_results_csv(scored, csv_path)
     summaries = summarize(scored)
+    notes_path = out_dir / NOTES_MD
+    notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else ""
     md_path.write_text(
-        report_md.render(questions, runs, scored, summaries), encoding="utf-8", newline="\n"
+        report_md.render(questions, runs, scored, summaries, notes), encoding="utf-8", newline="\n"
     )
     return [csv_path, md_path, *charts.draw(summaries, scored, out_dir)]

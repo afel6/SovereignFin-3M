@@ -126,6 +126,14 @@ def test_anomaly_questions():
         assert q.source.strip()
 
 
+def test_anomaly_gold_answer_states_the_amount_of_a_single_top_transaction():
+    result = db_gold.anomaly_questions(make_facts(), TAG)
+    for q in result:
+        assert (
+            q.gold_answer == "The top anomaly of Acme Corp is transaction 77, with amount 5500.25."
+        )
+
+
 def test_anomaly_questions_with_tied_top_score():
     facts = make_facts(top_anomaly_ids=("5", "77", "120"), top_anomaly_amount=None)
     result = db_gold.anomaly_questions(facts, TAG)

@@ -17,6 +17,7 @@ from evaluation.core.report import (
     bootstrap_numeric,
     p95_system_s,
 )
+from evaluation.core.runner import RETRY_ERRORS
 
 NA = "n/a"
 IMAGES = ("accuracy", "latency", "outcomes")
@@ -41,6 +42,7 @@ def _method(questions, runs, scored) -> list[str]:
     models = ", ".join(sorted({r["llm"] for r in runs})) or NA
     versions = ", ".join(sorted({r["code_version"] for r in runs})) or NA
     planned = len(questions) + sum(1 for q in questions if q.kind == "tenk")
+    done = sum(1 for s in scored if s.error not in RETRY_ERRORS)
     limited = sum(1 for r in runs if r["error"] == RATE_LIMITED)
     return [
         "# Core benchmark: system vs dense baseline",
@@ -52,7 +54,7 @@ def _method(questions, runs, scored) -> list[str]:
         f"- Question seed {qmod.SEED}; questions: {len(questions)} ({kinds}).",
         f"- Models: {models}. Code versions: {versions}.",
         "- Latency excludes the harness's own pacing waits.",
-        f"- Progress: {len(scored)} of {planned} planned asks have a result.",
+        f"- Progress: {done} of {planned} planned asks have a result.",
         f"- Rows in runs.csv that ended rate_limited (asked again later): {limited}.",
         "",
     ]
@@ -100,8 +102,7 @@ def _tenk_tables(summaries) -> list[str]:
     return ["## 10-K questions", "", *_table(head, rows)]
 
 
-def _boot_and_mix(scored, summaries) -> list[str]:
-    b = bootstrap_numeric(scored)
+def _boot_and_mix(b, summaries) -> list[str]:
     line = (
         f"Paired bootstrap of numeric match, system minus baseline: {b.diff:+.3f} "
         f"(95% CI {b.low:+.3f} to {b.high:+.3f}, n={b.n})."
@@ -161,18 +162,18 @@ def _targets(summaries, scored) -> list[str]:
     return ["## Targets", "", *_table(("target", "value", "result"), rows)]
 
 
-def _notes(summaries, scored) -> list[str]:
+def _notes(summaries, b) -> list[str]:
     by = {(s.kind, s.arm): s for s in summaries if s.kind == "tenk"}
     sys_, base = by.get(("tenk", ARM_SYSTEM)), by.get(("tenk", ARM_BASELINE))
     notes = []
-    b = bootstrap_numeric(scored)
     if b.n:
-        word = "higher" if b.diff > 0 else "lower" if b.diff < 0 else "equal"
         ci = "excludes" if b.low > 0 or b.high < 0 else "includes"
-        notes.append(
-            f"System numeric match is {abs(b.diff):.3f} {word} than the baseline; "
-            f"the 95% interval {ci} 0."
-        )
+        if b.diff == 0:
+            head = f"System numeric match equals the baseline ({_r(sys_.numeric_match_rate)})"
+        else:
+            word = "higher" if b.diff > 0 else "lower"
+            head = f"System numeric match is {abs(b.diff):.3f} {word} than the baseline"
+        notes.append(f"{head}; the 95% interval {ci} 0.")
     if sys_ and base:
         notes.append(
             f"Answered wrong: system {sys_.wrong_n}, baseline {base.wrong_n}. Not found "
@@ -186,15 +187,22 @@ def _notes(summaries, scored) -> list[str]:
     return ["## Notes", "", *[f"- {n}" for n in notes], ""]
 
 
-def render(questions, runs, scored, summaries) -> str:
-    """Render results.md from the scored rows."""
+def _reading(notes_text: str) -> list[str]:
+    text = notes_text.strip()
+    return ["## Reading the rows", "", text, ""] if text else []
+
+
+def render(questions, runs, scored, summaries, notes_text: str = "") -> str:
+    """Render results.md from the scored rows; notes_text (notes.md) goes after the notes."""
+    boot = bootstrap_numeric(scored)
     parts = [
         *_method(questions, runs, scored),
         *_tenk_tables(summaries),
-        *_boot_and_mix(scored, summaries),
+        *_boot_and_mix(boot, summaries),
         *_system_only(summaries),
         *_targets(summaries, scored),
-        *_notes(summaries, scored),
+        *_notes(summaries, boot),
+        *_reading(notes_text),
         *[f"![{name}]({name}.png)\n" for name in IMAGES],
     ]
     return "\n".join(parts)
