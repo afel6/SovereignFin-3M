@@ -127,7 +127,7 @@ def test_patches_shape_and_applied_with_patch():
 
 
 def test_patch_target_paths(tmp_path):
-    """Fails if TRAIN_PY, LLAMA3_PY or ENCODER_PY point to another file than the spec's."""
+    """Fails if TRAIN_PY, LLAMA3_PY or ENCODER_PY point to another AtlasKV file."""
     ns = load("TRAIN_PY", "LLAMA3_PY", "ENCODER_PY", AKV_DIR=tmp_path)
     assert ns["TRAIN_PY"] == tmp_path.joinpath(*PATCH_PATHS["T"])
     assert ns["LLAMA3_PY"] == tmp_path.joinpath(*PATCH_PATHS["L"])
@@ -135,8 +135,8 @@ def test_patch_target_paths(tmp_path):
 
 
 @pytest.mark.parametrize("row", ROWS, ids=[str(r[0]) for r in ROWS])
-def test_patch_row_matches_spec(row, tmp_path):
-    """Fails if this row's file, old text, new text or count differs from the spec table."""
+def test_patch_row_matches_atlaskv_target(row, tmp_path):
+    """Fails if a row's file, old text, new text or count differs from AtlasKV 61e3abc."""
     _, key, old, new, count = row
     path, got_old, got_new, got_count = patch_entry(old, tmp_path)
     assert Path(path) == tmp_path.joinpath(*PATCH_PATHS[key])

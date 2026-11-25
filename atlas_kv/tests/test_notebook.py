@@ -139,7 +139,7 @@ def test_repo_ref_is_main_and_comment_names_kg2kv(code):
     ],
 )
 def test_settings_constants(name, value):
-    """Fails if a settings constant is missing or holds another value than the spec's."""
+    """Fails if a settings constant is missing or holds another value than the settings need."""
     assert load(name)[name] == value
 
 
