@@ -255,6 +255,7 @@ Passing cases and the checks on the returned SQL (`max_rows=100` where a number 
 | `SELECT * FROM vendors LIMIT 1 + 1` | limit 100 | trusting a non-literal expression |
 | `SELECT id FROM vendors UNION SELECT id FROM payments` | the root node is the union with limit 100; neither branch has a limit | appending to the last branch only |
 | `SELECT id FROM vendors UNION SELECT id FROM payments LIMIT 10` | union limit 10 | limiting only the last branch |
+| `SELECT id FROM vendors UNION SELECT id FROM payments LIMIT 1000` | the root node is the union with limit 100; neither branch has a limit | moving the clamped limit onto a branch |
 | `WITH t AS (SELECT * FROM vendors) SELECT * FROM t`, allowed `{"vendors"}` | passes; tables outside CTE names are `{vendors}` | treating the CTE name `t` as a disallowed table |
 | `SELECT v.id FROM vendors v JOIN payments p ON p.vendor_id = v.id` | passes | rejecting joins or aliases |
 | `SELECT * FROM public.vendors` | passes | rejecting the `public` schema |
