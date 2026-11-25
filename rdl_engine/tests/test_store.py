@@ -2,6 +2,7 @@
 
 import contextlib
 import re
+import traceback
 
 import psycopg
 import pytest
@@ -22,6 +23,10 @@ WRITE_FAILED = "Writing anomaly scores failed."
 CONNECT_TIMEOUT = 5
 SNAPSHOT = 1_700_000_000
 BIG_ID = 2**60
+
+
+def traceback_text(error: BaseException) -> str:
+    return "".join(traceback.format_exception(error))
 
 
 def squash(text: str) -> str:
@@ -225,7 +230,8 @@ def test_write_scores_connect_failure_leaks_nothing(monkeypatch):
     with pytest.raises(DatabaseUnavailableError) as exc:
         write()
     assert str(exc.value) == UNAVAILABLE
-    assert SECRET not in str(exc.value)
+    assert SECRET not in traceback_text(exc.value)
+    assert exc.value.__cause__ is None
 
 
 def test_write_scores_foreign_key_violation_asks_for_rebuild(monkeypatch):
@@ -244,6 +250,7 @@ def test_write_scores_operational_error_is_unavailable(monkeypatch):
     with pytest.raises(DatabaseUnavailableError) as exc:
         write()
     assert str(exc.value) == UNAVAILABLE
+    assert SECRET not in traceback_text(exc.value)
 
 
 def test_write_scores_other_database_error_is_query_error(monkeypatch):
@@ -336,4 +343,14 @@ def test_read_top_connect_failure_is_unavailable(monkeypatch):
     patch_connect(monkeypatch, error=psycopg.OperationalError("refused " + URL))
     with pytest.raises(DatabaseUnavailableError) as exc:
         store.read_top(None, 1)
-    assert SECRET not in str(exc.value)
+    assert SECRET not in traceback_text(exc.value)
+    assert exc.value.__cause__ is None
+
+
+def test_read_top_lost_connection_traceback_leaks_nothing(monkeypatch):
+    """Fails if the unavailable error chains the driver error, whose text holds the password."""
+    monkeypatch.setenv("DATABASE_URL", URL)
+    patch_connect(monkeypatch, FakeReadConn(error=psycopg.OperationalError("lost " + URL)))
+    with pytest.raises(DatabaseUnavailableError) as exc:
+        store.read_top(None, 1)
+    assert SECRET not in traceback_text(exc.value)

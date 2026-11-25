@@ -31,6 +31,8 @@ Base rate (test): 0.015. Recall ceiling at 0.5% per month: 0.342.
 
 ## Per-type recall at 0.5% per month (test)
 
+All types share one budget per month, so a type's recall shows how many of its positives rank inside that shared budget, not whether the model can detect the type; the per-type ceiling assumes the whole budget goes to that type, and the overall ceiling is 0.342.
+
 | Type | B0 rules | B1 GBDT | B2 GNN | Ceiling |
 |---|---|---|---|---|
 | amount_spike | 0.084 | 0.274 | 0.578 | 1.000 |

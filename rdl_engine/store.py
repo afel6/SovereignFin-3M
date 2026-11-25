@@ -57,10 +57,12 @@ LIMIT %(k)s
 
 
 def _connect(url: str, **kwargs: object) -> psycopg.Connection:
+    # Unavailable errors drop the driver error: its text can echo the connection string,
+    # password included.
     try:
         return psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT_SECONDS, **kwargs)
-    except psycopg.Error as exc:
-        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from exc
+    except psycopg.Error:
+        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from None
 
 
 def write_scores(
@@ -91,8 +93,8 @@ def write_scores(
             return cur.rowcount
     except psycopg.errors.ForeignKeyViolation as exc:
         raise QueryError(MISSING_TRANSACTIONS_MESSAGE) from exc
-    except psycopg.OperationalError as exc:
-        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from exc
+    except psycopg.OperationalError:
+        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from None
     except psycopg.Error as exc:
         raise QueryError(WRITE_FAILED_MESSAGE) from exc
     finally:
@@ -114,8 +116,8 @@ def read_top(ticker: str | None, k: int) -> list[dict]:
         rows = _execute(conn, TOP_SQL, {"ticker": ticker, "k": k})
     except psycopg.errors.QueryCanceled as exc:
         raise QueryTimeoutError(TIMEOUT_MESSAGE) from exc
-    except psycopg.OperationalError as exc:
-        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from exc
+    except psycopg.OperationalError:
+        raise DatabaseUnavailableError(UNAVAILABLE_MESSAGE) from None
     except psycopg.Error as exc:
         raise QueryError(READ_FAILED_MESSAGE) from exc
     finally:

@@ -94,6 +94,15 @@ def test_render_has_sections_models_and_leak_table(results):
     assert "\r" not in text
 
 
+def test_render_per_type_section_explains_the_shared_budget(results):
+    """Fails if the per-type section omits the shared-budget note or prints another ceiling."""
+    text = report.render(dataclasses.replace(results, ceiling=0.4567))
+    start = text.index("## Per-type recall")
+    section = text[start : text.index("\n## ", start + 1)]
+    assert "All types share one budget per month" in section
+    assert "the overall ceiling is 0.457." in section
+
+
 @pytest.mark.parametrize("verdict", list(VERDICTS))
 def test_render_verdict_sentence_matches_the_verdict(results, verdict):
     """Fails if a verdict prints another verdict's sentence, or two sentences."""

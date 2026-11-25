@@ -95,7 +95,15 @@ def _per_type(r: EvalResults) -> list[str]:
     rows = [
         [t, *(_num(r.type_recall[m][t]) for m in MODELS), _num(r.type_ceiling[t])] for t in T1_TYPES
     ]
-    lines = [f"## Per-type recall at {BUDGET_LABEL} per month (test)", ""]
+    lines = [
+        f"## Per-type recall at {BUDGET_LABEL} per month (test)",
+        "",
+        "All types share one budget per month, so a type's recall shows how many of its positives "
+        "rank inside that shared budget, not whether the model can detect the type; the per-type "
+        "ceiling assumes the whole budget goes to that type, and the overall ceiling is "
+        f"{_num(r.ceiling)}.",
+        "",
+    ]
     return lines + _table(header, rows) + [""]
 
 
