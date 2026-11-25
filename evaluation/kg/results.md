@@ -4,12 +4,12 @@ Questions are about held-out companies; the gold answer is any tail of the (comp
 
 What KG off can reach: these relation facts come from the synthetic ERP data and the KG built from it. Only 14 of the 1788 vendor names appear anywhere in the 10-K corpus (common words such as Daniel, Barre or Mace; none is a supplier of a held-out company), shared-vendor pairs exist only in the ERP data, and the sector label is in the 10-K text of 2 of the 8 held-out companies (AbbVie, Intuit). So KG off can hardly reach these facts: the comparison shows that the KG route makes ERP relation facts reachable, not that retrieval got better. The questions are templates (3 rewordings per (company, relation) group), so they are not independent. Counted on 2026-11-25 over data/processed/cleaned_10k_reports.parquet and data/kg/kg_triples.parquet.
 
-- Date: 2026-11-25
+- Date: 2026-11-26
 - Questions: 93 in 31 (company, relation) groups
 - Split: test
-- Live sample size: 4
-- Live sample: operates_in_sector:ABBV:0, supplied_by:AZO:1, pays_late_to:CMG:2, shares_vendor_with:HLT:0
-- LLM calls used: 14
+- Live sample size: 20
+- Live sample: operates_in_sector:ABBV:0, supplied_by:AZO:1, pays_late_to:CMG:2, shares_vendor_with:HLT:0, operates_in_sector:INTU:1, supplied_by:HD:2, pays_late_to:PG:0, supplied_by:ABBV:1, pays_late_to:AZO:2, shares_vendor_with:CMG:0, operates_in_sector:HLT:1, supplied_by:INTU:2, pays_late_to:HD:0, shares_vendor_with:PG:1, operates_in_sector:V:2, pays_late_to:ABBV:0, shares_vendor_with:AZO:1, operates_in_sector:CMG:2, supplied_by:HLT:0, pays_late_to:INTU:1
+- LLM calls used: 69
 - Asks retried after a Qdrant timeout: retrieval 0, live 0
 
 ## Retrieval level
@@ -52,21 +52,27 @@ The live level runs end to end with the real LLM on a small paced sample sized t
 
 | Relation | n | Answered on | Answered off | Answer hit on | Answer hit off | Errors on | Errors off |
 |---|---|---|---|---|---|---|---|
-| operates_in_sector | 1 | 1/1 (100.0%) | 1/1 (100.0%) | 1/1 (100.0%) | 0/1 (0.0%) | 0 | 0 |
-| supplied_by (routing only) | 1 | 1/1 (100.0%) | 0/1 (0.0%) | 1/1 (100.0%) | 0/1 (0.0%) | 0 | 0 |
-| pays_late_to | 1 | 1/1 (100.0%) | 1/1 (100.0%) | 0/1 (0.0%) | 0/1 (0.0%) | 0 | 0 |
-| shares_vendor_with | 1 | 1/1 (100.0%) | 0/1 (0.0%) | 1/1 (100.0%) | 0/1 (0.0%) | 0 | 0 |
-| all | 4 | 4/4 (100.0%) | 2/4 (50.0%) | 3/4 (75.0%) | 0/4 (0.0%) | 0 | 0 |
-| all except pays_late_to | 3 | 3/3 (100.0%) | 1/3 (33.3%) | 3/3 (100.0%) | 0/3 (0.0%) | 0 | 0 |
+| operates_in_sector | 5 | 4/5 (80.0%) | 3/5 (60.0%) | 3/5 (60.0%) | 0/5 (0.0%) | 0 | 0 |
+| supplied_by (routing only) | 5 | 4/5 (80.0%) | 1/5 (20.0%) | 4/5 (80.0%) | 0/5 (0.0%) | 0 | 0 |
+| pays_late_to | 6 | 6/6 (100.0%) | 6/6 (100.0%) | 4/6 (66.7%) | 4/6 (66.7%) | 0 | 0 |
+| shares_vendor_with | 4 | 3/4 (75.0%) | 0/4 (0.0%) | 3/4 (75.0%) | 0/4 (0.0%) | 0 | 0 |
+| all | 20 | 17/20 (85.0%) | 10/20 (50.0%) | 14/20 (70.0%) | 4/20 (20.0%) | 0 | 0 |
+| all except pays_late_to | 14 | 11/14 (78.6%) | 4/14 (28.6%) | 10/14 (71.4%) | 0/14 (0.0%) | 0 | 0 |
 
-Answered without a gold value: kg_on pays_late_to:CMG:2; kg_off operates_in_sector:ABBV:0, pays_late_to:CMG:2.
-- operates_in_sector:ABBV:0 (kg_off): AbbVie Inc. operates in the biopharmaceutical sector. The company is described as a global, diversified research-based b
+Answered without a gold value: kg_on pays_late_to:CMG:2, operates_in_sector:HLT:1, pays_late_to:INTU:1; kg_off operates_in_sector:ABBV:0, pays_late_to:CMG:2, supplied_by:ABBV:1, operates_in_sector:HLT:1, operates_in_sector:V:2, pays_late_to:INTU:1.
+- operates_in_sector:ABBV:0 (kg_off): AbbVie Inc. operates in the biopharmaceutical sector. It is described as a global, diversified research-based biopharmac
 - pays_late_to:CMG:2 (kg_on): Results from the synthetic ERP data. vendor_payments for CMG, invoices any to any: 10 rows [1]. vendor_id=1259; vendor_n
 - pays_late_to:CMG:2 (kg_off): Results from the synthetic ERP data. vendor_payments for CMG, invoices any to any: 10 rows [1]. vendor_id=1259; vendor_n
+- supplied_by:ABBV:1 (kg_off): In 2021, three wholesale distributors — McKesson Corporation, Cardinal Health, Inc. and AmerisourceBergen Corporation — 
+- operates_in_sector:HLT:1 (kg_on): Hilton Worldwide Holdings Inc. is a hospitality company, described as one of the largest hospitality companies in the wo
+- operates_in_sector:HLT:1 (kg_off): Hilton Worldwide Holdings Inc. is in the hospitality industry, described as one of the largest hospitality companies in 
+- operates_in_sector:V:2 (kg_off): Visa Inc. is classified as a global payments technology company that facilitates global commerce and money movement acro
+- pays_late_to:INTU:1 (kg_on): Results from the synthetic ERP data. vendor_payments for INTU, invoices any to any: 10 rows [1]. vendor_id=1202; vendor_
+- pays_late_to:INTU:1 (kg_off): Results from the synthetic ERP data. vendor_payments for INTU, invoices any to any: 10 rows [1]. vendor_id=1202; vendor_
 
 KG on beats KG off (retrieval): yes (57/93 vs 9/93)
 
-KG on beats KG off (end-to-end): yes (3/4 vs 0/4)
+KG on beats KG off (end-to-end): yes (14/20 vs 4/20)
 
 "KG on beats KG off" means that more asks found a gold value with the KG route than without it; with the scope above it is a reachability result.
 

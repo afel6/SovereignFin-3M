@@ -1,4 +1,6 @@
-Observations from the answers in runs.csv (run of 2026-11-25, 270 asks, 0 errors, 0 HTTP 429 replies).
+Observations from the answers in runs.csv (run of 2026-11-25 at eb397e8, 270 asks, 0 errors, 0 HTTP 429 replies;
+the 15 anomaly questions asked again on the system arm on 2026-11-26 at bb9c20d, 15 asks, 15 model calls, 0 errors,
+0 HTTP 429 replies). Every 10-K and SQL row is still the eb397e8 answer: see "Rows not asked again".
 
 - **Scope.** The 120 10-K questions are test-split rows whose question names the company (1,782 of the 5,564 test
   rows), one per question group. 80 have a numeric gold (one non-year number in an answer of at most 20 words) and 40
@@ -24,14 +26,28 @@ Observations from the answers in runs.csv (run of 2026-11-25, 270 asks, 0 errors
 - **The system cites the right passage more often**: 0.875 of the 10-K questions against 0.817 for the baseline.
 - **Latency.** The system takes two model calls per 10-K question (plan, then answer): p50 6.0 s, p95 10.4 s,
   against 3.3 s and 6.2 s for the baseline's single call. Database questions take one call, because the answer is a
-  template: p50 about 2.5 s. The 15 s p95 target holds.
+  template: p50 about 2.5 s on SQL questions and 2.0 s on anomaly questions. The 15 s p95 target holds.
 - **Database questions.** All 15 SQL questions are answered with the gold figure present (12 of 12 numeric) and the
   gold row cited (15 of 15). Their answers quote the fetched rows verbatim, so a match there means the right row was
   fetched and quoted, not that the answer singled out the figure. Anomaly questions cite a top-scored transaction on
-  10 of 15. All 5 misses are the phrasing "What are the 5 biggest red flags in the payments of ...?": the plan adds the
-  largest-invoices query to the anomaly route, the answer template fills its 5 quoted rows with the largest invoices,
-  and no anomaly hit is quoted, although the first sentence names the anomaly scores. The other two phrasings cite a
-  top-scored transaction 10 times in 10. Anomaly questions have no numeric gold: 5 to 13 transactions share each
-  company's top score, and citing any of them counts as correct.
-- 260 rows carry code version "unknown": the git lookup timed out while the machine was busy. The repository head was
-  eb397e8 for the whole run.
+  15 of 15 (10 of 15 before the red-flag fix). Anomaly questions have no numeric gold: 5 to 13 transactions share
+  each company's top score, and citing any of them counts as correct.
+- **Red-flag answers: fixed in fba77b3/bb9c20d.** At eb397e8 all 5 misses were the phrasing "What are the 5 biggest
+  red flags in the payments of ...?": the plan added the largest-invoices query to the anomaly route, the answer
+  template filled its 5 quoted rows with the largest invoices, and no anomaly hit was quoted, although the first
+  sentence named the anomaly scores. At bb9c20d the plan's largest-invoices query is dropped on anomaly questions,
+  all 15 rows take the anomaly route alone with one model call, and each red-flag answer cites the same 5
+  top-scored transactions as the other two phrasings for that company. Anomaly latency went from p50 2520 / p95
+  3845 ms to 2004 / 2153 ms; the rows whose route did not change got about as much faster ("top 5 anomalies":
+  median 2450 to 1958 ms; "look most suspicious": 2476 to 2075 ms), so most of that change is the model service
+  and the machine, not the fix.
+- **Rows not asked again.** The routing change reaches only questions the anomaly rule matches or that put an
+  anomaly word after "largest/biggest/top/highest": checked over the 150 questions, that is the 15 anomaly ones and
+  none of the 15 SQL or 120 10-K ones, for any plan. The template and the anomaly-hit step change nothing for a
+  route without anomaly hits. 16 system 10-K rows took the knowledge-graph route, whose files were since made to
+  fail closed when damaged; with the same KG files its lookups did not change: the KG retrieval level (no model
+  call, evaluation/kg) gives 57/93 vs 9/93 at c85aa95 (same KG code as eb397e8) and at bb9c20d, where all 186
+  asks match the a8b4644 run row for row.
+- Code versions of the rows scored here: 245 "unknown" (the git lookup timed out while the machine was busy; the
+  repository head was eb397e8 for that whole run), 10 eb397e8 and 15 bb9c20d (the anomaly questions). The lookup now
+  waits up to 60 s.
