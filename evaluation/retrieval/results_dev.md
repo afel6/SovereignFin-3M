@@ -8,5 +8,5 @@ Recall@k is the share of the relevant passages in the first k results and MRR@10
 
 | Setting | Queries | Recall@1 | Recall@5 | Recall@10 | MRR@10 |
 |---|---|---|---|---|---|
-| ticker filter on | 1423 | 0.762 | 0.927 | 0.962 | 0.837 |
-| ticker filter off (mentions_company rows) | 425 | 0.692 | 0.875 | 0.922 | 0.775 |
+| ticker filter on | 1423 | 0.765 | 0.927 | 0.962 | 0.839 |
+| ticker filter off (mentions_company rows) | 425 | 0.696 | 0.875 | 0.922 | 0.777 |
