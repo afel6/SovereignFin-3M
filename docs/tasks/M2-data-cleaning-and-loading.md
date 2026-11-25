@@ -305,8 +305,9 @@ Data tests (marker `needs_data`; they need the downloaded raw file):
 Mark these tests with `@pytest.mark.integration` or `@pytest.mark.needs_data`. Both are
 deselected by default. CI's integration job runs the `integration` tests against a PostgreSQL
 service; `needs_data` tests run only on your machine. Run both locally with
-`uv run pytest -m "integration or needs_data" data_pipeline/clean`. Use no `pytest.skip`,
-`skipif`, `importorskip` or `xfail` anywhere.
+`uv run --env-file .env pytest -m "integration or needs_data" data_pipeline/clean` (the
+`.env` file supplies `DATABASE_URL_OWNER`). Use no `pytest.skip`, `skipif`, `importorskip` or
+`xfail` anywhere.
 
 ## Rules
 
@@ -324,7 +325,7 @@ service; `needs_data` tests run only on your machine. Run both locally with
 
 - `uv run pytest data_pipeline/clean` passes.
 - The integration and data tests pass locally:
-  `uv run pytest -m "integration or needs_data" data_pipeline/clean`.
+  `uv run --env-file .env pytest -m "integration or needs_data" data_pipeline/clean`.
 - The validator passes:
   `uv run python -m data_pipeline.contract.validate --cmd "python -m data_pipeline.clean"`.
 - The repository gate passes: `uv run python scripts/gate.py`.

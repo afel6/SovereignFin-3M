@@ -234,7 +234,7 @@ An invalid body returns 422 (FastAPI default error body).
   warnings: list[str]
 
 Citation:
-  id: str
+  id: str                opaque; clients must not parse it
   source: "rag" | "sql" | "anomaly" | "kg"
   ticker: str | null
   text: str              at most 500 characters
@@ -242,6 +242,9 @@ Citation:
 outcome meanings: answered = an answer backed by citations; not_found = the evidence does not
 contain the answer; refused = the request is declined; clarify = the answer asks the user to make
 the question more specific.
+answered has at least 1 citation; not_found, refused and clarify have citations [] and
+chart null.
+route lists the tools that ran, in the order rag, sql, anomaly, kg; it is [] when no tool ran.
 IDs are strings in JSON.
 ```
 
@@ -271,8 +274,11 @@ Not configured -> 503 with exactly one of these bodies:
   local:                     {"detail": "Local mode is not configured on this machine."}
   cloud, nvidia:             {"detail": "Cloud mode is not configured: set NVIDIA_API_KEY."}
   cloud, openai_compatible:  {"detail": "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."}
+LLM rate limit reached -> 503 {"detail": "LLM unavailable"} and the header Retry-After: 20
 Any other LLM error -> 503 {"detail": "LLM unavailable"}
-A dependency that is down -> 503 {"detail": "<component> unavailable"}
+Qdrant down, or the retrieval index or models missing -> 503 {"detail": "Qdrant unavailable"}
+PostgreSQL down, or a database query fails or times out -> 503 {"detail": "Postgres unavailable"}
+Any other server error -> 500 {"detail": "Internal error"}
 Invalid body -> 422 (FastAPI default)
 Responses never contain key values.
 ```
@@ -319,13 +325,24 @@ orchestrator.api_contract (both import only the standard library, pydantic and h
 folders rag_engine, rdl_engine and atlas_kv import no other orchestrator module.
 
 def complete_text(system: str, user: str, *, tier: Literal["fast", "strong"] = "fast",
-                  mode: Literal["cloud", "local"] = "cloud", max_tokens: int = 1024) -> str
+                  mode: Literal["cloud", "local"] = "cloud", max_tokens: int = 1024,
+                  deadline: float | None = None) -> str
 
 def complete_json(system: str, user: str, schema: type[T], *,
                   tier: Literal["fast", "strong"] = "fast",
-                  mode: Literal["cloud", "local"] = "cloud") -> T
+                  mode: Literal["cloud", "local"] = "cloud",
+                  deadline: float | None = None) -> T
     # T is a pydantic model. Uses the provider's JSON mode or guided JSON when supported,
     # otherwise prompt + parse; validates with pydantic; 1 repair retry.
+
+def ensure_configured(mode: Literal["cloud", "local"] = "cloud") -> None
+    # Raises the LLMError the first call in this mode would raise before any request
+    # (for example not_configured); sends nothing.
+
+deadline: None (no limit) or an absolute time.monotonic() value. An HTTP attempt starts only
+when its backoff plus the 20 s attempt limit still fits before the deadline; otherwise the
+call raises LLMError: the last failed attempt's error before a retry, "bad_output" before a
+repair or a resend of an empty reply, "timeout" before the first attempt. StubLLM ignores it.
 
 Errors: LLMError with kind one of "not_configured", "rate_limited", "timeout", "bad_output", "http".
 Tests: SF_LLM_PROVIDER=stub selects StubLLM, which returns scripted responses and makes no

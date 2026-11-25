@@ -26,10 +26,11 @@ The LLM is a free hosted OpenAI-compatible API by default (NVIDIA build API); a 
 ## Quick start
 
 ```bash
-uv sync --group api
+uv sync --group server
 cp .env.example .env   # fill in passwords; NVIDIA_API_KEY only for live LLM calls
 docker compose up -d   # Docker Desktop must be running
-uv run uvicorn orchestrator.mock_server:app --port 8000   # canned answers matching the HTTP contract while the engines are built
+uv run uvicorn orchestrator.mock_server:app --port 8000   # mock server: canned answers matching the HTTP contract
+uv run --env-file .env python -m orchestrator             # or the real server on 127.0.0.1:8000 (needs the loaded database and retrieval index)
 uv run python scripts/gate.py
 ```
 

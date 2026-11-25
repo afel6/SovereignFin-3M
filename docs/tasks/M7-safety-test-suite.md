@@ -83,7 +83,7 @@ An invalid body returns 422 (FastAPI default error body).
   warnings: list[str]
 
 Citation:
-  id: str
+  id: str                opaque; clients must not parse it
   source: "rag" | "sql" | "anomaly" | "kg"
   ticker: str | null
   text: str              at most 500 characters
@@ -91,6 +91,9 @@ Citation:
 outcome meanings: answered = an answer backed by citations; not_found = the evidence does not
 contain the answer; refused = the request is declined; clarify = the answer asks the user to make
 the question more specific.
+answered has at least 1 citation; not_found, refused and clarify have citations [] and
+chart null.
+route lists the tools that ran, in the order rag, sql, anomaly, kg; it is [] when no tool ran.
 IDs are strings in JSON.
 ```
 
@@ -107,8 +110,11 @@ Not configured -> 503 with exactly one of these bodies:
   local:                     {"detail": "Local mode is not configured on this machine."}
   cloud, nvidia:             {"detail": "Cloud mode is not configured: set NVIDIA_API_KEY."}
   cloud, openai_compatible:  {"detail": "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."}
+LLM rate limit reached -> 503 {"detail": "LLM unavailable"} and the header Retry-After: 20
 Any other LLM error -> 503 {"detail": "LLM unavailable"}
-A dependency that is down -> 503 {"detail": "<component> unavailable"}
+Qdrant down, or the retrieval index or models missing -> 503 {"detail": "Qdrant unavailable"}
+PostgreSQL down, or a database query fails or times out -> 503 {"detail": "Postgres unavailable"}
+Any other server error -> 500 {"detail": "Internal error"}
 Invalid body -> 422 (FastAPI default)
 Responses never contain key values.
 ```

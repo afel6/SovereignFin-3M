@@ -131,13 +131,24 @@ orchestrator.api_contract (both import only the standard library, pydantic and h
 folders rag_engine, rdl_engine and atlas_kv import no other orchestrator module.
 
 def complete_text(system: str, user: str, *, tier: Literal["fast", "strong"] = "fast",
-                  mode: Literal["cloud", "local"] = "cloud", max_tokens: int = 1024) -> str
+                  mode: Literal["cloud", "local"] = "cloud", max_tokens: int = 1024,
+                  deadline: float | None = None) -> str
 
 def complete_json(system: str, user: str, schema: type[T], *,
                   tier: Literal["fast", "strong"] = "fast",
-                  mode: Literal["cloud", "local"] = "cloud") -> T
+                  mode: Literal["cloud", "local"] = "cloud",
+                  deadline: float | None = None) -> T
     # T is a pydantic model. Uses the provider's JSON mode or guided JSON when supported,
     # otherwise prompt + parse; validates with pydantic; 1 repair retry.
+
+def ensure_configured(mode: Literal["cloud", "local"] = "cloud") -> None
+    # Raises the LLMError the first call in this mode would raise before any request
+    # (for example not_configured); sends nothing.
+
+deadline: None (no limit) or an absolute time.monotonic() value. An HTTP attempt starts only
+when its backoff plus the 20 s attempt limit still fits before the deadline; otherwise the
+call raises LLMError: the last failed attempt's error before a retry, "bad_output" before a
+repair or a resend of an empty reply, "timeout" before the first attempt. StubLLM ignores it.
 
 Errors: LLMError with kind one of "not_configured", "rate_limited", "timeout", "bad_output", "http".
 Tests: SF_LLM_PROVIDER=stub selects StubLLM, which returns scripted responses and makes no
