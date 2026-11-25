@@ -13,8 +13,6 @@ This module imports only the standard library, pydantic and httpx, so any folder
 import ipaddress
 import json
 import os
-import re
-import string
 import time
 from collections import deque
 from collections.abc import Iterable
@@ -22,7 +20,6 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
-from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -36,7 +33,6 @@ NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
 CHAT_PATH = "chat/completions"
 OLLAMA_CHAT_PATH = f"v1/{CHAT_PATH}"
-WRITTEN_PATH = re.compile(r"https?://[^/?#]*([^#]*)", re.IGNORECASE)  # path and query as written
 DEFAULT_MODELS: dict[str, str] = {
     "fast": "nvidia/nemotron-3.5-bolt-e4b",
     "strong": "nvidia/nemotron-3-ultra-550b-a55b",
@@ -194,21 +190,20 @@ def _env(name: str) -> str:
     return os.environ.get(name, "")
 
 
-def _chat_url(base: str, path: str, variable: str, keep_userinfo: bool = True) -> httpx.URL:
-    """`path` joined to the base URL's path as written; the query stays, userinfo if kept."""
+def _chat_url(base: str, path: str, variable: str) -> httpx.URL:
+    """`path` joined to the base URL's path (dot segments resolved), its query kept after it.
+
+    Userinfo in the URL is dropped and never sent: SF_LLM_API_KEY is the only credential.
+    """
     try:
         url = httpx.URL(base)
     except (httpx.InvalidURL, UnicodeError):  # a lone surrogate cannot be percent-encoded
         raise _invalid_url(variable) from None
-    written = WRITTEN_PATH.match(base)
-    if written is None or not url.host:
+    if url.scheme not in ("http", "https") or not url.host:
         raise _invalid_url(variable)
-    joined = quote(f"{written[1].partition('?')[0].removesuffix('/')}/{path}", string.punctuation)
-    # httpx.URL resolves "." and ".." and has no public way to keep them, so the parsed path of
-    # this new URL is set as written (only spaces and non-ASCII encoded) for every route.
-    userinfo = url._uri_reference.userinfo if keep_userinfo else ""
-    url._uri_reference = url._uri_reference._replace(path=joined, userinfo=userinfo)
-    return url
+    base_path, mark, query = url.raw_path.partition(b"?")
+    joined = base_path.removesuffix(b"/") + b"/" + path.encode("ascii") + mark + query
+    return url.copy_with(userinfo=b"", raw_path=joined)
 
 
 def _messages(system: str, user: str) -> list[Message]:
@@ -235,8 +230,7 @@ def _backend(mode: Mode, tier: Tier) -> _Endpoint | StubLLM:
         if not base:
             raise LLMError("not_configured", OPENAI_COMPATIBLE_NOT_CONFIGURED)
         key = _env("SF_LLM_API_KEY")
-        # Userinfo in the URL is never sent: SF_LLM_API_KEY is the only credential.
-        url = _chat_url(base, CHAT_PATH, "SF_LLM_BASE_URL", keep_userinfo=False)
+        url = _chat_url(base, CHAT_PATH, "SF_LLM_BASE_URL")
         if key and url.scheme == "http" and not _is_loopback(url.host):
             raise LLMError("http", CLEAR_TEXT_KEY)  # the key would cross the network in clear text
         return _Endpoint(url, key, "SF_LLM_API_KEY", model, False)

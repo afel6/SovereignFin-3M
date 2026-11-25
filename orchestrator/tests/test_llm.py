@@ -1,6 +1,5 @@
 """Tests for orchestrator.llm: modes, endpoints, retries, timeouts, JSON repair, stub, secrecy."""
 
-import base64
 import itertools
 import json
 import logging
@@ -328,13 +327,15 @@ def test_local_host_comes_from_ollama_host(script, local, monkeypatch, host, exp
     assert s.requests[0].url == expected
 
 
-def test_ollama_host_userinfo_is_sent_as_basic_auth(script, local, monkeypatch):
-    """Fails if OLLAMA_HOST userinfo stops being sent as Basic auth the way httpx sends it."""
-    monkeypatch.setenv("OLLAMA_HOST", "http://u:p@ollama.example.test:9999")
+def test_ollama_host_userinfo_is_never_sent(script, local, monkeypatch, caplog):
+    """Fails if OLLAMA_HOST userinfo goes out as Basic auth or shows in the URL or httpx's log."""
+    caplog.set_level(logging.DEBUG, logger="httpx")
+    monkeypatch.setenv("OLLAMA_HOST", "http://olluser:ollpass@ollama.example.test:9999")
     s = script(ok("a"))
     text(mode="local")
-    expected = "Basic " + base64.b64encode(b"u:p").decode("ascii")
-    assert s.requests[0].headers["authorization"] == expected
+    assert "authorization" not in s.requests[0].headers
+    assert s.requests[0].url == "http://ollama.example.test:9999/v1/chat/completions"
+    assert "olluser" not in caplog.text and "ollpass" not in caplog.text
 
 
 def test_local_json_sets_response_format(script, local):

@@ -160,17 +160,13 @@ def _leaks(*parts):
     ("path", "line"),
     [
         ("/v1?api-version=2024-01", "POST /v1/chat/completions?api-version=2024-01 HTTP/1.1"),
-        (
-            "/a/../v1/./x?api-version=2024-01",
-            "POST /a/../v1/./x/chat/completions?api-version=2024-01 HTTP/1.1",
-        ),
-        ("/v1/..", "POST /v1/../chat/completions HTTP/1.1"),
+        ("/a/../v1", "POST /v1/chat/completions HTTP/1.1"),
         ("/v1:x;y,z@!$*+", "POST /v1:x;y,z@!$*+/chat/completions HTTP/1.1"),
         ("/v1/é b", "POST /v1/%C3%A9%20b/chat/completions HTTP/1.1"),
     ],
 )
-def test_request_target_joins_path_and_keeps_it_as_written(monkeypatch, server, path, line):
-    """Fails if the base path is resolved or the query moves or extra characters are encoded."""
+def test_request_line_joins_the_base_path_and_keeps_the_query(monkeypatch, server, path, line):
+    """Fails if the query moves, dot segments stay unresolved or punctuation gets encoded."""
     target = server()
     _direct(monkeypatch)
     monkeypatch.setenv("SF_LLM_BASE_URL", f"http://127.0.0.1:{target.server_port}" + path)
