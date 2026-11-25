@@ -47,10 +47,13 @@ You need Python 3.13 and uv, Docker (Docker Desktop on Windows and macOS) for Po
 ```bash
 uv sync --all-groups   # every dependency group, including CPU PyTorch for the anomaly models
 cp .env.example .env
-docker compose up -d   # PostgreSQL on 127.0.0.1:5432, Qdrant on 127.0.0.1:6333
 ```
 
-Fill in `.env` before `docker compose up`, because Compose reads `POSTGRES_PASSWORD` from it. Choose `POSTGRES_PASSWORD`, `SF_OWNER_PASSWORD` and `SF_READER_PASSWORD`, write the same passwords into `DATABASE_URL`, `DATABASE_URL_OWNER` and `DATABASE_URL_ADMIN`, and set `NVIDIA_API_KEY`. The other values can stay as they are.
+In `.env`, choose `POSTGRES_PASSWORD`, `SF_OWNER_PASSWORD` and `SF_READER_PASSWORD`, write the same passwords into `DATABASE_URL`, `DATABASE_URL_OWNER` and `DATABASE_URL_ADMIN`, and set `NVIDIA_API_KEY`. The other values can stay as they are. Then start the services (Compose reads `POSTGRES_PASSWORD` from `.env`):
+
+```bash
+docker compose up -d   # PostgreSQL on 127.0.0.1:5432, Qdrant on 127.0.0.1:6333
+```
 
 ### 2. Data
 
@@ -120,7 +123,7 @@ Measured on the real data with the free hosted LLM. The linked files hold the fu
 |---|---|---|
 | Retrieval, 10-K test split | Recall@5 0.934 with the ticker filter (5564 questions), 0.868 without it (1782 questions) | [results_test.md](evaluation/retrieval/results_test.md) |
 | Anomaly detection, test AUPRC | GBDT 0.999 ± 0.001, GNN 0.974 ± 0.004, rules 0.168. GNN minus GBDT -0.025, 95% CI [-0.038, -0.013]: the GNN is worse, so the stored scores come from the GBDT. 68% of the stored scores are in-sample | [rdl/results.md](evaluation/rdl/results.md) |
-| Knowledge graph on vs off | Gold value in the evidence 57/93 vs 9/93; in live answers 14/20 vs 4/20. These facts exist only in the ERP data, so this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
+| Knowledge graph on vs off | Gold value in the evidence 57/93 vs 9/93; in live answers 14/20 vs 4/20. The facts come from the ERP data, so KG off can hardly reach them: this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
 | Benchmark, 10-K numeric match (n=80) | System 0.900, plain dense RAG 0.887: +0.013, 95% CI -0.075 to +0.100, within noise | [core/results.md](evaluation/core/results.md) |
 | Benchmark, 10-K citation correct (n=120) | System 0.875, plain dense RAG 0.817 | [core/results.md](evaluation/core/results.md) |
 | Benchmark, database questions (system) | SQL citation correct 15/15; anomaly 15/15 (10/15 before red-flag questions were answered from the anomaly scores) | [core/results.md](evaluation/core/results.md) |

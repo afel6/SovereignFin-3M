@@ -28,22 +28,15 @@ A chat model alone invents figures and cannot see private records. We need answe
 # System overview
 
 ```text
- question
-    |
-    v
- POST /ask  (FastAPI, bound to 127.0.0.1)
-    |
-    v
- LangGraph supervisor, fixed graph:
- guard_in -> plan -> tools -> synthesize -> guard_out -> chart
-                       |
-                       +-- RAG over 10-K Q/A ........ Qdrant (dense + BM25)
-                       +-- named read-only SQL ...... PostgreSQL (synthetic ERP)
-                       +-- anomaly scores ........... anomaly_scores table
-                       +-- knowledge graph .......... local triples + embeddings
-    |
-    v
- cited answer + optional chart
+question -> POST /ask (FastAPI, bound to 127.0.0.1)
+         -> LangGraph supervisor, fixed graph:
+            guard_in -> plan -> tools -> synthesize -> guard_out -> chart
+                                  |
+                                  +-- RAG over 10-K Q/A ...... Qdrant (dense + BM25)
+                                  +-- named read-only SQL .... PostgreSQL (synthetic ERP)
+                                  +-- anomaly scores ......... anomaly_scores table
+                                  +-- knowledge graph ........ local triples + embeddings
+         -> cited answer + optional chart
 ```
 
 - **LLM**: a free hosted OpenAI-compatible API (NVIDIA build API). It receives the question and the retrieved evidence.
@@ -97,6 +90,8 @@ No setting was chosen on the test split.
 
 # The orchestrator
 
+<style scoped>section { font-size: 21px; }</style>
+
 - **Fixed graph**, no open-ended agent loop: screen the question, plan the route, run the tools, draft, check, chart
 - **At most 2 LLM calls** per question: a fast model plans, a strong model writes the answer. Database-only questions take 1 call: the answer is a template over the fetched rows
 - **Numbers check**: a sentence stays only when the evidence it cites backs its figures; otherwise it is removed, and if what remains still fails the check the answer becomes "not found"
@@ -129,9 +124,11 @@ Test window Oct-Dec 2023: 28622 transactions, 421 positives (base rate 0.015). 5
 
 ---
 
-# Knowledge graph: reachability, not better retrieval
+# Knowledge graph: reachability
 
-- Built offline from the ERP tables and the ticker list: **6447 triples** (operates_in_sector 69, supplied_by 4138, pays_late_to 194, shares_vendor_with 2046); facts are found by embedding similarity and added to the prompt
+<style scoped>section { font-size: 21px; }</style>
+
+- **6447 triples**, built offline from the ERP tables and the ticker list (4 relations); facts found by embedding similarity go into the prompt
 - KG on vs off, 93 questions about held-out companies:
 
 | Level | KG on | KG off |
@@ -140,15 +137,17 @@ Test window Oct-Dec 2023: 28622 transactions, 421 positives (base rate 0.015). 5
 | same, without pays_late_to (never routed to the KG) | 49/69 | 1/69 |
 | live LLM, gold value in the answer (20 questions) | 14/20 | 4/20 |
 
-- These facts exist only in the ERP data (14 of the 1788 vendor names appear in the 10-K text), so KG off can hardly reach them. The gap shows that the KG route makes them **reachable**; it is not a retrieval improvement. The live sample illustrates, it does not measure
-- **AtlasKV**: a Colab notebook is prepared (`notebooks/atlaskv_colab.ipynb`); it has **not been run yet**
+- The facts come from the ERP data, so KG off can hardly reach them: the gap shows that the KG route makes them **reachable**, not better retrieval. The live sample illustrates; it does not measure
+- **AtlasKV**: a Colab notebook is prepared; it has **not been run yet**
 
-<!-- source: 6447 and the per-relation counts are not in a committed file: counted in data/kg/kg_triples.parquet, which `uv run python -m atlas_kv build` writes (git-ignored). -->
-<!-- source: evaluation/kg/results.md (retrieval level "all" and "all except pays_late_to"; end to end "all"; 14 of the 1788 vendor names; AtlasKV "has not been run") -->
+<!-- source: 6447 is not in a committed file: counted in data/kg/kg_triples.parquet, which `uv run python -m atlas_kv build` writes (git-ignored): operates_in_sector 69, supplied_by 4138, pays_late_to 194, shares_vendor_with 2046. -->
+<!-- source: evaluation/kg/results.md (retrieval level "all" and "all except pays_late_to"; end to end "all"; "KG off can hardly reach these facts": only 14 of the 1788 vendor names appear in the 10-K corpus, the sector label is in the 10-K text of 2 of the 8 held-out companies; AtlasKV "has not been run"). Notebook: notebooks/atlaskv_colab.ipynb -->
 
 ---
 
 # Core benchmark: 10-K questions
+
+<style scoped>section { font-size: 21px; }</style>
 
 System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check). 120 test-split questions, 80 with a numeric answer.
 
@@ -169,7 +168,9 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 
 ---
 
-# Core benchmark: database questions and latency
+# Core benchmark: database questions
+
+<style scoped>section { font-size: 21px; }</style>
 
 System only (the baseline has no database access):
 
@@ -180,26 +181,29 @@ System only (the baseline has no database access):
 
 - Anomaly: **10/15 before** red-flag questions ("the 5 biggest red flags") were answered from the anomaly scores, **15/15 after**
 - 270 asks, 0 errors, 0 HTTP 429 replies
-- Targets: numeric match 0.900 >= 0.6 **PASS**; system p95 without 429 backoff 9.9 s <= 15.0 s **PASS**
+- Targets: numeric match 0.900 >= 0.6 **PASS**; p95 over all 150 system questions, without 429 backoff, 9.9 s <= 15.0 s **PASS**
 
 ![bg right:40% fit](../../../evaluation/core/latency.png)
 
-<!-- source: evaluation/core/results.md ("System on database questions" table; "Database questions" bullet: 15 of 15, 10 of 15 before; "Reading the rows": 270 asks, 0 errors, 0 HTTP 429; Targets table) -->
+<!-- source: evaluation/core/results.md ("System on database questions" table; "Database questions" bullet: 15 of 15, 10 of 15 before; "Reading the rows": 270 asks, 0 errors, 0 HTTP 429; Targets table: 0.900, 9.9) -->
+<!-- source: evaluation/core/results.csv (150 system rows; numpy 95th percentile of latency_excl_429_ms = 9851 ms, the 9.9 s of the Targets table) -->
 
 ---
 
 # Engineering
 
+<style scoped>section { font-size: 21px; }</style>
+
 - **Tests**: 3764 tests pass, coverage 97.33% (gate: lock check, ruff, pytest with coverage; it fails under 80%)
 - Tests run offline: a stub LLM, fake engines and mocked HTTP; PostgreSQL and real-data tests carry their own markers
-- **CI** (GitHub Actions) on every pull request and every push to main:
-  - lint-unit: secret scan, path-guard self-test, the gate
-  - integration: rebuilds a test PostgreSQL database and runs the integration tests
-  - path-guard: a contributor's changes must stay inside their task's allowed paths
+- **CI** (GitHub Actions):
+  - lint-unit (every pull request and push to main): secret scan, path-guard self-test, the gate
+  - integration (same triggers): rebuilds a test PostgreSQL database and runs the integration tests
+  - path-guard (pull requests to main): a contributor's changes must stay inside their task's allowed paths
 - **Security by design**: keys only in a local `.env`; read-only database role at query time; named, parameterised SQL; request body cap; loopback-only server; plain-text rendering of every server string; CI rejects committed key patterns
 
-<!-- source: not in a committed file: `uv run python scripts/gate.py` on 2026-11-26 at commit 8d70068 printed "3764 passed" and "Total coverage: 97.33%". -->
-<!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, integration); .github/workflows/path-guard.yml -->
+<!-- source: not in a committed file: `uv run --no-sync python scripts/gate.py` on 2026-11-26, on the working tree at commit 8d70068, printed "3764 passed" and "Total coverage: 97.33%". -->
+<!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, integration; on pull_request and push to main); .github/workflows/path-guard.yml (on pull_request to main) -->
 
 ---
 
@@ -221,18 +225,24 @@ System only (the baseline has no database access):
 
 ---
 
-# Demo
+# Demo: how to run it
 
 ```bash
-docker compose up -d                                   # PostgreSQL + Qdrant
-uv run --env-file .env python -m orchestrator          # real API on 127.0.0.1:8000
+docker compose up -d                            # PostgreSQL + Qdrant
+uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000
 uv run streamlit run frontend/fallback/app.py --server.address 127.0.0.1
 ```
 
-Open `http://127.0.0.1:8501` and try the example questions. No key or data yet? Start the mock API instead: `uv run uvicorn orchestrator.mock_server:app --port 8000`.
+- Open `http://127.0.0.1:8501` and try the example questions
+- No key or data yet? Start the mock API instead: `uv run uvicorn orchestrator.mock_server:app --port 8000`
+- First-time setup (dependency groups, data, database, index, knowledge graph): the repository README, "Run it from scratch"
 
-Setup steps (dependency groups, data, index, knowledge graph): the repository README, "Quick start" and "Knowledge graph, dashboard and evaluations".
+<!-- source: README.md ("Quick start"; "Run it from scratch", step 5 "API and dashboard"). -->
 
-![bg right:45% fit](img/dashboard-answer.png)
+---
 
-<!-- source: README.md (Quick start; Run the dashboard). Screenshot: the dashboard answering one of its example questions on this machine. -->
+# Demo: the dashboard
+
+![w:900](img/dashboard-answer.png)
+
+<!-- Screenshot: the dashboard answering one of its example questions on this machine, with the cited 10-K passage. -->
