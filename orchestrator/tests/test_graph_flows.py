@@ -375,7 +375,7 @@ def test_unavailable_database_propagates(memory_graphs, stub_llm, fake_engines):
         ask(memory_graphs, CANNED["sql"].question)
 
 
-def test_anomaly_year_fetches_200_and_filters(memory_graphs, stub_llm, fake_engines):
+def test_anomaly_year_fetches_2000_and_filters(memory_graphs, stub_llm, fake_engines):
     """Catches a year filter that fetches too few hits or cites a hit outside the year."""
     old = TESLA_HITS[0].model_copy(
         update={"transaction_id": "80001", "invoice_date": date(2022, 5, 1)}
@@ -383,7 +383,7 @@ def test_anomaly_year_fetches_200_and_filters(memory_graphs, stub_llm, fake_engi
     fake_engines.returns["top_anomalies"] = [*TESLA_HITS, old]
     stub_llm(list(CANNED["anomaly"].replies))
     response = ask(memory_graphs, "Show the top anomalies for Tesla in 2023")
-    assert fake_engines.calls == [("top_anomalies", ("TSLA", 200), {})]
+    assert fake_engines.calls == [("top_anomalies", ("TSLA", 2000), {})]
     assert [c.id for c in response.citations] == [hit.transaction_id for hit in TESLA_HITS]
 
 
@@ -469,6 +469,25 @@ def test_full_anomaly_fetch_with_year_hits_cites_them_only(memory_graphs, stub_l
     assert response.outcome == "answered"
     assert ids == [hits[i].transaction_id for i in (5, 50, 150)]
     assert not any(i.endswith(":empty") for i in ids)
+
+
+def test_year_hits_beyond_row_200_are_answered(memory_graphs, stub_llm, fake_engines):
+    """Catches a year fetch of 200 rows, which misses year hits ranked behind 392 older ties."""
+    stored = year_hits(*[2022] * 392, *[2023] * 349)
+    in_year = {hit.transaction_id for hit in stored[392:]}
+
+    def top_anomalies(ticker, k):
+        return stored[:k]
+
+    fake_engines.returns["top_anomalies"] = top_anomalies
+    stub_llm([ALL_ANOMALY_PLAN])
+    response = ask(memory_graphs, ALL_ANOMALY_Q)
+    ids = [c.id for c in response.citations]
+    assert fake_engines.calls == [("top_anomalies", (None, 2000), {})]
+    assert response.outcome == "answered"
+    assert ids[0] == stored[392].transaction_id
+    assert set(ids) <= in_year
+    assert messages.W_ANOMALY_TRUNCATED not in response.warnings
 
 
 def test_amount_is_not_an_out_of_corpus_year(memory_graphs, stub_llm, fake_engines):

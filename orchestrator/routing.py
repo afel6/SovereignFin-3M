@@ -19,7 +19,7 @@ ROUTE_ORDER: tuple[Route, ...] = ("rag", "sql", "anomaly", "kg")
 DEFAULT_MIN_DAYS_LATE = 15
 ANOMALY_FLAG_SCORE = 0.5
 MAX_ANOMALY_K = 20
-YEAR_FILTER_FETCH = 200
+YEAR_FILTER_FETCH = 2000
 CLARIFY_QUERIES = frozenset({"company_overview", "vendor_payments"})
 
 SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
@@ -45,9 +45,15 @@ _YEAR_PATTERN = re.compile(
     rf"(?<!\d)(?<![{numbers.CURRENCY_SIGNS}])(?<![{numbers.CURRENCY_SIGNS}] )"
     r"(19\d{2}|20\d{2})(?!\d)"
 )
-# "FY21", "FY 21", "FY'21", "'21" and "Q1'22" name a year of this century; "'10-K" names a form.
+# "FY21", "FY'21", "Q1'22", "in '21" and "'20 to '22" name a year of this century. A quoted
+# two-digit number with no year word or label before it ("the '10 largest") is no year, and
+# "'10-K" names a form.
 _SHORT_YEAR_PATTERN = re.compile(
-    r"(?:(?<![a-z])fy ?['‘’]?|['‘’])(\d{2})(?!\w|-[a-z](?!\w))", re.IGNORECASE
+    r"(?:(?<![a-z])fy ?['‘’]?"
+    r"|(?:\b(?:in|for|during|since|of|from|to|through|until|by|between|and|fiscal|year)\s+"
+    r"|\b(?:q[1-4]|h[12]) ?|[-–] ?)['‘’])"
+    r"(\d{2})(?!\w|-[a-z](?!\w))",
+    re.IGNORECASE,
 )
 _CURRENCY_WORD_AFTER = re.compile(
     r"\s*(?:dollars?|usd|euros?|eur|pounds?|gbp|yen|jpy)(?![a-z])", re.IGNORECASE

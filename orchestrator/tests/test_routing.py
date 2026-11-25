@@ -8,7 +8,7 @@ from orchestrator.schemas import Plan
 
 DEFAULT_MIN_DAYS = 15
 ANOMALY_CAP = 20
-YEAR_FETCH = 200
+YEAR_FETCH = 2000
 NEUTRAL = "Describe the risk factors."
 LATE_Q = "Which vendors paid late?"
 VENDOR_Q = "Which vendors received payments?"
@@ -95,9 +95,15 @@ def clarify(years=()) -> Decision:
         ("fy21", (2021,)),
         ("FY 21", (2021,)),
         ("FY'21", (2021,)),
-        ("'21", (2021,)),
-        ("’21", (2021,)),
+        ("in '21", (2021,)),
+        ("during ’21", (2021,)),
         ("Q1'22", (2022,)),
+        ("Q1 '22", (2022,)),
+        ("from '20 to '22", (2020, 2022)),
+        ("between '20 and '22", (2020, 2022)),
+        ("'21", ()),
+        ("'10 largest vendors", ()),
+        ("Which were the '10 largest vendors' of Apple in 2023?", (2023,)),
         ("the '90s", ()),
         ("'215", ()),
         ("Which vendors did Apple pay more than $2000 in 2023?", (2023,)),
@@ -106,7 +112,7 @@ def clarify(years=()) -> Decision:
         ("What is in Apple's '10-K'?", ()),
         ("Apple's '10-Q filing", ()),
         ("FY21-FY22", (2021, 2022)),
-        ("'21-'22", (2021, 2022)),
+        ("in '21-'22", (2021, 2022)),
         ("FY21-Q3 results", (2021,)),
         ("Apple's 2019 M&A payments", (2019,)),
     ],
@@ -458,7 +464,7 @@ def test_late_payments_settings(fields, expected) -> None:
     ids=["capped_no_year", "small_limit", "year_fetch", "capped_year_fetch"],
 )
 def test_anomaly_k_and_fetch(limit, question, k, fetch) -> None:
-    """k is min(limit, 20); fetch widens to 200 only when the question names a year."""
+    """k is min(limit, 20); fetch widens to 2000 only when the question names a year."""
     got = decide(question, make_plan(["anomaly"], limit=limit), ["AAPL"])
     assert got.anomaly_calls == ({"ticker": "AAPL", "k": k, "fetch": fetch},)
     assert got.sql_calls == ()

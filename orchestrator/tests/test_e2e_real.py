@@ -7,9 +7,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from orchestrator import graph
+from orchestrator import graph, messages
 from orchestrator.api_contract import AskRequest
-from orchestrator.tests.conftest import CANNED, draft_json
+from orchestrator.tests.conftest import CANNED, draft_json, plan_json
 
 pytestmark = pytest.mark.needs_data
 
@@ -60,3 +60,17 @@ def test_anomaly_cites_real_tesla_transactions(memory_graphs, stub_llm):
     assert response.outcome == "answered"
     assert response.citations
     assert all(owner.get(c.id) in tesla for c in response.citations)
+
+
+def test_all_company_anomalies_of_a_year_cite_real_transactions_of_that_year(
+    memory_graphs, stub_llm
+):
+    """Anomalies asked for 2023 cite transactions that transactions.csv invoices in 2023."""
+    stub_llm([plan_json(routes=["anomaly"])])
+    request = AskRequest(question="Which transactions looked suspicious in 2023?")
+    response = graph.answer(memory_graphs, request, time.monotonic() + DEADLINE_S)
+    invoiced = {r["txn_id"]: r["invoice_date"] for r in _csv_rows("transactions.csv")}
+    assert response.outcome == "answered"
+    assert response.citations
+    assert all(invoiced.get(c.id, "").startswith("2023-") for c in response.citations)
+    assert messages.W_ANOMALY_TRUNCATED not in response.warnings
