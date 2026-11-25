@@ -12,13 +12,14 @@ All value arithmetic uses Decimal.
 
 from __future__ import annotations
 
-import datetime
 import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
+
+from orchestrator.date_tokens import DateToken, blank, take_dates
 
 ONE = Decimal(1)
 THOUSAND = Decimal(10**3)
@@ -58,12 +59,6 @@ _DECLARED_SCALES: dict[str, Decimal] = {
     "billions": BILLION,
 }
 
-_MONTH_NAMES = "jan feb mar apr may jun jul aug sep oct nov dec".split()
-_MONTH_RE = (
-    r"(?P<mon>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
-    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-)
-
 # NFKC turns the Roman numeral characters into plain letters ("Ⅿ" -> "M"), so they stay as written.
 _ROMAN_NUMERALS_RE = re.compile("([Ⅰ-ⅿ]+)")
 _SMALL_NUMBER_WORDS = (
@@ -87,17 +82,6 @@ _EXEMPT_RE = re.compile(
     r"|\bNote\s+\d+(?!\w)"
     r"|\bRule\s+10b5-1(?!\w)",
     re.IGNORECASE,
-)
-_DATE_PATTERNS = (
-    re.compile(r"(?<!\d)(?P<year>\d{4})-(?P<mon>\d{2})-(?P<day>\d{2})(?!\d)"),
-    re.compile(
-        r"(?<![A-Za-z])" + _MONTH_RE + r"\.?\s+(?P<day>\d{1,2}),?\s+(?P<year>\d{4})(?!\w)",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"(?<![\w.])(?P<day>\d{1,2})\s+" + _MONTH_RE + r"\.?,?\s+(?P<year>\d{4})(?!\w)",
-        re.IGNORECASE,
-    ),
 )
 # A digit run glued to a fraction slash ("1⁄2", the NFKC form of "½") or to "&" and a word
 # ("M&A") is not a number.
@@ -142,49 +126,12 @@ class Number:
 
 
 @dataclass(frozen=True)
-class DateToken:
-    """A calendar date as written in a text."""
-
-    raw: str
-    start: int
-    value: datetime.date
-
-
-@dataclass(frozen=True)
 class Tokens:
     """The numbers, dates, number-word runs and other numeral-bearing labels of a text."""
 
     numbers: tuple[Number, ...]
     dates: tuple[DateToken, ...]
     labels: tuple[str, ...]
-
-
-def _blank(match: re.Match[str]) -> str:
-    return " " * len(match.group(0))
-
-
-def _to_date(match: re.Match[str]) -> datetime.date | None:
-    mon = match["mon"]
-    month = int(mon) if mon.isdigit() else _MONTH_NAMES.index(mon[:3].casefold()) + 1
-    try:
-        return datetime.date(int(match["year"]), month, int(match["day"]))
-    except ValueError:
-        return None
-
-
-def _take_dates(text: str) -> tuple[list[DateToken], str]:
-    found: list[DateToken] = []
-
-    def repl(match: re.Match[str]) -> str:
-        value = _to_date(match)
-        if value is None:
-            return match.group(0)
-        found.append(DateToken(match.group(0), match.start(), value))
-        return _blank(match)
-
-    for pattern in _DATE_PATTERNS:
-        text = pattern.sub(repl, text)
-    return sorted(found, key=lambda d: d.start), text
 
 
 def _sig_digits(clean: str) -> int:
@@ -232,7 +179,7 @@ def _take_numbers(text: str) -> tuple[list[Number], str]:
 
     def repl(match: re.Match[str]) -> str:
         found.append(_number(match))
-        return _blank(match)
+        return blank(match)
 
     return found, _NUMBER_RE.sub(repl, text)
 
@@ -249,7 +196,7 @@ def _take_word_runs(text: str) -> tuple[list[str], str]:
         if not _is_word_figure(match.group(0)):
             return match.group(0)
         found.append(match.group(0))
-        return _blank(match)
+        return blank(match)
 
     return found, _WORD_RUN_RE.sub(repl, text)
 
@@ -276,9 +223,9 @@ def extract(text: str) -> Tokens:
 
     Positions are offsets in fold(text).
     """
-    work = _CITATION_RE.sub(_blank, fold(text))
-    work = _EXEMPT_RE.sub(_blank, work)
-    dates, work = _take_dates(work)
+    work = _CITATION_RE.sub(blank, fold(text))
+    work = _EXEMPT_RE.sub(blank, work)
+    dates, work = take_dates(work)
     numbers, work = _take_numbers(work)
     runs, work = _take_word_runs(work)
     return Tokens(tuple(numbers), tuple(dates), (*runs, *_labels(work)))
@@ -339,7 +286,7 @@ def _evidence(text: str) -> _Evidence:
     folded = fold(text)
     return _Evidence(
         folded.casefold(),
-        _EXEMPT_RE.sub(_blank, folded).casefold(),
+        _EXEMPT_RE.sub(blank, folded).casefold(),
         extract(text),
         declared_scale(text),
     )
