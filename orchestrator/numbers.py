@@ -92,6 +92,7 @@ _NUMBER_RE = re.compile(
 _DECLARED_RE = re.compile(r"\bin\s+(thousands|millions|billions)\b")
 _LABEL_STRIP = ".,;:!?()[]{}\"'‘’“”"
 _DIGIT_RE = re.compile(r"\d")
+_DIGIT_RUN_RE = re.compile(r"\d+")
 _CURRENCY_OR_PERCENT_RE = re.compile(r"[$€£¥%]")
 _FIGURE_LABEL_RE = re.compile(
     r"[0-9][0-9,.]*(?:-?(?:k|m|b|t|bn|mm|x|thousand|million|billion|trillion)s?)?"
@@ -276,10 +277,15 @@ def _verbatim(token: str, folded: str) -> bool:
 
 
 def _figure_shaped(label: str) -> bool:
-    """Tell whether a label reads like an amount ("$900b", "900-billion", "50%")."""
+    """Tell whether a label reads like an amount ("$900b", "900-billion", "50%", "900-950")."""
     if _CURRENCY_OR_PERCENT_RE.search(label):
         return True
-    return _FIGURE_LABEL_RE.fullmatch(label.casefold()) is not None
+    if _FIGURE_LABEL_RE.fullmatch(label.casefold()) is not None:
+        return True
+    if any(c.isalpha() for c in label):
+        return False
+    runs = _DIGIT_RUN_RE.findall(label)
+    return not all(len(r) == YEAR_DIGITS and YEAR_MIN <= int(r) <= YEAR_MAX for r in runs)
 
 
 def _number_supported(n: Number, evidence: Sequence[_Evidence], question: str) -> bool:

@@ -256,6 +256,7 @@ def test_matches_percent_vs_plain_not_compared():
 # --- unsupported: accepted pairs --------------------------------------------------
 
 ACCEPT = [
+    ("2022-2023", "Apple sold units", "What about 2022-2023?", "year_range_needs_evidence"),
     ("INV-2023-0042", "invoice_number=INV-2023-0042", "", "carves_number_out_of_hyphen_label"),
     ("2022-2023", "fiscal 2022-2023 results", "", "hyphen_range_needs_verbatim_label"),
     ("$383.3 billion", "$383,285 million", "", "rounded_scale_conversion_missing"),
@@ -321,6 +322,7 @@ REJECT = [
     ("900m", ["Apple sold units"], "Was revenue 900m?", "glued_scale_label_backed_by_question"),
     ("2T", ["Apple sold units"], "Was revenue 2T?", "trillion_letter_backed_by_question"),
     ("900-billion", ["Apple sold units"], "Was it 900-billion?", "hyphen_scale_without_currency"),
+    ("900-950", ["Apple sold units"], "Was it 900-950 billion?", "digit_range_backed_by_question"),
     ("19", ["COVID-19 cases"], "", "verbatim_not_glued_by_hyphen"),
     ("12", ["See Note 12"], "", "verbatim_ignores_exempt_note"),
 ]
