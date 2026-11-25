@@ -161,6 +161,13 @@ def _citation(label: str, evidence: Evidence, segments: Sequence[str]) -> Citati
     }
 
 
+def through_last_citation(text: str, labels: Mapping[str, Evidence]) -> str:
+    """The text up to its last citation of a known label; the uncited text after it is dropped."""
+    known = _drop_unknown(_GROUP_LIST.sub(_split_groups, text), labels)
+    ends = [match.end() for match in _CITED_GROUP.finditer(known)]
+    return known[: ends[-1]] if ends else ""
+
+
 def _renumber(text: str, order: Sequence[str]) -> str:
     numbering = {label: k for k, label in enumerate(order, start=1)}
     return _MARKER.sub(lambda m: f"[{numbering[f'E{m.group(1)}']}]", text)

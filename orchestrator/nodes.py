@@ -256,9 +256,10 @@ def synthesize_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
 
 
 def guard_out_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
-    """Check the draft against the evidence and build the cited result."""
-    result = guard_out.check(state["draft"], state["labels"], state["effective_question"])
-    return {"result": result}
+    """Check the draft against the evidence; an anomaly question also quotes its stored hits."""
+    draft, labels, question = state["draft"], state["labels"], state["effective_question"]
+    result = guard_out.check(draft, labels, question)
+    return {"result": answer.with_anomaly_hits(result, draft, labels, question)}
 
 
 def chart_node(state: AskState, runtime: Runtime[RunContext]) -> dict:

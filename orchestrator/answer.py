@@ -1,20 +1,26 @@
-"""Answers for routes that use only the ERP database or stored anomaly scores.
+"""Answers written from evidence texts: database routes and the hits of anomaly questions.
 
 The answer is built from the evidence texts themselves, so it computes no number of its own.
 Anomaly hits come first, each source with its own quota, so database rows never take their place.
+A checked answer to a question the anomaly rule matches always quotes stored anomaly hits when
+the evidence holds some.
 """
 
 from collections.abc import Mapping, Sequence
 
+from orchestrator import guard_out, routing
 from orchestrator.chart import SOURCE_ORDER
 from orchestrator.evidence import is_scope_item
-from orchestrator.state import DraftDict, Evidence
+from orchestrator.state import DraftDict, Evidence, Result
 
 TEMPLATE_MAX_ITEMS = 5
 REST_IN_CHART = "The rest are in the chart."
 SQL_LEAD = "Results from the synthetic ERP data."
 ANOMALY_LEAD = "Highest stored anomaly scores in the synthetic ERP data."
 FIRST_SOURCE = "anomaly"
+DATABASE_SOURCES = frozenset({"sql", "anomaly"})
+SECTION_BREAK = "\n\n"
+HEADING_BREAK = "\n"
 _EMPTY_SUFFIX = ":empty"
 
 Section = Sequence[tuple[str, Evidence]]
@@ -51,12 +57,14 @@ def _charted_source(sections: Sequence[Section]) -> str | None:
     return _source(ranked[0]) if ranked else None
 
 
+def _is_hit(item: Evidence) -> bool:
+    return item["source"] == "anomaly" and not item["id"].endswith(_EMPTY_SUFFIX)
+
+
 def _lead(section: Section) -> list[str]:
     if _source(section) == "sql":
         return [SQL_LEAD]
-    if _source(section) == "anomaly" and any(
-        not item["id"].endswith(_EMPTY_SUFFIX) for _, item in section
-    ):
+    if any(_is_hit(item) for _, item in section):
         return [ANOMALY_LEAD]
     return []
 
@@ -92,3 +100,46 @@ def template(labels: Mapping[str, Evidence]) -> DraftDict:
     if rest_in_chart:
         sentences.append(REST_IN_CHART)
     return {"outcome": "answered", "answer": " ".join(sentences)}
+
+
+def _hits(labels: Mapping[str, Evidence]) -> list[tuple[str, Evidence]]:
+    return [(label, item) for label, item in labels.items() if _is_hit(item)]
+
+
+def _cites_any(result: Result, ids: set[str]) -> bool:
+    return any(citation["id"] in ids for citation in result["citations"])
+
+
+def _with_section(draft: DraftDict, labels: Mapping[str, Evidence]) -> DraftDict:
+    """The draft up to its last citation, a blank line, the anomaly lead as a heading line, hits.
+
+    Uncited draft text after the last citation is left out, so it is never checked against a hit.
+    """
+    quoted, _ = _quote(_hits(labels))
+    cited = guard_out.through_last_citation(draft["answer"], labels)
+    section = ANOMALY_LEAD + HEADING_BREAK + " ".join(quoted)
+    return {"outcome": "answered", "answer": cited + SECTION_BREAK + section}
+
+
+def with_anomaly_hits(
+    result: Result, draft: DraftDict, labels: Mapping[str, Evidence], question: str
+) -> Result:
+    """Make a checked answer to an anomaly question quote the stored hits it was given.
+
+    A result that cites a hit, a refusal, a question the anomaly rule does not match and evidence
+    without hits stay as they are. An answer citing no hit gets the anomaly section appended and
+    is checked again; otherwise, or when that check fails, the database template answers alone.
+    Either way the warnings of the first check are kept.
+    """
+    hit_ids = {item["id"] for _, item in _hits(labels)}
+    if not hit_ids or result["outcome"] not in ("answered", "not_found"):
+        return result
+    if _cites_any(result, hit_ids) or not routing.ANOMALY_RULE.search(question.casefold()):
+        return result
+    if result["outcome"] == "answered":
+        appended = guard_out.check(_with_section(draft, labels), labels, question)
+        if appended["outcome"] == "answered" and _cites_any(appended, hit_ids):
+            return {**appended, "warnings": [*result["warnings"], *appended["warnings"]]}
+    database = {label: item for label, item in labels.items() if item["source"] in DATABASE_SOURCES}
+    fallback = guard_out.check(template(database), database, question)
+    return {**fallback, "warnings": [*result["warnings"], *fallback["warnings"]]}
