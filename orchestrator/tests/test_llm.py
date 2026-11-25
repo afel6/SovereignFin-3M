@@ -5,88 +5,41 @@ import json
 import logging
 import threading
 import traceback
-from types import SimpleNamespace
 
 import httpx
 import pytest
-from pydantic import BaseModel
 
 import orchestrator.llm as llm
+from orchestrator.tests.backend_fakes import (
+    BASE_MESSAGES,
+    COMPAT_MSG,
+    ENV_VARS,
+    KEY,
+    LOCAL_MSG,
+    NVIDIA_MSG,
+    NVIDIA_URL,
+    USER,
+    VALID,
+    Answer,
+    Script,
+    clear_env,
+    js,
+    no_request,
+    ok,
+    text,
+)
 
-KEY = "nvapi" + "-" + "k" * 40
-NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-LOCAL_MSG = "Local mode is not configured on this machine."
-NVIDIA_MSG = "Cloud mode is not configured: set NVIDIA_API_KEY."
-COMPAT_MSG = "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."
 FAST_DEFAULT = "nvidia/nemotron-3.5-bolt-e4b"
 STRONG_DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b"
-ENV_VARS = (
-    "SF_LLM_PROVIDER",
-    "NVIDIA_API_KEY",
-    "SF_LLM_BASE_URL",
-    "SF_LLM_API_KEY",
-    "SF_LLM_LOCAL_MODEL",
-    "SF_LLM_FAST_MODEL",
-    "SF_LLM_STRONG_MODEL",
-    "OLLAMA_HOST",
-)
-SYSTEM = "You are a test."
-USER = "Say hi."
-BASE_MESSAGES = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": USER}]
-
-
-class Answer(BaseModel):
-    answer_text: str
-    score: int
-
-
-VALID = '{"answer_text": "hi", "score": 3}'
-
-
-class Script:
-    """MockTransport handler: pops scripted responses or exceptions and records each request."""
-
-    def __init__(self, items):
-        self.items = list(items)
-        self.requests = []
-
-    def __call__(self, request):
-        body = json.loads(request.content) if request.content else None
-        self.requests.append(
-            SimpleNamespace(url=str(request.url), headers=request.headers, body=body)
-        )
-        if not self.items:
-            pytest.fail("more requests than scripted")
-        item = self.items.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-
-def _fail_handler(request):
-    pytest.fail("no request expected")
-
-
-def ok(content):
-    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
-
-
-def text(**kw):
-    return llm.complete_text(SYSTEM, USER, **kw)
-
-
-def js(**kw):
-    return llm.complete_json(SYSTEM, USER, Answer, **kw)
 
 
 @pytest.fixture(autouse=True)
 def sleeps(monkeypatch):
     """Clean LLM env, record backoff sleeps, and forbid any request unless a test scripts one."""
-    for name in ENV_VARS:
-        monkeypatch.delenv(name, raising=False)
+    clear_env(monkeypatch, ENV_VARS)
     calls = []
     monkeypatch.setattr(llm, "_sleep", calls.append)
-    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(_fail_handler))
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(no_request))
     return calls
 
 

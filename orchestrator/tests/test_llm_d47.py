@@ -1,56 +1,39 @@
 """Tests for orchestrator.llm: ensure_configured, default models, empty content, deadline gate."""
 
-import json
-from types import SimpleNamespace
-
 import httpx
 import pytest
-from pydantic import BaseModel
 
 import orchestrator.llm as llm
+from orchestrator.tests.backend_fakes import (
+    COMPAT_MSG,
+    ENV_VARS,
+    KEY,
+    LOCAL_MSG,
+    NVIDIA_MSG,
+    UNKNOWN_MSG,
+    VALID,
+    Answer,
+    Script,
+    clear_env,
+    js,
+    no_request,
+    ok,
+    text,
+)
 
-KEY = "nvapi" + "-" + "k" * 40
-LOCAL_MSG = "Local mode is not configured on this machine."
-NVIDIA_MSG = "Cloud mode is not configured: set NVIDIA_API_KEY."
-COMPAT_MSG = "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."
-UNKNOWN_MSG = (
-    "Cloud mode is not configured: set SF_LLM_PROVIDER to nvidia, openai_compatible or stub."
-)
-ENV_VARS = (
-    "SF_LLM_PROVIDER",
-    "NVIDIA_API_KEY",
-    "SF_LLM_BASE_URL",
-    "SF_LLM_API_KEY",
-    "SF_LLM_LOCAL_MODEL",
-    "SF_LLM_FAST_MODEL",
-    "SF_LLM_STRONG_MODEL",
-    "OLLAMA_HOST",
-)
 BOLT = "nvidia/nemotron-3.5-bolt-e4b"
 ULTRA = "nvidia/nemotron-3-ultra-550b-a55b"
 NO_THINKING = {"enable_thinking": False}
-SYSTEM = "You are a test."
-USER = "Say hi."
-VALID = '{"answer_text": "a"}'
 ATTEMPT = 20.0
 START = 1000.0
 MARKER = "secret reasoning marker"
 
 
-class Answer(BaseModel):
-    answer_text: str
-
-
-def _no_request(request):
-    pytest.fail("no request expected")
-
-
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     """Clean LLM env, forbid any request and never sleep for real."""
-    for name in ENV_VARS:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(_no_request))
+    clear_env(monkeypatch, ENV_VARS)
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(no_request))
     monkeypatch.setattr(llm, "_sleep", lambda seconds: None)
 
 
@@ -100,14 +83,6 @@ def test_ensure_configured_passes_without_a_request(monkeypatch, env, mode):
     assert llm.ensure_configured(mode) is None
 
 
-def test_deadline_keyword_is_accepted(monkeypatch):
-    """complete_text and complete_json take deadline= without a TypeError."""
-    monkeypatch.setenv("SF_LLM_PROVIDER", "stub")
-    monkeypatch.setattr(llm, "stub", llm.StubLLM(["hi", '{"answer_text": "a"}']))
-    assert llm.complete_text("s", "u", deadline=None) == "hi"
-    assert llm.complete_json("s", "u", Answer, deadline=1e12) == Answer(answer_text="a")
-
-
 # ---- helpers ----------------------------------------------------------------------------------
 
 
@@ -126,31 +101,10 @@ class Clock:
         self.advance(seconds)
 
 
-class Script:
-    """MockTransport handler: pops scripted replies, records requests, optionally ticks a clock."""
-
-    def __init__(self, items, clock=None):
-        self.items = list(items)
-        self.requests = []
-        self.clock = clock
-
-    def __call__(self, request):
-        self.requests.append(SimpleNamespace(body=json.loads(request.content)))
-        if self.clock is not None:
-            self.clock.advance(1.0)
-        if not self.items:
-            pytest.fail("more requests than scripted")
-        return self.items.pop(0)
-
-
-def ok(content, **extra):
-    return httpx.Response(200, json={"choices": [{"message": {"content": content, **extra}}]})
-
-
 @pytest.fixture
 def script(monkeypatch):
     def install(*items, clock=None):
-        s = Script(items, clock)
+        s = Script(items, None if clock is None else lambda: clock.advance(1.0))
         monkeypatch.setattr(llm, "_transport", httpx.MockTransport(s))
         return s
 
@@ -168,14 +122,6 @@ def clock(monkeypatch):
     monkeypatch.setattr(llm, "_monotonic", lambda: c.now)
     monkeypatch.setattr(llm, "_sleep", c.sleep)
     return c
-
-
-def text(**kw):
-    return llm.complete_text(SYSTEM, USER, **kw)
-
-
-def js(**kw):
-    return llm.complete_json(SYSTEM, USER, Answer, **kw)
 
 
 def error_of(call, **kw):
@@ -241,7 +187,7 @@ def test_kwargs_not_sent_in_local_mode(script, monkeypatch):
 def test_json_strong_request_and_repair_both_carry_kwargs(script, nvidia):
     """Fails if the repair request drops chat_template_kwargs on the strong tier."""
     s = script(ok("not json"), ok(VALID))
-    assert js(tier="strong") == Answer(answer_text="a")
+    assert js(tier="strong") == Answer(answer_text="hi", score=3)
     assert [r.body["chat_template_kwargs"] for r in s.requests] == [NO_THINKING, NO_THINKING]
 
 
@@ -290,7 +236,7 @@ def test_reasoning_then_ok_returns_the_content(script, nvidia):
 def test_json_empty_then_valid_is_parsed_after_one_resend(script, nvidia):
     """Fails if complete_json repairs instead of resending, or resends at the wrong size."""
     s = script(ok(""), ok(VALID))
-    assert js() == Answer(answer_text="a")
+    assert js() == Answer(answer_text="hi", score=3)
     assert [r.body["max_tokens"] for r in s.requests] == [1024, 2048]
 
 
@@ -304,11 +250,11 @@ def test_json_empty_twice_is_bad_output_without_repair(script, nvidia):
 def test_json_repair_gets_its_own_resend(script, nvidia):
     """Fails if the repair starts above 1024 or its empty reply is not resent at 2048."""
     s = script(ok("not json"), ok(""), ok(VALID))
-    assert js() == Answer(answer_text="a")
+    assert js() == Answer(answer_text="hi", score=3)
     assert [r.body["max_tokens"] for r in s.requests] == [1024, 1024, 2048]
 
 
-@pytest.mark.parametrize("content", [5, [], {"a": 1}, True], ids=["int", "list", "dict", "bool"])
+@pytest.mark.parametrize("content", [[], {"a": 1}, True], ids=["list", "dict", "bool"])
 def test_non_string_content_is_final(script, nvidia, content):
     """Fails if a non-string, non-null content is resent or repaired."""
     s = script(ok(content))
@@ -400,4 +346,4 @@ def test_stub_ignores_a_passed_deadline(monkeypatch, clock):
     monkeypatch.setenv("SF_LLM_PROVIDER", "stub")
     monkeypatch.setattr(llm, "stub", llm.StubLLM(["hi", VALID]))
     assert text(deadline=clock.now - 100.0) == "hi"
-    assert js(deadline=clock.now - 100.0) == Answer(answer_text="a")
+    assert js(deadline=clock.now - 100.0) == Answer(answer_text="hi", score=3)

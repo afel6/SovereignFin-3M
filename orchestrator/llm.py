@@ -4,9 +4,8 @@
 come from environment variables read at each call: SF_LLM_PROVIDER (nvidia, openai_compatible or
 stub) for mode "cloud"; SF_LLM_LOCAL_MODEL and OLLAMA_HOST for mode "local". A key is sent only to
 its own host, over https or to this machine's loopback, and no error message ever holds a key or a
-configured URL. SF_LLM_PROVIDER=stub
-answers from the scripted `stub` (a `StubLLM`) without any network call. A `deadline` (an absolute
-`time.monotonic()` value) stops any attempt or retry that could not finish before it.
+configured URL. SF_LLM_PROVIDER=stub answers from the scripted `stub` (a `StubLLM`) without any
+network call. A `deadline` (absolute `time.monotonic()`) stops any attempt that cannot finish first.
 
 This module imports only the standard library, pydantic and httpx, so any folder may import it.
 """
@@ -150,9 +149,7 @@ def complete_text(
 ) -> str:
     """Return the model's reply to one system + user message pair."""
     backend = _backend(mode, tier)
-    refused = LLMError("timeout", DEADLINE_REACHED)
-    messages = _messages(system, user)
-    return _complete(backend, tier, messages, max_tokens, False, deadline, refused)
+    return _complete(backend, tier, _messages(system, user), max_tokens, deadline, json_mode=False)
 
 
 def complete_json[T: BaseModel](
@@ -168,8 +165,7 @@ def complete_json[T: BaseModel](
     backend = _backend(mode, tier)
     instruction = JSON_INSTRUCTION + json.dumps(schema.model_json_schema())
     messages = _messages(f"{system}\n\n{instruction}", user)
-    refused = LLMError("timeout", DEADLINE_REACHED)
-    reply = _complete(backend, tier, messages, DEFAULT_MAX_TOKENS, True, deadline, refused)
+    reply = _complete(backend, tier, messages, DEFAULT_MAX_TOKENS, deadline, json_mode=True)
     try:
         return schema.model_validate_json(reply)
     except ValidationError as error:
@@ -179,8 +175,10 @@ def complete_json[T: BaseModel](
         {"role": "assistant", "content": reply},
         {"role": "user", "content": REPAIR_INSTRUCTION.format(problems=problems)},
     ]
-    refused = LLMError("bad_output", SCHEMA_MISMATCH)
-    reply = _complete(backend, tier, repair, DEFAULT_MAX_TOKENS, True, deadline, refused)
+    stopped = LLMError("bad_output", SCHEMA_MISMATCH)
+    reply = _complete(
+        backend, tier, repair, DEFAULT_MAX_TOKENS, deadline, json_mode=True, refused=stopped
+    )
     try:
         return schema.model_validate_json(reply)
     except ValidationError:
@@ -269,16 +267,18 @@ def _complete(
     tier: Tier,
     messages: list[Message],
     max_tokens: int,
-    json_mode: bool,
     deadline: float | None,
-    refused: LLMError,
+    *,
+    json_mode: bool,
+    refused: LLMError | None = None,
 ) -> str:
     if isinstance(backend, StubLLM):
         return backend.reply(tier, messages)
     for resend in (False, True):
         tokens = min(2 * max_tokens, MAX_RESEND_TOKENS) if resend else max_tokens
         body = _payload(backend, messages, tokens, json_mode)
-        error = LLMError("bad_output", EMPTY_REPLY) if resend else refused
+        first = refused or LLMError("timeout", DEADLINE_REACHED)  # no time for the first attempt
+        error = LLMError("bad_output", EMPTY_REPLY) if resend else first
         content = _read_content(_send(backend, body, deadline, error))
         if content is not None and content.strip():
             return content

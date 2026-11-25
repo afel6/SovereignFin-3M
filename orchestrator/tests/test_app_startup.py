@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import re
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -20,10 +21,11 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 import orchestrator.app
 import orchestrator.graph
-import rag_engine.api
 from orchestrator import __main__ as entry
 from orchestrator.app import StartupError, create_app
 from orchestrator.safety import RedactSecretsFilter
+from orchestrator.tests.backend_fakes import SERVER_ENV_VARS, clear_env
+from orchestrator.tests.conftest import FakeEngines
 from rag_engine.store import RetrievalError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -37,11 +39,7 @@ DATABASE_MESSAGE = "DATABASE_URL must point to 127.0.0.1"
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in list(os.environ):
-        if name.startswith("SF_LLM_"):
-            monkeypatch.delenv(name)
-    for name in ("DATABASE_URL", "QDRANT_URL", "PGHOSTADDR", "PGSERVICE", "NVIDIA_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    clear_env(monkeypatch, SERVER_ENV_VARS)
     monkeypatch.setenv("SF_LLM_PROVIDER", "stub")
 
 
@@ -255,42 +253,27 @@ def test_read_only_checkpoint_file_stops_startup(read_only_checkpoint: Path) -> 
             pass
 
 
-def _searches(monkeypatch: pytest.MonkeyPatch, outcome: Exception | None) -> list[Any]:
-    calls: list[Any] = []
-
-    def fake(*args: Any, **kwargs: Any) -> list[Any]:
-        calls.append((args, kwargs))
-        if outcome is not None:
-            raise outcome
-        return []
-
-    monkeypatch.setattr(rag_engine.api, "search", fake)
-    return calls
-
-
-def test_warm_up_searches_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_warm_up_searches_once(fake_engines: FakeEngines) -> None:
     """Fails an app that never warms up or asks for more than one passage."""
-    calls = _searches(monkeypatch, None)
     start(warm_up=True)
-    assert calls == [(("warm up",), {"k": 1})]
+    assert fake_engines.calls == [("search", ("warm up",), {"k": 1})]
 
 
 def test_warm_up_failure_is_logged_and_startup_continues(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    fake_engines: FakeEngines, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Fails an app that stops on a failed warm-up or logs nothing or a traceback."""
-    _searches(monkeypatch, RetrievalError("index missing"))
+    fake_engines.returns["search"] = RetrievalError("index missing")
     with caplog.at_level(logging.DEBUG):
         start(warm_up=True)
     hits = [r for r in caplog.records if "RetrievalError" in r.getMessage()]
     assert len(hits) == 1
 
 
-def test_no_warm_up_makes_no_search(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_warm_up_makes_no_search(fake_engines: FakeEngines) -> None:
     """Fails an app that searches although warm_up is off."""
-    calls = _searches(monkeypatch, None)
     start(warm_up=False)
-    assert calls == []
+    assert fake_engines.calls == []
 
 
 @pytest.fixture
@@ -308,9 +291,26 @@ def test_main_runs_the_server_on_loopback_port_8000(
     monkeypatch: pytest.MonkeyPatch, run_calls: list[Any]
 ) -> None:
     """Fails a launcher that binds another address or runs another app."""
+    assert (entry.HOST, entry.PORT) == ("127.0.0.1", 8000)
     monkeypatch.setattr(orchestrator.app, "check_startup", lambda: None)
+    with socket.create_server(("127.0.0.1", 0)) as probe:
+        free_port = probe.getsockname()[1]
+    monkeypatch.setattr(entry, "PORT", free_port)
     assert entry.main() == 0
-    assert run_calls == [(orchestrator.app.app, {"host": "127.0.0.1", "port": 8000})]
+    assert run_calls == [(orchestrator.app.app, {"host": "127.0.0.1", "port": free_port})]
+
+
+def test_main_reports_a_busy_port_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], run_calls: list[Any]
+) -> None:
+    """Fails a launcher that lets uvicorn die with a traceback on a taken port."""
+    monkeypatch.setattr(orchestrator.app, "check_startup", lambda: None)
+    with socket.create_server(("127.0.0.1", 0)) as holder:
+        port = holder.getsockname()[1]
+        monkeypatch.setattr(entry, "PORT", port)
+        assert entry.main() == 1
+    assert capsys.readouterr().err == f"Port {port} on 127.0.0.1 is already in use.\n"
+    assert run_calls == []
 
 
 def test_main_prints_one_line_and_exits_1_on_a_foreign_database(
@@ -348,8 +348,3 @@ def test_module_run_exits_1_with_one_stderr_line(monkeypatch: pytest.MonkeyPatch
     )
     assert done.returncode == 1
     assert done.stderr == DATABASE_MESSAGE + "\n"
-
-
-def test_main_constants() -> None:
-    """Fails a launcher that exposes another address."""
-    assert (entry.HOST, entry.PORT) == ("127.0.0.1", 8000)

@@ -1,7 +1,6 @@
 """GET /health: always 200, each component up or down from its own probe."""
 
 import contextlib
-import os
 from typing import Any
 
 import httpx
@@ -11,7 +10,8 @@ from fastapi.testclient import TestClient
 
 import orchestrator.app
 import orchestrator.llm
-import rag_engine.api
+from orchestrator.tests.backend_fakes import SERVER_ENV_VARS, clear_env
+from orchestrator.tests.conftest import FakeEngines
 from rag_engine.store import RetrievalError
 
 COMPONENTS = ("llm", "qdrant", "postgres")
@@ -20,11 +20,7 @@ DATABASE_URL = "postgresql://u:" + "pw" + "-" + "x@127.0.0.1:5432/x"
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in list(os.environ):
-        if name.startswith("SF_LLM_"):
-            monkeypatch.delenv(name)
-    for name in ("DATABASE_URL", "QDRANT_URL", "PGHOSTADDR", "PGSERVICE", "NVIDIA_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    clear_env(monkeypatch, SERVER_ENV_VARS)
     monkeypatch.setenv("SF_LLM_PROVIDER", "stub")
 
 
@@ -76,24 +72,11 @@ def test_llm_probe_is_false_without_a_key_and_sends_nothing(
     assert orchestrator.app._llm_up() is False
 
 
-def fake_search(monkeypatch: pytest.MonkeyPatch, outcome: Exception | None) -> list[Any]:
-    calls: list[Any] = []
-
-    def search(*args: Any, **kwargs: Any) -> list[Any]:
-        calls.append((args, kwargs))
-        if outcome is not None:
-            raise outcome
-        return []
-
-    monkeypatch.setattr(rag_engine.api, "search", search)
-    return calls
-
-
 def test_qdrant_probe_is_down_when_the_index_is_missing(
-    monkeypatch: pytest.MonkeyPatch, app_client: TestClient
+    monkeypatch: pytest.MonkeyPatch, app_client: TestClient, fake_engines: FakeEngines
 ) -> None:
     """Fails a probe that lets RetrievalError escape or counts it as up."""
-    fake_search(monkeypatch, RetrievalError("index missing"))
+    fake_engines.returns["search"] = RetrievalError("index missing")
     assert orchestrator.app._qdrant_up() is False
     monkeypatch.setattr(orchestrator.app, "_llm_up", lambda: True)
     monkeypatch.setattr(orchestrator.app, "_postgres_up", lambda: True)
@@ -103,16 +86,15 @@ def test_qdrant_probe_is_down_when_the_index_is_missing(
     assert reply.json()["status"] == "degraded"
 
 
-def test_qdrant_probe_is_up_when_search_returns(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_qdrant_probe_is_up_when_search_returns(fake_engines: FakeEngines) -> None:
     """Fails a probe that asks for another query or more than one passage."""
-    calls = fake_search(monkeypatch, None)
     assert orchestrator.app._qdrant_up() is True
-    assert calls == [(("health",), {"k": 1})]
+    assert fake_engines.calls == [("search", ("health",), {"k": 1})]
 
 
-def test_qdrant_probe_is_down_for_any_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_qdrant_probe_is_down_for_any_exception(fake_engines: FakeEngines) -> None:
     """Fails a probe that catches only RetrievalError."""
-    fake_search(monkeypatch, ValueError("boom"))
+    fake_engines.returns["search"] = ValueError("boom")
     assert orchestrator.app._qdrant_up() is False
 
 

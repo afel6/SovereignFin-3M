@@ -23,6 +23,7 @@ from database.queries import QueryError, QueryParamsError
 from orchestrator.api_contract import AskRequest, AskResponse, Citation
 from orchestrator.app import create_app
 from orchestrator.llm import LLMError
+from orchestrator.tests.backend_fakes import SERVER_ENV_VARS, clear_env
 from rag_engine.store import RetrievalError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -41,11 +42,7 @@ TRACING_NAMES = (
 @pytest.fixture(autouse=True)
 def stub_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """No ambient service settings; the stub provider is selected."""
-    for name in list(os.environ):
-        if name.startswith("SF_LLM_"):
-            monkeypatch.delenv(name)
-    for name in ("DATABASE_URL", "QDRANT_URL", "PGHOSTADDR", "PGSERVICE", "NVIDIA_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    clear_env(monkeypatch, SERVER_ENV_VARS)
     monkeypatch.setenv("SF_LLM_PROVIDER", "stub")
 
 
