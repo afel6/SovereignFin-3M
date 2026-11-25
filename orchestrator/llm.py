@@ -144,8 +144,12 @@ def complete_text(
     tier: Tier = "fast",
     mode: Mode = "cloud",
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    deadline: float | None = None,
 ) -> str:
-    """Return the model's reply to one system + user message pair."""
+    """Return the model's reply to one system + user message pair.
+
+    `deadline` is an absolute time.monotonic() value; None sets no limit.
+    """
     backend = _backend(mode, tier)
     return _complete(backend, tier, _messages(system, user), max_tokens, json_mode=False)
 
@@ -157,8 +161,12 @@ def complete_json[T: BaseModel](
     *,
     tier: Tier = "fast",
     mode: Mode = "cloud",
+    deadline: float | None = None,
 ) -> T:
-    """Return the model's reply validated as `schema`, after at most one repair request."""
+    """Return the model's reply validated as `schema`, after at most one repair request.
+
+    `deadline` is an absolute time.monotonic() value; None sets no limit.
+    """
     backend = _backend(mode, tier)
     instruction = JSON_INSTRUCTION + json.dumps(schema.model_json_schema())
     messages = _messages(f"{system}\n\n{instruction}", user)
@@ -177,6 +185,11 @@ def complete_json[T: BaseModel](
         return schema.model_validate_json(reply)
     except ValidationError:
         raise LLMError("bad_output", SCHEMA_MISMATCH) from None
+
+
+def ensure_configured(mode: Mode = "cloud") -> None:
+    """Raise the LLMError the first call in `mode` would raise before any request; send nothing."""
+    _backend(mode, "fast")
 
 
 def _env(name: str) -> str:
