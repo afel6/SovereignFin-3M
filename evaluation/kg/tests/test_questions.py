@@ -13,6 +13,11 @@ from evaluation.kg.tests.kg_fakes import HELD, KEPT
 RELATIONS = ("operates_in_sector", "supplied_by", "pays_late_to", "shares_vendor_with")
 
 
+def test_template_index_is_the_number_after_the_last_colon() -> None:
+    """Fails if the index is read from the first colon or not parsed as an int."""
+    assert questions.template_index("supplied_by:AAPL:2") == 2
+
+
 def triple(head, relation, tail, ticker="TST") -> Triple:
     return Triple(
         head=head,

@@ -10,20 +10,23 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from atlas_kv import api as kg_api
 from database import queries
 from evaluation.kg.questions import TEMPLATES, KGQuestion, gold_found
-from orchestrator import graph, llm, routing
-from orchestrator.api_contract import AskRequest
+from orchestrator import graph, llm, nodes, routing
+from orchestrator.api_contract import AskRequest, AskResponse
 from rag_engine import api as rag_api
-from rag_engine.store import RetrievalError
+from rag_engine.store import QDRANT_TIMEOUT, RetrievalError
 from rdl_engine import api as rdl_api
 
 CONFIGS = ("kg_on", "kg_off")
 DEADLINE_S = 88.0
 CALLS_PER_QUESTION = 4  # two LLM calls per ask, two configs
+ANSWER_EXCERPT_CHARS = 200
+MAX_ATTEMPTS = 2
+NONSENSE_QUERY = "hello"
 BUDGET_SPENT = "The LLM call budget for this run is spent."
 ANSWERED = "answered"
 ERROR = "error"
@@ -54,6 +57,18 @@ class Outcome:
     evidence_hit: bool
     answer_hit: bool
     error: str | None
+    citations: tuple[str, ...] = ()
+    answer: str = ""
+    kg_relations: tuple[str, ...] = ()
+    attempts: int = 1
+
+
+@dataclass
+class Evidence:
+    """Everything the search tools returned during one ask."""
+
+    texts: list[str] = field(default_factory=list)
+    kg_relations: list[str] = field(default_factory=list)
 
 
 class Counter:
@@ -89,12 +104,10 @@ def kg_disabled() -> Iterator[None]:
         yield
 
 
-def _record(
-    texts: list[str], original: Callable, to_texts: Callable[[object], list[str]]
-) -> Callable:
+def _record(original: Callable, sink: Callable[[object], None]) -> Callable:
     def wrapped(*args: object, **kwargs: object) -> object:
         result = original(*args, **kwargs)
-        texts.extend(to_texts(result))  # list.extend is atomic under the GIL
+        sink(result)
         return result
 
     return wrapped
@@ -109,43 +122,63 @@ def _fact_text(fact: kg_api.Fact) -> str:
     return f"{fact.head} {fact.relation} {fact.tail}"
 
 
-@contextmanager
-def evidence_recorder() -> Iterator[list[str]]:
-    """Collect the text of every record the search tools return."""
-    texts: list[str] = []
-    wraps = (
-        (rag_api, "search", lambda found: [p.text for p in found]),
-        (kg_api, "lookup", lambda found: [_fact_text(f) for f in found]),
-        (queries, "run_named", lambda rows: [_row_text(row) for row in rows]),
+def _sinks(evidence: Evidence) -> tuple[tuple[object, str, Callable[[object], None]], ...]:
+    def facts(found: list[kg_api.Fact]) -> None:
+        evidence.texts.extend(_fact_text(f) for f in found)
+        evidence.kg_relations.extend(f.relation for f in found)
+
+    return (
+        (rag_api, "search", lambda found: evidence.texts.extend(p.text for p in found)),
+        (kg_api, "lookup", facts),
+        (queries, "run_named", lambda rows: evidence.texts.extend(_row_text(r) for r in rows)),
         (
             rdl_api,
             "top_anomalies",
-            lambda hits: [" ".join([h.vendor_name, *h.reasons]) for h in hits],
+            lambda hits: evidence.texts.extend(" ".join([h.vendor_name, *h.reasons]) for h in hits),
         ),
     )
+
+
+@contextmanager
+def evidence_recorder() -> Iterator[Evidence]:
+    """Collect the text of every record the search tools return and the facts' relations."""
+    evidence = Evidence()
+    wraps = _sinks(evidence)
     originals = [(owner, name, getattr(owner, name)) for owner, name, _ in wraps]
     try:
-        for owner, name, to_texts in wraps:
-            setattr(owner, name, _record(texts, getattr(owner, name), to_texts))
-        yield texts
+        for owner, name, sink in wraps:
+            setattr(owner, name, _record(getattr(owner, name), sink))
+        yield evidence
     finally:
         for owner, name, original in originals:
             setattr(owner, name, original)
 
 
 @contextmanager
-def call_budget(max_calls: int) -> Iterator[Counter]:
-    """Count every HTTP attempt to the LLM and refuse once `max_calls` have been made."""
+def call_budget(
+    max_calls: int,
+    pace_s: float = 0.0,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> Iterator[Counter]:
+    """Count LLM attempts, refuse past `max_calls`, and space attempts `pace_s` apart."""
     counter = Counter()
     lock = threading.Lock()
+    last_end: float | None = None
 
     def make(exchange: Callable) -> Callable:
         def wrapped(*args: object, **kwargs: object) -> object:
-            with lock:
+            nonlocal last_end
+            with lock:  # one attempt at a time, paced from the end of the last one
                 if counter.used >= max_calls:
                     raise llm.LLMError("http", BUDGET_SPENT)
+                if last_end is not None and (elapsed := clock() - last_end) < pace_s:
+                    sleep(pace_s - elapsed)
                 counter.used += 1
-            return exchange(*args, **kwargs)
+                try:
+                    return exchange(*args, **kwargs)
+                finally:
+                    last_end = clock()
 
         return wrapped
 
@@ -153,21 +186,61 @@ def call_budget(max_calls: int) -> Iterator[Counter]:
         yield counter
 
 
-def _failure(question: KGQuestion, config: str, error: Exception, texts: list[str]) -> Outcome:
+def _failure(
+    question: KGQuestion, config: str, error: Exception, evidence: Evidence, attempts: int
+) -> Outcome:
     name = error.kind if isinstance(error, llm.LLMError) else type(error).__name__
-    hit = gold_found(question.gold, " ".join(texts))
-    return Outcome(question.id, question.relation, config, ERROR, (), hit, False, name)
+    return Outcome(
+        question.id,
+        question.relation,
+        config,
+        ERROR,
+        (),
+        False,
+        False,
+        name,
+        kg_relations=tuple(evidence.kg_relations),
+        attempts=attempts,
+    )
 
 
-def ask(graphs: graph.Graphs, question: KGQuestion, config: str) -> Outcome:
-    """Answer one question under one configuration and record what it found."""
+def _attempt(
+    graphs: graph.Graphs, question: KGQuestion, config: str
+) -> tuple[AskResponse | Exception, Evidence]:
+    """One ask with its own evidence; an expected failure is returned, not raised."""
     request = AskRequest(question=question.question, mode="cloud")
-    with evidence_recorder() as texts:
+    with evidence_recorder() as evidence:
         try:
             with kg_disabled() if config == "kg_off" else contextlib.nullcontext():
-                response = graph.answer(graphs, request, time.monotonic() + DEADLINE_S)
+                return graph.answer(graphs, request, time.monotonic() + DEADLINE_S), evidence
         except (llm.LLMError, RetrievalError, queries.QueryError) as error:
-            return _failure(question, config, error, texts)
+            return error, evidence
+
+
+def _timed_out(result: object) -> bool:
+    return isinstance(result, RetrievalError) and str(result) == QDRANT_TIMEOUT
+
+
+def ask(
+    graphs: graph.Graphs,
+    question: KGQuestion,
+    config: str,
+    before: Callable[[], None] | None = None,
+) -> Outcome:
+    """Answer one question under one configuration, asking once more after a Qdrant timeout.
+
+    The outcome holds only what the last attempt found.
+    """
+    attempts = 0
+    while True:
+        attempts += 1
+        if before is not None:
+            before()
+        response, evidence = _attempt(graphs, question, config)
+        if not _timed_out(response) or attempts == MAX_ATTEMPTS:
+            break
+    if isinstance(response, Exception):
+        return _failure(question, config, response, evidence, attempts)
     answered = response.outcome == ANSWERED
     return Outcome(
         question.id,
@@ -175,13 +248,25 @@ def ask(graphs: graph.Graphs, question: KGQuestion, config: str) -> Outcome:
         config,
         response.outcome,
         tuple(str(source) for source in response.route),
-        gold_found(question.gold, " ".join(texts)),
+        gold_found(question.gold, " ".join(evidence.texts)),
         answered and gold_found(question.gold, response.answer),
         None,
+        tuple(c.id for c in response.citations),
+        response.answer[:ANSWER_EXCERPT_CHARS],
+        tuple(evidence.kg_relations),
+        attempts,
     )
 
 
-def run_retrieval(graphs: graph.Graphs, questions: list[KGQuestion]) -> list[Outcome]:
+def _fresh_stub() -> None:
+    llm.stub = llm.StubLLM([NEUTRAL_PLAN, NOT_FOUND_DRAFT])
+
+
+def run_retrieval(
+    graphs: graph.Graphs,
+    questions: list[KGQuestion],
+    on_outcome: Callable[[Outcome], None] | None = None,
+) -> list[Outcome]:
     """Ask every question in both configurations with a scripted LLM that gives no answer."""
     saved_env = os.environ.get("SF_LLM_PROVIDER")
     saved_stub = llm.stub
@@ -190,8 +275,10 @@ def run_retrieval(graphs: graph.Graphs, questions: list[KGQuestion]) -> list[Out
         os.environ["SF_LLM_PROVIDER"] = "stub"
         for question in questions:
             for config in CONFIGS:
-                llm.stub = llm.StubLLM([NEUTRAL_PLAN, NOT_FOUND_DRAFT])
-                outcomes.append(ask(graphs, question, config))
+                outcome = ask(graphs, question, config, before=_fresh_stub)
+                outcomes.append(outcome)
+                if on_outcome is not None:
+                    on_outcome(outcome)
     finally:
         llm.stub = saved_stub
         if saved_env is None:
@@ -201,15 +288,30 @@ def run_retrieval(graphs: graph.Graphs, questions: list[KGQuestion]) -> list[Out
     return outcomes
 
 
+def _group_order(questions: list[KGQuestion]) -> list[list[KGQuestion]]:
+    groups: dict[tuple[str, str], list[KGQuestion]] = {}
+    for q in sorted(questions, key=lambda q: q.id):
+        if q.relation in TEMPLATES:
+            groups.setdefault((q.head, q.relation), []).append(q)
+    relations = list(TEMPLATES)
+    companies = sorted({head for head, _ in groups})
+    order = []
+    for k in range(len(relations)):
+        for i, company in enumerate(companies):
+            group = groups.get((company, relations[(i + k) % len(relations)]))
+            if group:
+                order.append(group)
+    return order
+
+
 def sample(questions: list[KGQuestion], n: int) -> list[KGQuestion]:
-    """The first `n` questions taking one relation after another, each in id order."""
-    queues = [
-        sorted((q for q in questions if q.relation == relation), key=lambda q: q.id)
-        for relation in TEMPLATES
-    ]
+    """The first `n` questions: one rewording of every group before any second one."""
+    order = _group_order(questions)
     picked: list[KGQuestion] = []
-    for rank in range(max((len(queue) for queue in queues), default=0)):
-        picked.extend(queue[rank] for queue in queues if rank < len(queue))
+    for p in range(max((len(group) for group in order), default=0)):
+        picked.extend(
+            group[(g + p) % len(group)] for g, group in enumerate(order) if p < len(group)
+        )
     return picked[: max(n, 0)]
 
 
@@ -219,17 +321,30 @@ def run_live(
     pace_s: float,
     max_calls: int,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    on_outcome: Callable[[Outcome], None] | None = None,
 ) -> tuple[list[Outcome], int]:
     """Ask each question in both configurations with the real LLM, within a call budget."""
     outcomes: list[Outcome] = []
-    first = True
-    with call_budget(max_calls) as counter:
+    with call_budget(max_calls, pace_s, sleep, clock) as counter:
         for question in questions:
             if max_calls - counter.used < CALLS_PER_QUESTION:
                 break
             for config in CONFIGS:
-                if not first:
-                    sleep(pace_s)
-                first = False
-                outcomes.append(ask(graphs, question, config))
+                outcome = ask(graphs, question, config)
+                outcomes.append(outcome)
+                if on_outcome is not None:
+                    on_outcome(outcome)
     return outcomes, counter.used
+
+
+def nonsense_control(questions: list[KGQuestion]) -> dict[str, tuple[int, int]]:
+    """Per relation: (groups whose gold a lookup for a nonsense query returns, groups)."""
+    groups = {(q.head, q.ticker, q.relation): q.gold for q in questions}
+    counts: dict[str, tuple[int, int]] = {}
+    for (_, ticker, relation), gold in groups.items():
+        facts = kg_api.lookup(NONSENSE_QUERY, [ticker] if ticker else None, nodes.KG_K)
+        hit = gold_found(gold, " ".join(_fact_text(f) for f in facts))
+        hits, total = counts.get(relation, (0, 0))
+        counts[relation] = (hits + hit, total + 1)
+    return counts

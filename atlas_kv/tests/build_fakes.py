@@ -1,10 +1,13 @@
-"""Small CSV inputs and a fake embedder shared by the knowledge-graph build tests."""
+"""Small CSV inputs, KG files and a fake embedder shared by the knowledge-graph tests."""
 
 import csv
+import json
 
+import numpy as np
 import pyarrow as pa
+import pyarrow.parquet as pq
 
-from atlas_kv import build
+from atlas_kv import build, index
 
 COMPANY_HEADER = ["company_id", "ticker", "company_name", "sector", "size_tier"]
 VENDOR_HEADER = [
@@ -112,3 +115,42 @@ def fake_embed(texts):
 
 
 fake_embed.calls = []
+
+
+def seal_kg(kg_dir) -> None:
+    """Write the fingerprint file of the triples and vectors files now in kg_dir."""
+    triples_data = (kg_dir / index.TRIPLES_FILE).read_bytes()
+    vectors = np.load(kg_dir / index.VECTORS_FILE, allow_pickle=False)
+    sealed = json.dumps(index.fingerprint(triples_data, vectors))
+    with (kg_dir / index.FINGERPRINT_FILE).open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(sealed)
+
+
+def row(head="Acme", relation="supplied_by", tail="Vendor X", ticker="ACM", source="synthetic_db"):
+    return triple_row(
+        head=head,
+        relation=relation,
+        tail=tail,
+        ticker=ticker,
+        source=source,
+        source_id=f"{head}|{tail}",
+    )
+
+
+def write_kg(kg_dir, rows, vectors):
+    """Write a triples parquet and a float32 vectors file the way the build does."""
+    kg_dir.mkdir(parents=True, exist_ok=True)
+    table = pa.Table.from_pylist(rows, schema=TRIPLE_SCHEMA)
+    pq.write_table(table, kg_dir / index.TRIPLES_FILE)
+    np.save(kg_dir / index.VECTORS_FILE, np.asarray(vectors, dtype=np.float32))
+    seal_kg(kg_dir)
+
+
+class FakeEmbedder:
+    def __init__(self, vector):
+        self.vector = vector
+        self.texts = []
+
+    def dense_query(self, text):
+        self.texts.append(text)
+        return list(self.vector)

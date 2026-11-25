@@ -4,58 +4,10 @@ import math
 import threading
 import time
 
-import numpy as np
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 
 from atlas_kv import api, index
-from atlas_kv.tests.build_fakes import TRIPLE_SCHEMA, triple_row
-
-SCHEMA = TRIPLE_SCHEMA
-
-
-def row(head="Acme", relation="supplied_by", tail="Vendor X", ticker="ACM", source="synthetic_db"):
-    return triple_row(
-        head=head,
-        relation=relation,
-        tail=tail,
-        ticker=ticker,
-        source=source,
-        source_id=f"{head}|{tail}",
-    )
-
-
-def write_kg(kg_dir, rows, vectors):
-    """Write a triples parquet and a float32 vectors file the way the build does."""
-    kg_dir.mkdir(parents=True, exist_ok=True)
-    table = pa.Table.from_pylist(rows, schema=SCHEMA)
-    pq.write_table(table, kg_dir / index.TRIPLES_FILE)
-    np.save(kg_dir / index.VECTORS_FILE, np.asarray(vectors, dtype=np.float32))
-
-
-class FakeEmbedder:
-    def __init__(self, vector):
-        self.vector = vector
-        self.texts = []
-
-    def dense_query(self, text):
-        self.texts.append(text)
-        return list(self.vector)
-
-
-@pytest.fixture
-def kg(tmp_path, monkeypatch):
-    """An empty KG dir plus a fake embedder answering [1, 0]; cache cleared around the test."""
-    kg_dir = tmp_path / "kg"
-    kg_dir.mkdir()
-    fake = FakeEmbedder([1.0, 0.0])
-    monkeypatch.setattr(index, "KG_DIR", kg_dir)
-    monkeypatch.setattr(index, "embedder", lambda: fake)
-    index.clear_cache()
-    yield kg_dir, fake
-    index.clear_cache()
-
+from atlas_kv.tests.build_fakes import row, write_kg
 
 # --- k and blank queries ---------------------------------------------------------------
 
@@ -74,68 +26,6 @@ def test_blank_query_returns_empty_without_io(kg, query):
     _, fake = kg
     assert api.lookup(query) == []
     assert fake.texts == []
-
-
-# --- missing / broken files ------------------------------------------------------------
-
-
-def test_no_files_raises_not_built(kg):
-    """Fails if missing files raise another error, or the message differs from KG_NOT_BUILT."""
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("suppliers")
-    assert isinstance(err.value, NotImplementedError)
-    assert str(err.value) == api.KG_NOT_BUILT
-
-
-@pytest.mark.parametrize("keep", [index.TRIPLES_FILE, index.VECTORS_FILE])
-def test_only_one_file_raises_not_built(kg, keep):
-    """Fails if a lone triples file or a lone vectors file is treated as built or as mismatch."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row()], [[1.0, 0.0]])
-    other = index.VECTORS_FILE if keep == index.TRIPLES_FILE else index.TRIPLES_FILE
-    (kg_dir / other).unlink()
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("suppliers")
-    assert str(err.value) == api.KG_NOT_BUILT
-
-
-def test_row_count_mismatch(kg):
-    """Fails if vectors and triples of different length are served."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row(), row(tail="B")], [[1.0, 0.0]])
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("suppliers")
-    assert str(err.value) == api.KG_MISMATCH
-
-
-def test_garbage_vectors_file(kg):
-    """Fails if an unreadable .npy leaks a numpy/pickle error or counts as not built."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row()], [[1.0, 0.0]])
-    (kg_dir / index.VECTORS_FILE).write_bytes(b"not a numpy file at all")
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("suppliers")
-    assert str(err.value) == api.KG_MISMATCH
-
-
-def test_parquet_without_tail_column(kg):
-    """Fails if a missing column surfaces as a KeyError instead of KG_MISMATCH."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row()], [[1.0, 0.0]])
-    table = pq.read_table(kg_dir / index.TRIPLES_FILE).drop_columns(["tail"])
-    pq.write_table(table, kg_dir / index.TRIPLES_FILE)
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("suppliers")
-    assert str(err.value) == api.KG_MISMATCH
-
-
-def test_one_dimensional_vectors(kg):
-    """Fails if a 1-D vectors array is accepted or crashes with an IndexError."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row()], [1.0, 0.0])
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("suppliers")
-    assert str(err.value) == api.KG_MISMATCH
 
 
 # --- ranking ---------------------------------------------------------------------------
@@ -160,15 +50,6 @@ def test_query_vector_is_normalised(kg):
     fake.vector = [4.0, 0.0]
     write_kg(kg_dir, [row()], [[2.0, 0.0]])
     assert api.lookup("suppliers")[0].score == pytest.approx(1.0, abs=1e-6)
-
-
-def test_zero_vector_row_scores_zero(kg):
-    """Fails if a zero row gives NaN, raises, or ranks below a negative-cosine row."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row(tail="Opposite"), row(tail="Zero")], [[-1.0, 0.0], [0.0, 0.0]])
-    facts = api.lookup("suppliers")
-    assert [f.tail for f in facts] == ["Zero", "Opposite"]
-    assert facts[0].score == 0.0
 
 
 def test_fact_fields(kg):
@@ -287,16 +168,6 @@ def test_failure_is_not_cached(kg):
     assert [f.tail for f in api.lookup("q")] == ["Vendor X"]
 
 
-def test_npz_archive_under_the_vectors_name(kg):
-    """Fails if an .npz archive saved as kg_vectors.npy escapes as an AttributeError (a 500)."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row()], [[1.0, 0.0]])
-    with (kg_dir / index.VECTORS_FILE).open("wb") as handle:
-        np.savez(handle, vectors=np.asarray([[1.0, 0.0]], dtype=np.float32))
-    with pytest.raises(api.KGNotBuiltError, match="do not match"):
-        api.lookup("q")
-
-
 def test_query_dimension_mismatch_is_not_cached(kg):
     """Fails if vectors of another width raise anything but KG_MISMATCH, or stay cached."""
     kg_dir, fake = kg
@@ -306,19 +177,6 @@ def test_query_dimension_mismatch_is_not_cached(kg):
     assert str(err.value) == api.KG_MISMATCH
     write_kg(kg_dir, [row(tail="Vendor Z")], [[1.0, 0.0]])
     assert [f.tail for f in api.lookup("q")] == ["Vendor Z"]
-
-
-ZIP_HEADER = bytes([0x50, 0x4B, 0x03, 0x04])  # "PK" and the local file header mark
-
-
-def test_zip_header_without_an_archive(kg):
-    """Fails if a vectors file that starts like a zip but is none escapes as BadZipFile."""
-    kg_dir, _ = kg
-    write_kg(kg_dir, [row()], [[1.0, 0.0]])
-    (kg_dir / index.VECTORS_FILE).write_bytes(ZIP_HEADER + b" not really an archive")
-    with pytest.raises(api.KGNotBuiltError) as err:
-        api.lookup("q")
-    assert str(err.value) == api.KG_MISMATCH
 
 
 def test_files_that_cannot_be_checked_are_a_mismatch(kg, monkeypatch):

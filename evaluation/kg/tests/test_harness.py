@@ -1,4 +1,4 @@
-"""Offline harness: route switch, evidence recorder, call budget, one ask, and the two runs."""
+"""Offline harness: route switch, evidence recorder, one ask, the retrieval run and the control."""
 
 import json
 import os
@@ -13,15 +13,16 @@ import orchestrator.llm as llm
 import rag_engine.api
 import rdl_engine.api
 from atlas_kv.api import Fact
-from evaluation.kg import harness
+from evaluation.kg import harness, report
 from evaluation.kg.questions import KGQuestion
-from orchestrator import graph, routing
+from evaluation.kg.tests.kg_fakes import SECTOR, question
+from orchestrator import graph, nodes, routing
+from orchestrator.api_contract import AskResponse, Citation
+from rag_engine import store
 from rag_engine.api import Passage
 from rag_engine.store import RetrievalError
 from rdl_engine.api import AnomalyHit
 
-SECTOR = "Information Technology"
-SECTOR_Q = "Which sector does Apple Inc. operate in?"
 FACT = Fact(
     head="Apple Inc.",
     relation="operates_in_sector",
@@ -68,10 +69,6 @@ def plan_json() -> str:
 
 def draft_json(answer: str, outcome: str = "answered") -> str:
     return json.dumps({"outcome": outcome, "answer": answer})
-
-
-def question(relation="operates_in_sector", qid=None, text=SECTOR_Q, gold=(SECTOR,)) -> KGQuestion:
-    return KGQuestion(qid or f"{relation}:AAPL:0", relation, "Apple Inc.", "AAPL", text, gold)
 
 
 @dataclass
@@ -137,11 +134,13 @@ def test_evidence_recorder_collects_texts_from_all_four_engines_and_restores(eng
         rdl_engine.api.top_anomalies,
     )
     engines.search_reply = [PASSAGE]
-    with harness.evidence_recorder() as texts:
+    with harness.evidence_recorder() as evidence:
         rag_engine.api.search("q", None, 3)
         atlas_kv.api.lookup("q", None, 3)
         database.queries.run_named("late_payments", {})
         rdl_engine.api.top_anomalies(None, 3)
+    texts = evidence.texts
+    assert evidence.kg_relations == ["operates_in_sector"]
     joined = "\n".join(texts)
     for part in ("Passage about devices.", "Apple Inc.", "operates_in_sector", SECTOR):
         assert part in joined
@@ -155,23 +154,6 @@ def test_evidence_recorder_collects_texts_from_all_four_engines_and_restores(eng
         rdl_engine.api.top_anomalies,
     )
     assert after == before
-
-
-def test_call_budget_counts_calls_and_refuses_once_spent(monkeypatch) -> None:
-    """Fails if calls are not counted, a call goes through at the limit, or the kind is not http."""
-    seen = []
-    monkeypatch.setattr(llm, "_exchange", lambda *args: seen.append(args) or (200, b"{}"))
-    fake = llm._exchange
-    with harness.call_budget(2) as budget:
-        llm._exchange(None, None, b"1")
-        llm._exchange(None, None, b"2")
-        assert budget.used == 2
-        with pytest.raises(llm.LLMError) as caught:
-            llm._exchange(None, None, b"3")
-    assert caught.value.kind == "http"
-    assert str(caught.value) == harness.BUDGET_SPENT
-    assert len(seen) == 2
-    assert llm._exchange is fake
 
 
 def test_ask_with_kg_on_finds_the_gold_in_evidence_and_answer(engines, monkeypatch) -> None:
@@ -199,15 +181,6 @@ def test_ask_with_kg_off_never_calls_lookup(engines, monkeypatch) -> None:
     assert got.evidence_hit is False
 
 
-def test_ask_turns_a_retrieval_failure_into_an_error_outcome(engines, monkeypatch) -> None:
-    """Fails if a RetrievalError escapes ask or the outcome does not name the class."""
-    engines.search_reply = RetrievalError("down")
-    script(monkeypatch, [plan_json(), draft_json("x")])
-    got = harness.ask(graph.build_graphs(None), question(), "kg_on")
-    assert got.outcome == "error"
-    assert got.error == "RetrievalError"
-
-
 @pytest.mark.parametrize("before", ["nvidia", None])
 def test_run_retrieval_runs_both_configs_and_restores_the_provider(
     engines, monkeypatch, before
@@ -223,74 +196,160 @@ def test_run_retrieval_runs_both_configs_and_restores_the_provider(
     assert os.environ.get("SF_LLM_PROVIDER") == before
 
 
-def test_sample_round_robins_over_relations_in_template_order() -> None:
-    """Fails if sample is not one question per relation per round, in id order within each."""
-    plan = [
-        ("shares_vendor_with", 0),
-        ("shares_vendor_with", 1),
-        ("pays_late_to", 0),
-        ("supplied_by", 0),
-        ("operates_in_sector", 1),
-        ("operates_in_sector", 0),
-    ]
-    items = [question(r, f"{r}:AAPL:{i}") for r, i in plan]
-    got = harness.sample(items, 5)
-    assert [q.id for q in got] == [
-        "operates_in_sector:AAPL:0",
-        "supplied_by:AAPL:0",
-        "pays_late_to:AAPL:0",
-        "shares_vendor_with:AAPL:0",
-        "operates_in_sector:AAPL:1",
-    ]
+def _search_script(monkeypatch, replies) -> list[int]:
+    """Replace search: the n-th call gives replies[n] (the last repeats); exceptions are raised."""
+    calls: list[int] = []
+
+    def search(*args, **kwargs):
+        calls.append(1)
+        reply = replies[min(len(calls), len(replies)) - 1]
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(rag_engine.api, "search", search)
+    return calls
 
 
-def _outcome(q, config) -> harness.Outcome:
-    return harness.Outcome(q.id, q.relation, config, "answered", ("rag",), False, False, None)
+def _fresh_stub(monkeypatch, counter: list[int]):
+    def before() -> None:
+        counter.append(1)
+        script(monkeypatch, [plan_json(), draft_json("none", "not_found")])
+
+    return before
 
 
-def _live(monkeypatch, items, max_calls, calls_per_ask=2):
-    events: list[str] = []
-    monkeypatch.setattr(llm, "_exchange", lambda *args: (200, b"{}"))
-
-    def fake_ask(graphs, q, config):
-        events.append(f"{q.id}/{config}")
-        for _ in range(calls_per_ask):
-            llm._exchange(None, None, b"")
-        return _outcome(q, config)
-
-    monkeypatch.setattr(harness, "ask", fake_ask)
-    sleeps: list[float] = []
-
-    def fake_sleep(seconds):
-        events.append("sleep")
-        sleeps.append(seconds)
-
-    outcomes, used = harness.run_live(None, items, 1.5, max_calls, sleep=fake_sleep)
-    return outcomes, used, events, sleeps
+def test_errored_ask_is_never_a_hit_even_with_the_gold_recorded(engines, monkeypatch) -> None:
+    """Fails if an error outcome still counts the recorded KG gold as an evidence hit."""
+    engines.search_reply = RetrievalError("down")
+    script(monkeypatch, [plan_json(), draft_json("x")])
+    got = harness.ask(graph.build_graphs(None), question(), "kg_on")
+    assert got.outcome == "error"
+    assert got.error == "RetrievalError"
+    assert got.route == ()
+    assert got.evidence_hit is False
+    assert got.answer_hit is False
+    assert got.kg_relations == ("operates_in_sector",)
+    assert got.citations == ()
+    assert got.answer == ""
 
 
-def test_run_live_asks_both_configs_in_order_with_pauses_between(monkeypatch) -> None:
-    """Fails if kg_on does not come before kg_off per question or no pause separates asks."""
-    items = [question(qid="a"), question(qid="b")]
-    outcomes, used, events, sleeps = _live(monkeypatch, items, 100)
-    assert [(o.question_id, o.config) for o in outcomes] == [
-        ("a", "kg_on"),
-        ("a", "kg_off"),
-        ("b", "kg_on"),
-        ("b", "kg_off"),
-    ]
-    assert used == 8
-    assert events[:3] == ["a/kg_on", "sleep", "a/kg_off"]
-    assert set(sleeps) == {1.5}
-    assert len(sleeps) >= 3
+def test_errored_asks_make_the_retrieval_verdict_not_valid(engines) -> None:
+    """Fails if errored asks count as hits or the verdict ignores errors."""
+    engines.search_reply = RetrievalError("down")
+    outcomes = harness.run_retrieval(graph.build_graphs(None), [question()])
+    text = report.render(outcomes, [], 0, {})
+    assert "KG on beats KG off (retrieval): not valid" in text
+    assert "Errors on | Errors off" in text
+    row = next(line for line in text.splitlines() if line.startswith("| all |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2] == "0/1 (0.0%)"
+    assert cells[5] == "1"
 
 
-@pytest.mark.parametrize(("max_calls", "asked"), [(8, 4), (7, 2), (4, 2), (3, 0)])
-def test_run_live_stops_before_a_question_when_fewer_than_four_calls_remain(
-    monkeypatch, max_calls, asked
+def test_ask_takes_citations_answer_excerpt_and_kg_relations_from_the_reply(
+    engines, monkeypatch
 ) -> None:
-    """Fails if a question starts with fewer than 4 calls left, or one is skipped with 4 left."""
-    items = [question(qid="a"), question(qid="b"), question(qid="c")]
-    outcomes, used, _, _ = _live(monkeypatch, items, max_calls)
-    assert len(outcomes) == asked
-    assert used == asked * 2
+    """Fails if citations are dropped, the answer is not cut to 200 chars, or kg ids are lost."""
+
+    def canned(graphs, request, deadline):
+        atlas_kv.api.lookup("q", None, nodes.KG_K)
+        cites = [
+            Citation(id=i, source=s, ticker=None, text="t")
+            for i, s in (("kg:1", "kg"), ("rag:2", "rag"))
+        ]
+        return AskResponse(
+            answer="a" * 300,
+            outcome="answered",
+            citations=cites,
+            chart=None,
+            route=["rag", "kg"],
+            latency_ms=1,
+            mode="cloud",
+            warnings=[],
+        )
+
+    monkeypatch.setattr(graph, "answer", canned)
+    got = harness.ask(graph.build_graphs(None), question(), "kg_on")
+    assert got.citations == ("kg:1", "rag:2")
+    assert got.answer == "a" * 200
+    assert got.attempts == 1
+    assert got.kg_relations == ("operates_in_sector",)
+
+
+def test_ask_retries_one_qdrant_timeout(engines, monkeypatch) -> None:
+    """Fails if a timeout is not retried, or before() is not called for each attempt."""
+    calls = _search_script(monkeypatch, [RetrievalError(store.QDRANT_TIMEOUT), []])
+    befores: list[int] = []
+    got = harness.ask(
+        graph.build_graphs(None), question(), "kg_on", before=_fresh_stub(monkeypatch, befores)
+    )
+    assert got.outcome != "error"
+    assert got.attempts == 2
+    assert len(befores) == 2
+    assert len(calls) == 2
+
+
+def test_ask_gives_up_after_two_qdrant_timeouts(engines, monkeypatch) -> None:
+    """Fails if a third attempt is made or the second timeout is not an error outcome."""
+    calls = _search_script(monkeypatch, [RetrievalError(store.QDRANT_TIMEOUT)])
+    got = harness.ask(
+        graph.build_graphs(None), question(), "kg_on", before=_fresh_stub(monkeypatch, [])
+    )
+    assert (got.outcome, got.attempts, got.error) == ("error", 2, "RetrievalError")
+    assert len(calls) == 2
+
+
+def test_ask_does_not_retry_qdrant_down(engines, monkeypatch) -> None:
+    """Fails if any RetrievalError, not only the timeout, is retried."""
+    calls = _search_script(monkeypatch, [RetrievalError(store.QDRANT_DOWN)])
+    got = harness.ask(
+        graph.build_graphs(None), question(), "kg_on", before=_fresh_stub(monkeypatch, [])
+    )
+    assert (got.outcome, got.attempts) == ("error", 1)
+    assert len(calls) == 1
+
+
+def test_run_retrieval_installs_a_fresh_stub_for_the_retry(engines, monkeypatch) -> None:
+    """Fails if the stub is installed once per ask: the retry would find it used up."""
+    _search_script(monkeypatch, [RetrievalError(store.QDRANT_TIMEOUT), []])
+    got = harness.run_retrieval(graph.build_graphs(None), [question()])
+    assert got[0].outcome != "error"
+    assert got[0].attempts == 2
+
+
+def test_run_retrieval_calls_on_outcome_once_per_ask_in_order(engines) -> None:
+    """Fails if on_outcome is skipped, repeated or not given the returned outcomes."""
+    seen: list[harness.Outcome] = []
+    got = harness.run_retrieval(graph.build_graphs(None), [question()], on_outcome=seen.append)
+    assert seen == got
+    assert len(seen) == 2
+
+
+def test_nonsense_control_looks_up_once_per_group_and_counts_hits_per_relation(
+    monkeypatch,
+) -> None:
+    """Fails if it asks once per question, uses another query or k, or counts hits wrongly."""
+    calls = []
+
+    def lookup(*args, **kwargs):
+        calls.append(args)
+        return [FACT]
+
+    monkeypatch.setattr(atlas_kv.api, "lookup", lookup)
+
+    def make(relation, ticker, head, gold):
+        return [
+            KGQuestion(f"{relation}:{ticker}:{i}", relation, head, ticker, "q", gold)
+            for i in range(3)
+        ]
+
+    items = (
+        make("operates_in_sector", "AAPL", "Apple Inc.", (SECTOR,))
+        + make("operates_in_sector", "MSFT", "Microsoft", ("Utilities",))
+        + make("supplied_by", "AAPL", "Apple Inc.", ("Acme",))
+    )
+    got = harness.nonsense_control(items)
+    assert got == {"operates_in_sector": (1, 2), "supplied_by": (0, 1)}
+    assert sorted(calls) == [("hello", ["AAPL"], 8)] * 2 + [("hello", ["MSFT"], 8)]
+    assert nodes.KG_K == 8

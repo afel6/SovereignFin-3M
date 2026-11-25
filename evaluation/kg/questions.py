@@ -66,6 +66,11 @@ def build_questions(triples: list[Triple], held_out: bool = True) -> list[KGQues
     return sorted(found, key=lambda item: item.id)
 
 
+def template_index(question_id: str) -> int:
+    """The template number at the end of a question id."""
+    return int(question_id.rsplit(":", 1)[1])
+
+
 def gold_found(gold: tuple[str, ...], text: str) -> bool:
     """True when any gold value occurs in `text`, ignoring case."""
     lowered = text.casefold()

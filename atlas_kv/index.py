@@ -1,7 +1,8 @@
 """Knowledge-graph index: the triples lookup serves and their vectors, loaded once per process."""
 
+import hashlib
+import json
 import threading
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ KG_DIR = Path(__file__).resolve().parents[1] / "data" / "kg"
 TRIPLES_FILE = "kg_triples.parquet"
 VECTORS_FILE = "kg_vectors.npy"
 CORE_FILE = "core_triples.parquet"
+FINGERPRINT_FILE = "kg_fingerprint.json"
 TEXT_COLUMNS = ("head", "relation", "tail", "source")
 MATRIX_DIMENSIONS = 2
 
@@ -32,6 +34,19 @@ class KGIndex:
     matrix: np.ndarray  # float32, one L2-normalised row per triple
 
 
+def fingerprint(triples_data: bytes, vectors: np.ndarray) -> dict[str, object]:
+    """What ties the served files together: the row count and a hash of each file's content.
+
+    The triples are hashed as file bytes and the vectors as their float32 values, so files of two
+    builds never pass as a pair, whatever order a build moved them into place in.
+    """
+    return {
+        "rows": int(vectors.shape[0]),
+        "triples_sha256": hashlib.sha256(triples_data).hexdigest(),
+        "vectors_sha256": hashlib.sha256(vectors.tobytes()).hexdigest(),
+    }
+
+
 _lock = threading.Lock()
 _cache: dict[Path, KGIndex] = {}
 
@@ -44,34 +59,67 @@ def embedder() -> Any:
 
 
 def _unit_rows(matrix: np.ndarray) -> np.ndarray:
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-    return np.divide(matrix, norms, out=np.zeros_like(matrix), where=norms > 0)
+    """Scale every row to length 1; a NaN, an infinity or a zero row means a damaged file."""
+    norms = np.linalg.norm(matrix.astype(np.float64), axis=1, keepdims=True)
+    if not (np.isfinite(norms).all() and (norms > 0).all()):
+        raise KGNotBuiltError(KG_MISMATCH)
+    return (matrix / norms).astype(np.float32)
 
 
-def _read_triples(path: Path) -> dict[str, list[Any]]:
+def _read_bytes(path: Path) -> bytes:
     try:
-        table = pq.read_table(path, columns=[*TEXT_COLUMNS, "ticker"])
-    except (OSError, ValueError, pa.ArrowException):
+        return path.read_bytes()
+    except OSError:
         raise KGNotBuiltError(KG_MISMATCH) from None
-    columns = {name: table.column(name).to_pylist() for name in (*TEXT_COLUMNS, "ticker")}
+
+
+def _read_fingerprint(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):  # missing, not UTF-8, not JSON, nested too deep
+        raise KGNotBuiltError(KG_MISMATCH) from None
+
+
+def _read_triples(data: bytes) -> dict[str, list[Any]]:
+    names = (*TEXT_COLUMNS, "ticker")
+    try:
+        table = pq.read_table(pa.BufferReader(data), columns=list(names))
+        columns = {name: table.column(name).to_pylist() for name in names}
+    except Exception:  # pyarrow and its to_pylist decoding (bad UTF-8, dates out of range)
+        raise KGNotBuiltError(KG_MISMATCH) from None
     texts_ok = all(isinstance(v, str) for name in TEXT_COLUMNS for v in columns[name])
     if not texts_ok or not all(v is None or isinstance(v, str) for v in columns["ticker"]):
         raise KGNotBuiltError(KG_MISMATCH)
     return columns
 
 
+def _copy_if_valid(mapped: Any, rows: int) -> np.ndarray | None:
+    if not isinstance(mapped, np.ndarray):  # an .npz archive under the .npy name
+        mapped.close()
+        return None
+    shape_ok = mapped.ndim == MATRIX_DIMENSIONS and mapped.shape[0] == rows
+    return np.array(mapped) if shape_ok and mapped.dtype == np.float32 else None
+
+
 def _read_matrix(path: Path, rows: int) -> np.ndarray:
+    """Copy the vectors out of a read-only mapping of the file.
+
+    Mapping never allocates the shape a damaged header claims, and the mapping is released
+    before this returns or raises, because Windows refuses to replace a mapped file.
+    """
     try:
-        matrix = np.load(path, allow_pickle=False)
-    except (OSError, ValueError, EOFError, zipfile.BadZipFile):
+        mapped = np.load(path, mmap_mode="r", allow_pickle=False)
+    except Exception:  # numpy's header parser also lets tokenize, ast and mmap errors out
         raise KGNotBuiltError(KG_MISMATCH) from None
-    if not isinstance(matrix, np.ndarray):  # an .npz archive under the .npy name
-        matrix.close()
+    try:
+        matrix = _copy_if_valid(mapped, rows)
+    except Exception:  # the copy itself failed (memory): leave the except first, then raise
+        matrix = None
+    finally:
+        del mapped
+    if matrix is None:
         raise KGNotBuiltError(KG_MISMATCH)
-    shape_ok = matrix.ndim == MATRIX_DIMENSIONS and matrix.shape[0] == rows
-    if not shape_ok or matrix.dtype != np.float32:
-        raise KGNotBuiltError(KG_MISMATCH)
-    return _unit_rows(matrix)
+    return matrix
 
 
 def _rows_by_ticker(tickers: list[str | None]) -> dict[str, np.ndarray]:
@@ -91,22 +139,26 @@ def _is_file(path: Path) -> bool | None:
 
 
 def load_index(kg_dir: Path) -> KGIndex:
-    """Read the served triples and their vectors from kg_dir."""
+    """Read the served triples and their vectors from kg_dir, checking that they belong together."""
     triples_path, vectors_path = kg_dir / TRIPLES_FILE, kg_dir / VECTORS_FILE
     checks = [_is_file(triples_path), _is_file(vectors_path)]
     if False in checks:
         raise KGNotBuiltError(KG_NOT_BUILT)
     if None in checks:  # access denied or a name too long: the files cannot be read
         raise KGNotBuiltError(KG_MISMATCH)
-    columns = _read_triples(triples_path)
+    stored = _read_fingerprint(kg_dir / FINGERPRINT_FILE)
+    triples_data = _read_bytes(triples_path)
+    columns = _read_triples(triples_data)
     matrix = _read_matrix(vectors_path, len(columns["head"]))
+    if stored != fingerprint(triples_data, matrix):  # files of two builds, or changed after one
+        raise KGNotBuiltError(KG_MISMATCH)
     return KGIndex(
         heads=tuple(columns["head"]),
         relations=tuple(columns["relation"]),
         tails=tuple(columns["tail"]),
         sources=tuple(columns["source"]),
         rows_by_ticker=_rows_by_ticker(columns["ticker"]),
-        matrix=matrix,
+        matrix=_unit_rows(matrix),
     )
 
 

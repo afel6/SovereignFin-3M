@@ -1,11 +1,15 @@
 """Tests for atlas_kv.build: merging the extracted 10-K triples and the written files."""
 
+import json
+import os
+
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from atlas_kv import build, index
+from atlas_kv.api import KG_MISMATCH, KGNotBuiltError
 from atlas_kv.tests.build_fakes import (
     PAID_LATE,
     TRIPLE_SCHEMA,
@@ -13,6 +17,7 @@ from atlas_kv.tests.build_fakes import (
     make_data,
     triple_row,
     txn,
+    vendor,
 )
 
 # --- m5_triples ------------------------------------------------------------------------
@@ -132,12 +137,12 @@ def test_m5_tenk_rows_without_cleaned_file_skipped(tmp_path):
 # --- build -----------------------------------------------------------------------------
 
 
-def run_build(tmp_path, txns=None, m5=None, cleaned=None):
+def run_build(tmp_path, txns=None, m5=None, cleaned=None, vendors=None, out_dir=None):
     data_dir, reference = make_data(
-        tmp_path, txns if txns is not None else [txn("1", "1", PAID_LATE)]
+        tmp_path, txns if txns is not None else [txn("1", "1", PAID_LATE)], vendors=vendors
     )
-    out_dir = tmp_path / "out" / "kg"
-    out_dir.mkdir(parents=True)
+    out_dir = out_dir or tmp_path / "out" / "kg"
+    out_dir.mkdir(parents=True, exist_ok=True)
     if m5 is not None:
         write_m5(out_dir / build.M5_FILE, m5)
     fake_embed.calls.clear()
@@ -145,6 +150,10 @@ def run_build(tmp_path, txns=None, m5=None, cleaned=None):
         data_dir, out_dir, reference, cleaned or tmp_path / "cleaned.parquet", embed=fake_embed
     )
     return report, out_dir
+
+
+def named(name):
+    return [vendor("1", name), vendor("2", "Vendor Y")]
 
 
 def test_build_writes_core_and_merged_files_in_order(tmp_path):
@@ -156,6 +165,59 @@ def test_build_writes_core_and_merged_files_in_order(tmp_path):
     assert all(r["extractor"] == "atlas_kv.build" for r in core_rows)
     assert all_rows[: len(core_rows)] == core_rows
     assert [r["extractor"] for r in all_rows[len(core_rows) :]] == ["m5"]
+
+
+def test_build_writes_matching_fingerprint(tmp_path):
+    """Fails if the build writes no fingerprint, or one that differs from the files it wrote."""
+    _, out = run_build(tmp_path)
+    expected = index.fingerprint(
+        (out / index.TRIPLES_FILE).read_bytes(), np.load(out / index.VECTORS_FILE)
+    )
+    assert json.loads((out / index.FINGERPRINT_FILE).read_text(encoding="utf-8")) == expected
+    assert index.load_index(out).heads
+
+
+@pytest.mark.parametrize("failing_call", [2, 3, 4])
+def test_interrupted_rebuild_is_a_mismatch(tmp_path, monkeypatch, failing_call):
+    """Fails if a rebuild stopped after moving some files serves a mix of old and new files."""
+    out = tmp_path / "kg"
+    first = run_build(tmp_path, out_dir=out, vendors=named("Vendor X"))[0]
+    served = index.load_index(out).tails
+    assert first.total == len(served)
+    other = tmp_path / "other"
+    assert run_build(tmp_path, out_dir=other, vendors=named("Vendor Qaa"))[0].total == first.total
+    assert index.load_index(other).tails != served
+    real_replace, calls = os.replace, []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == failing_call:
+            raise OSError("disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(build.os, "replace", flaky)
+    with pytest.raises(build.BuildError):
+        run_build(tmp_path, out_dir=out, vendors=named("Vendor Qaa"))[0]
+    with pytest.raises(KGNotBuiltError) as err:
+        index.load_index(out)
+    assert str(err.value) == KG_MISMATCH
+
+
+def test_rebuild_failing_on_the_first_move_keeps_the_old_files(tmp_path, monkeypatch):
+    """Fails if a rebuild that moved nothing damages the files of the earlier build."""
+    out = tmp_path / "kg"
+    first = run_build(tmp_path, out_dir=out, vendors=named("Vendor X"))[0]
+    served = index.load_index(out).tails
+    assert first.total == len(served)
+
+    def refuse(src, dst):
+        raise OSError("locked")
+
+    monkeypatch.setattr(build.os, "replace", refuse)
+    with pytest.raises(build.BuildError):
+        run_build(tmp_path, out_dir=out, vendors=named("Vendor Qaa"))[0]
+    assert index.load_index(out).tails == served
+    assert "Vendor X" in served and "Vendor Qaa" not in served
 
 
 def test_build_report_counts(tmp_path):

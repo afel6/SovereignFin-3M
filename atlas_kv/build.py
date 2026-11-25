@@ -1,5 +1,6 @@
 """Build the knowledge graph files from the synthetic ERP tables and the reference tickers."""
 
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -287,11 +288,22 @@ def _write_all(out_dir: Path, writers: list[tuple[str, Callable[[object], None]]
             temp.unlink(missing_ok=True)
 
 
-def _save_parquet(triples: list[Triple]) -> Callable[[Path], None]:
+def _parquet_bytes(triples: list[Triple]) -> bytes:
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.Table.from_pylist([_row(t) for t in triples], schema=SCHEMA), sink)
+    return sink.getvalue().to_pybytes()
+
+
+def _save_bytes(data: bytes) -> Callable[[Path], None]:
     def write(temp: Path) -> None:
-        pq.write_table(pa.Table.from_pylist([_row(t) for t in triples], schema=SCHEMA), temp)
+        temp.write_bytes(data)
 
     return write
+
+
+def _fingerprint_text(triples_data: bytes, vectors: np.ndarray) -> bytes:
+    text = json.dumps(index.fingerprint(triples_data, vectors), indent=2, sort_keys=True)
+    return f"{text}\n".encode()
 
 
 def _save_vectors(vectors: np.ndarray) -> Callable[[Path], None]:
@@ -331,12 +343,14 @@ def build(
     everything = core + merged
     vectors = _embed_all(everything, embed, dim)
     try:
+        served = _parquet_bytes(everything)
         _write_all(
             out_dir,
             [
                 (index.VECTORS_FILE, _save_vectors(vectors)),
-                (index.TRIPLES_FILE, _save_parquet(everything)),
-                (index.CORE_FILE, _save_parquet(core)),
+                (index.TRIPLES_FILE, _save_bytes(served)),
+                (index.CORE_FILE, _save_bytes(_parquet_bytes(core))),
+                (index.FINGERPRINT_FILE, _save_bytes(_fingerprint_text(served, vectors))),
             ],
         )
     except OSError as exc:
