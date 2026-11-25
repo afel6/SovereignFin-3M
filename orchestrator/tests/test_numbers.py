@@ -250,11 +250,10 @@ def test_time_parts_of_a_timestamp_back_no_figure(figure):
     assert numbers.unsupported(sentence, STAMP_EVIDENCE, "") == [figure]
 
 
-def test_day_of_an_evidence_date_backs_no_figure():
-    """The day written inside an evidence date never supports a number of the sentence."""
-    assert numbers.unsupported(
-        "15 invoices were filed [E1].", ["Filed on March 15, 2023."], ""
-    ) == ["15"]
+def test_day_written_verbatim_in_an_evidence_date_backs_the_number():
+    """A day that stands verbatim in an evidence date still supports the same number."""
+    sentence = "The fiscal year ended September 30 [E1]."
+    assert numbers.unsupported(sentence, ["The fiscal year ended September 30, 2023."], "") == []
 
 
 def test_timestamp_with_other_time_on_same_day_is_unsupported():

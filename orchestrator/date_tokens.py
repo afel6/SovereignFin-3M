@@ -17,8 +17,11 @@ _MONTH_RE = (
 )
 _UTC_OFFSET = r"(?:[Zz]|[+-]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)"
 _ISO_TIME = r"(?:[Tt](?P<time>\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?" + _UTC_OFFSET + r"?))?"
+_ISO_RE = re.compile(
+    r"(?<!\d)(?P<year>\d{4})-(?P<mon>\d{2})-(?P<day>\d{2})" + _ISO_TIME + r"(?!\d)"
+)
 _DATE_PATTERNS = (
-    re.compile(r"(?<!\d)(?P<year>\d{4})-(?P<mon>\d{2})-(?P<day>\d{2})" + _ISO_TIME + r"(?!\d)"),
+    _ISO_RE,
     re.compile(
         r"(?<![A-Za-z])" + _MONTH_RE + r"\.?\s+(?P<day>\d{1,2}),?\s+(?P<year>\d{4})(?!\w)",
         re.IGNORECASE,
@@ -69,6 +72,11 @@ def take_dates(text: str) -> tuple[list[DateToken], str]:
     for pattern in _DATE_PATTERNS:
         text = pattern.sub(repl, text)
     return sorted(found, key=lambda d: d.start), text
+
+
+def blank_timestamps(text: str) -> str:
+    """Blank every ISO timestamp (a date with a time) of a text; plain dates stay."""
+    return _ISO_RE.sub(lambda m: blank(m) if m["time"] and _to_date(m) else m.group(0), text)
 
 
 def backs(evidence_date: DateToken, sentence_date: DateToken) -> bool:

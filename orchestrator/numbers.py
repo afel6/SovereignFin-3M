@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
 
-from orchestrator.date_tokens import DateToken, backs, blank, take_dates
+from orchestrator.date_tokens import DateToken, backs, blank, blank_timestamps, take_dates
 
 ONE = Decimal(1)
 THOUSAND = Decimal(10**3)
@@ -278,7 +278,7 @@ def matches(n: Number, m: Number, declared: Decimal | None) -> bool:
 class _Evidence:
     folded: str
     plain: str  # casefolded text with form, item, note and rule references blanked
-    undated: str  # plain with its dates and timestamps blanked too
+    untimed: str  # plain with its timestamps blanked, so a time never backs a figure
     tokens: Tokens
     declared: Decimal | None
 
@@ -289,7 +289,7 @@ def _evidence(text: str) -> _Evidence:
     return _Evidence(
         folded.casefold(),
         plain,
-        take_dates(plain)[1],
+        blank_timestamps(plain),
         extract(text),
         declared_scale(text),
     )
@@ -329,7 +329,7 @@ def _number_supported(n: Number, evidence: Sequence[_Evidence], question: str) -
         return has_year(year, question) or any(has_year(year, e.folded) for e in evidence)
     raw = n.raw.casefold()
     return any(
-        _verbatim(raw, e.undated) or any(matches(n, m, e.declared) for m in e.tokens.numbers)
+        _verbatim(raw, e.untimed) or any(matches(n, m, e.declared) for m in e.tokens.numbers)
         for e in evidence
     )
 
