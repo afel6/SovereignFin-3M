@@ -1,0 +1,213 @@
+"""Routing decision: which tools answer a question, with which typed query settings.
+
+The decision combines the language model's plan (or nothing when the plan failed) with keyword
+rules and the linked companies. It either lists the tools to run or ends the request early.
+"""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from orchestrator import messages
+from orchestrator.schemas import DEFAULT_LIMIT, Plan, QueryName, Route
+from orchestrator.state import AnomalyCall, SqlCall
+
+DB_YEARS = frozenset({2022, 2023})
+KNOWN_YEARS = frozenset(range(2021, 2025))
+ROUTE_ORDER: tuple[Route, ...] = ("rag", "sql", "anomaly", "kg")
+DEFAULT_MIN_DAYS_LATE = 15
+ANOMALY_FLAG_SCORE = 0.5
+MAX_ANOMALY_K = 20
+YEAR_FILTER_FETCH = 200
+NULLABLE_TICKER_QUERIES = frozenset({"late_payments", "top_transactions", "anomaly_summary"})
+CLARIFY_QUERIES = frozenset({"company_overview", "vendor_payments"})
+
+SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
+    ("late_payments", re.compile(r"paid late|pays? late|late payments?|overdue|past[- ]due")),
+    (
+        "top_transactions",
+        re.compile(r"(largest|biggest|top|highest) (\w+ )?(transactions?|invoices?)"),
+    ),
+    (
+        "vendor_payments",
+        re.compile(r"(vendors?|suppliers?).*(spend|spent|paid|payments?|amounts?)"),
+    ),
+    (
+        "company_overview",
+        re.compile(r"how many vendors|number of vendors|vendor count|unpaid invoices?|total spend"),
+    ),
+    ("anomaly_summary", re.compile(r"(how many|number of|count of).*(flagged|anomal\w*)")),
+)
+ANOMALY_RULE = re.compile(
+    r"anomal\w*|suspicious|fraudulent (transactions?|invoices?|payments?)|outliers?|red flags?"
+)
+_YEAR_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)")
+
+Exit = Literal["refused", "not_found", "clarify"]
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The routing outcome: an early exit with its fixed text, or the tools and their calls."""
+
+    exit: Exit | None
+    message: str
+    routes: tuple[Route, ...]
+    sql_calls: tuple[SqlCall, ...]
+    anomaly_calls: tuple[AnomalyCall, ...]
+    years: tuple[int, ...]
+    warnings: tuple[str, ...]
+
+
+def question_years(text: str) -> tuple[int, ...]:
+    """Return the sorted, unique four-digit years named in the text."""
+    return tuple(sorted({int(m.group(1)) for m in _YEAR_PATTERN.finditer(text)}))
+
+
+def rule_query(text: str) -> QueryName | None:
+    """Return the named query the keyword rules pick for the text, first match wins."""
+    folded = text.casefold()
+    for name, pattern in SQL_RULES:
+        if pattern.search(folded):
+            return name
+    return None
+
+
+def rule_routes(text: str) -> frozenset[Route]:
+    """Return the tools the keyword rules call for."""
+    routes: set[Route] = set()
+    if rule_query(text) is not None:
+        routes.add("sql")
+    if ANOMALY_RULE.search(text.casefold()):
+        routes.add("anomaly")
+    return frozenset(routes)
+
+
+def _exit(kind: Exit, message: str, years: tuple[int, ...], warnings: Sequence[str]) -> Decision:
+    return Decision(kind, message, (), (), (), years, tuple(warnings))
+
+
+def _initial_routes(question: str, plan: Plan | None, rq: QueryName | None) -> set[Route]:
+    routes: set[Route] = set(plan.routes if plan else ()) | set(rule_routes(question))
+    if rq or (plan and plan.sql_query):
+        routes.add("sql")
+    if "kg" in routes:
+        routes.add("rag")
+    return routes or {"rag"}
+
+
+def _resolve_query(
+    rq: QueryName | None, plan: Plan | None, tickers: Sequence[str]
+) -> QueryName | None:
+    if rq:
+        return rq
+    if plan and plan.sql_query:
+        return plan.sql_query
+    return "company_overview" if tickers else None
+
+
+def _drop_unmatched_sql(
+    routes: set[Route], query: QueryName | None
+) -> tuple[set[Route], tuple[str, ...]]:
+    if "sql" not in routes or query is not None:
+        return routes, ()
+    kept = routes - {"sql"}
+    return kept or {"rag"}, (messages.W_NO_MATCHING_QUERY,)
+
+
+def _drop_uncovered_period(
+    routes: set[Route], years: tuple[int, ...]
+) -> tuple[set[Route], tuple[str, ...]]:
+    if all(year in DB_YEARS for year in years):
+        return routes, ()
+    kept = routes - {"sql", "anomaly"}
+    warnings = (messages.W_PERIOD_NOT_COVERED,) if kept != routes else ()
+    return kept, warnings
+
+
+def _date_bounds(
+    plan: Plan | None, years: tuple[int, ...]
+) -> tuple[str | None, str | None, tuple[str, ...]]:
+    given = [d for d in (plan.start_date, plan.end_date) if d] if plan else []
+    start = plan.start_date if plan and plan.start_date and plan.start_date.year in years else None
+    end = plan.end_date if plan and plan.end_date and plan.end_date.year in years else None
+    counted = [d for d in (start, end) if d]
+    warnings = (messages.W_DATES_IGNORED,) if len(counted) < len(given) else ()
+    first = start.isoformat() if start else (f"{min(years)}-01-01" if years else None)
+    last = end.isoformat() if end else (f"{max(years)}-12-31" if years else None)
+    if first and last and first > last:
+        first, last = last, first
+    return first, last, warnings
+
+
+def _sql_params(
+    query: QueryName,
+    ticker: str | None,
+    dates: tuple[str | None, str | None],
+    limit: int,
+    days: int,
+) -> dict[str, str | int | float | None]:
+    start, end = dates
+    if query == "company_overview":
+        return {"ticker": ticker}
+    if query == "vendor_payments":
+        return {"ticker": ticker, "start_date": start, "end_date": end, "limit": limit}
+    if query == "late_payments":
+        return {
+            "ticker": ticker,
+            "start_date": start,
+            "end_date": end,
+            "min_days_late": days,
+            "limit": limit,
+        }
+    if query == "top_transactions":
+        return {"ticker": ticker, "start_date": start, "end_date": end, "limit": limit}
+    return {"ticker": ticker, "min_score": ANOMALY_FLAG_SCORE}
+
+
+def _sql_calls(
+    query: QueryName,
+    tickers: Sequence[str],
+    dates: tuple[str | None, str | None],
+    plan: Plan | None,
+) -> tuple[SqlCall, ...]:
+    limit = plan.limit if plan else DEFAULT_LIMIT
+    days = plan.min_days_late if plan and plan.min_days_late is not None else DEFAULT_MIN_DAYS_LATE
+    targets: Sequence[str | None] = tuple(tickers) or (None,)
+    return tuple(
+        {"name": query, "params": _sql_params(query, t, dates, limit, days)} for t in targets
+    )
+
+
+def _anomaly_calls(
+    tickers: Sequence[str], plan: Plan | None, years: tuple[int, ...]
+) -> tuple[AnomalyCall, ...]:
+    k = min(plan.limit if plan else DEFAULT_LIMIT, MAX_ANOMALY_K)
+    fetch = YEAR_FILTER_FETCH if years else k
+    targets: Sequence[str | None] = tuple(tickers) or (None,)
+    return tuple({"ticker": t, "k": k, "fetch": fetch} for t in targets)
+
+
+def decide(question: str, plan: Plan | None, tickers: Sequence[str]) -> Decision:
+    """Turn the question, the plan (None when planning failed) and tickers into a Decision."""
+    if plan and plan.harmful:
+        return _exit("refused", messages.REFUSED, (), ())
+    rq = rule_query(question)
+    routes = _initial_routes(question, plan, rq)
+    query = _resolve_query(rq, plan, tickers) if "sql" in routes else None
+    routes, warnings = _drop_unmatched_sql(routes, query)
+    years = question_years(question)
+    routes, period_warnings = _drop_uncovered_period(routes, years)
+    warnings += period_warnings
+    if not routes:
+        return _exit("not_found", messages.PERIOD_NOT_COVERED, years, warnings)
+    if "sql" in routes and query in CLARIFY_QUERIES and not tickers:
+        return _exit("clarify", messages.CLARIFY, years, warnings)
+    first, last, date_warnings = _date_bounds(plan, years)
+    sql_calls = _sql_calls(query, tickers, (first, last), plan) if "sql" in routes and query else ()
+    anomaly_calls = _anomaly_calls(tickers, plan, years) if "anomaly" in routes else ()
+    if any("start_date" in call["params"] for call in sql_calls):
+        warnings += date_warnings
+    ordered = tuple(r for r in ROUTE_ORDER if r in routes)
+    return Decision(None, "", ordered, sql_calls, anomaly_calls, years, warnings)

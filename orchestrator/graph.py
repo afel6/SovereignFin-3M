@@ -2,13 +2,36 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from langgraph.graph import END, START, StateGraph
+
+from orchestrator import guard_out, llm, nodes
 from orchestrator.api_contract import AskRequest, AskResponse
+from orchestrator.state import AskState, RunContext
 
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
+
+RECURSION_LIMIT = 10
+_STEPS = {
+    "guard_in": nodes.guard_in_node,
+    "plan": nodes.plan_node,
+    "rag": nodes.rag_node,
+    "sql": nodes.sql_node,
+    "anomaly": nodes.anomaly_node,
+    "kg": nodes.kg_node,
+    "synthesize": nodes.synthesize_node,
+    "guard_out": nodes.guard_out_node,
+    "chart": nodes.chart_node,
+    "finish": nodes.finish_node,
+}
+
+_thread_locks: dict[str, threading.Lock] = {}
+_thread_locks_guard = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -19,11 +42,71 @@ class Graphs:
     persistent: Any
 
 
+def _after_guard_in(state: AskState) -> str:
+    return "finish" if state.get("result") else "plan"
+
+
+def _after_plan(state: AskState) -> list[str]:
+    return ["finish"] if state.get("result") else list(state["routes"])
+
+
+def _after_synthesize(state: AskState) -> str:
+    return "finish" if state.get("result") else "guard_out"
+
+
+def _builder() -> StateGraph:
+    builder = StateGraph(AskState, context_schema=RunContext)
+    for name, step in _STEPS.items():
+        builder.add_node(name, step)
+    builder.add_edge(START, "guard_in")
+    builder.add_conditional_edges("guard_in", _after_guard_in, ["plan", "finish"])
+    builder.add_conditional_edges("plan", _after_plan, [*nodes.TOOL_NODES, "finish"])
+    for tool in nodes.TOOL_NODES:
+        builder.add_edge(tool, "synthesize")
+    builder.add_conditional_edges("synthesize", _after_synthesize, ["guard_out", "finish"])
+    builder.add_edge("guard_out", "chart")
+    builder.add_edge("chart", "finish")
+    builder.add_edge("finish", END)
+    return builder
+
+
 def build_graphs(checkpointer: BaseCheckpointSaver | None) -> Graphs:
     """Compile the question-answering graph for one-shot runs and for per-thread runs."""
-    return Graphs(stateless=None, persistent=None)
+    builder = _builder()
+    stateless = builder.compile()
+    persistent = stateless if checkpointer is None else builder.compile(checkpointer=checkpointer)
+    return Graphs(stateless=stateless, persistent=persistent)
+
+
+def _lock_for(thread_id: str) -> threading.Lock:
+    with _thread_locks_guard:
+        # ponytail: the lock dict is never pruned; prune if thread counts grow
+        return _thread_locks.setdefault(thread_id, threading.Lock())
+
+
+def _run_on_thread(
+    graph: Any, question: str, thread_id: str, ctx: RunContext, deadline: float
+) -> AskState:
+    lock = _lock_for(thread_id)
+    if not lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+        raise llm.LLMError("timeout", nodes.DEADLINE_PASSED)
+    try:
+        config = {"configurable": {"thread_id": thread_id}, "recursion_limit": RECURSION_LIMIT}
+        extra = {"durability": "exit"} if graph.checkpointer else {}
+        return graph.invoke({"question": question}, config, context=ctx, **extra)
+    finally:
+        lock.release()
 
 
 def answer(graphs: Graphs, request: AskRequest, deadline: float) -> AskResponse:
     """Answer one request; `deadline` is an absolute time.monotonic() value."""
-    raise NotImplementedError
+    ctx = RunContext(request.mode, deadline)
+    if not request.thread_id:
+        config = {"recursion_limit": RECURSION_LIMIT}
+        state = graphs.stateless.invoke({"question": request.question}, config, context=ctx)
+    else:
+        state = _run_on_thread(
+            graphs.persistent, request.question, request.thread_id, ctx, deadline
+        )
+    sealed = guard_out.seal(state["result"])
+    return AskResponse(**sealed, latency_ms=0, mode=request.mode)

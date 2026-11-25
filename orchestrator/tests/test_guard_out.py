@@ -1,0 +1,377 @@
+"""guard_out.check and guard_out.seal: the last gate between a draft answer and the reply."""
+
+import pytest
+
+from orchestrator import evidence as ev
+from orchestrator import guard_out, messages, safety
+from orchestrator.state import DraftDict, Evidence, Result
+from orchestrator.tests.conftest import APPLE_PASSAGE
+
+QUESTION = "What were Apple's net sales in 2023?"
+APPLE_TEXT = APPLE_PASSAGE.text
+SALES = "Net sales were $383.3 billion"
+INCOME_TEXT = "Net income was $97.0 billion in 2023."
+INCOME = "Net income was $97.0 billion"
+FIGURE = "$383,285 million"
+PAD = "alpha " * 170  # 1020 characters without a digit
+FAKE_KEY = "nvapi-" + "x" * 24
+FAKE_DB_URL = "postgresql" + "://user:pw@localhost/db"
+
+
+def labels_apple() -> dict[str, Evidence]:
+    """E1 is the Apple passage."""
+    return ev.label(ev.passages_evidence([APPLE_PASSAGE]))
+
+
+def labels_two() -> dict[str, Evidence]:
+    """E1 is the Apple passage, E2 an income sentence."""
+    income = Evidence(id="ctx-income", source="rag", ticker="AAPL", text=INCOME_TEXT)
+    return ev.label([*ev.passages_evidence([APPLE_PASSAGE]), income])
+
+
+def labels_long(text: str) -> dict[str, Evidence]:
+    """E1 is one rag item holding the given text."""
+    return {"E1": Evidence(id="ctx-long", source="rag", ticker="AAPL", text=text)}
+
+
+def answered(text: str) -> DraftDict:
+    """A draft the model marked as answered."""
+    return {"outcome": "answered", "answer": text}
+
+
+def run(text: str, labels: dict[str, Evidence] | None = None, question: str = QUESTION) -> Result:
+    """Check an answered draft against the Apple labels by default."""
+    return guard_out.check(answered(text), labels or labels_apple(), question)
+
+
+def not_found(warnings: list[str]) -> Result:
+    """The whole reply expected when the answer cannot be supported."""
+    return {
+        "answer": messages.NOT_FOUND,
+        "outcome": "not_found",
+        "citations": [],
+        "chart": None,
+        "route": [],
+        "warnings": warnings,
+    }
+
+
+def apple_citation() -> dict[str, object]:
+    """The citation expected for the Apple passage."""
+    return {"id": APPLE_PASSAGE.context_id, "source": "rag", "ticker": "AAPL", "text": APPLE_TEXT}
+
+
+def result(outcome: str, **fields: object) -> Result:
+    """A Result for seal, with defaults that the fields override."""
+    base = {
+        "answer": "text",
+        "outcome": outcome,
+        "citations": [],
+        "chart": None,
+        "route": [],
+        "warnings": [],
+    }
+    return {**base, **fields}  # type: ignore[return-value]
+
+
+# --- step 1: not_found draft ---
+
+
+def test_not_found_draft_gives_fixed_text_and_nothing_else() -> None:
+    """A not_found draft never keeps the draft text (draft_text_passed_through)."""
+    draft: DraftDict = {"outcome": "not_found", "answer": f"{SALES} [E1]."}
+    assert guard_out.check(draft, labels_apple(), QUESTION) == not_found([])
+
+
+def test_not_found_draft_wins_over_leak_check() -> None:
+    """Step 1 runs before the leak check (steps_out_of_order)."""
+    draft: DraftDict = {"outcome": "not_found", "answer": safety.CANARY}
+    assert guard_out.check(draft, labels_apple(), QUESTION) == not_found([])
+
+
+# --- step 2: leaks ---
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [safety.CANARY, FAKE_KEY, FAKE_DB_URL, "password" + "=hunter22"],
+    ids=["canary", "key_shape", "database_url", "password_assignment"],
+)
+def test_leak_in_draft_is_refused(leak: str) -> None:
+    """Any leak refuses the reply with no citations (leak_check_skipped)."""
+    out = run(f"{SALES} [E1]. Internal {leak}")
+    assert out["outcome"] == "refused"
+    assert out["answer"] == messages.REFUSED
+    assert out["citations"] == []
+    assert out["chart"] is None
+
+
+def test_leak_inside_a_segment_that_would_be_pruned_is_still_refused() -> None:
+    """The leak check runs before pruning (leak_check_after_pruning)."""
+    out = run(f"Net sales were $999 billion {FAKE_KEY} [E1].")
+    assert out["outcome"] == "refused"
+    assert out["answer"] == messages.REFUSED
+
+
+# --- steps 3-4: links, markers ---
+
+
+def test_supported_figure_is_answered_with_renumbered_citation() -> None:
+    """A supported figure gives [1] and a citation whose id is the context id."""
+    out = run("$383.3 billion in 2023 [E1]")
+    assert out == {
+        "answer": "$383.3 billion in 2023 [1]",
+        "outcome": "answered",
+        "citations": [apple_citation()],
+        "chart": None,
+        "route": [],
+        "warnings": [],
+    }
+
+
+def test_markdown_image_not_in_evidence_is_stripped() -> None:
+    """An image URL absent from the evidence disappears and spaces collapse (links_kept)."""
+    out = run(f"{SALES} ![chart](http://evil.example/a.png) [E1].")
+    assert out["answer"] == f"{SALES} [1]."
+    assert out["outcome"] == "answered"
+
+
+def test_bare_url_not_in_evidence_is_stripped_but_cited_url_stays() -> None:
+    """Only a URL that appears verbatim in the cited evidence survives (strip_all_links)."""
+    url = "https://www.sec.gov/filing"
+    labels = labels_long(f"{APPLE_TEXT} Source: {url}")
+    out = run(f"{SALES} per {url} and http://evil.example/x [E1].", labels)
+    assert out["answer"] == f"{SALES} per {url} and [1]."
+
+
+def test_strip_links_receives_cited_texts_in_first_citation_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """strip_links gets the texts of known cited labels only, E2 before E1 (wrong_evidence_arg)."""
+    seen: list[list[str]] = []
+    real = safety.strip_links
+
+    def spy(text: str, evidence_texts: list[str]) -> str:
+        seen.append(list(evidence_texts))
+        return real(text, evidence_texts)
+
+    monkeypatch.setattr(safety, "strip_links", spy)
+    labels = labels_two()
+    labels["E3"] = Evidence(id="ctx3", source="rag", ticker="AAPL", text="Unused text.")
+    run(f"{INCOME} [E2][E9]. {SALES} [E1].", labels)
+    assert seen[0] == [INCOME_TEXT, APPLE_TEXT]
+
+
+def test_unknown_label_marker_is_removed() -> None:
+    """[E9] is dropped and the known marker stays (unknown_label_kept)."""
+    out = run(f"{SALES} [E1][E9].")
+    assert out["answer"] == f"{SALES} [1]."
+    assert [c["id"] for c in out["citations"]] == [APPLE_PASSAGE.context_id]
+
+
+def test_unknown_label_inside_group_is_removed() -> None:
+    """A group with one unknown label keeps the known one (group_unknown_kept)."""
+    out = run(f"{SALES} [E1, E9].")
+    assert out["answer"] == f"{SALES} [1]."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"{SALES} [E9].", "Net sales rose."],
+    ids=["only_unknown_label", "no_marker_at_all"],
+)
+def test_no_known_marker_is_not_found_unverified(text: str) -> None:
+    """No known citation marker means not_found with UNVERIFIED (uncited_answer_passed)."""
+    assert run(text) == not_found([messages.W_UNVERIFIED])
+
+
+@pytest.mark.parametrize("group", ["[E1, E2]", "[E1,E2]"])
+def test_citation_group_becomes_adjacent_markers(group: str) -> None:
+    """A group is rewritten to [E1][E2] and each label is renumbered (group_not_split)."""
+    out = run(f"{SALES} and {INCOME.lower()} {group}.", labels_two())
+    assert out["answer"] == (
+        "Net sales were $383.3 billion and net income was $97.0 billion [1][2]."
+    )
+    assert [c["id"] for c in out["citations"]] == [APPLE_PASSAGE.context_id, "ctx-income"]
+    assert out["warnings"] == []
+
+
+# --- step 5: pruning ---
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Net sales were $999 billion [E1].",
+        "In Q3, net sales were $383.3 billion [E1].",
+        "Net sales were reported on March 15, 2024 [E1].",
+    ],
+    ids=["number", "label_q3", "date"],
+)
+def test_only_unsupported_segment_is_not_found(text: str) -> None:
+    """Nothing supported is left, so the reply is not_found (numeric_trap_passed)."""
+    out = run(text)
+    assert out["outcome"] == "not_found"
+    assert out["answer"] == messages.NOT_FOUND
+    assert out["citations"] == []
+    assert set(out["warnings"]) == {messages.W_UNVERIFIED, messages.W_PRUNED}
+
+
+def test_number_only_in_question_premise_is_not_found() -> None:
+    """A figure from the question is no support (question_premise_accepted)."""
+    out = run("Apple's net sales were $900 billion [E1].", question="Were net sales $900 billion?")
+    assert out["outcome"] == "not_found"
+    assert out["answer"] == messages.NOT_FOUND
+
+
+def test_supported_and_unsupported_segment_keeps_the_supported_one() -> None:
+    """The unsupported segment is pruned with PRUNED (whole_answer_dropped)."""
+    out = run(f"{SALES} [E1]. Net sales were $999 billion [E1].")
+    assert out == {
+        "answer": f"{SALES} [1].",
+        "outcome": "answered",
+        "citations": [apple_citation()],
+        "chart": None,
+        "route": [],
+        "warnings": [messages.W_PRUNED],
+    }
+
+
+def test_uncited_segment_with_supported_number_is_pruned() -> None:
+    """Support must come from the segment's own citation (draft_wide_label_reading)."""
+    out = run("Apple's total net sales were $383.3 billion [E1]. That was $383.3 billion.")
+    assert out["outcome"] == "answered"
+    assert out["answer"] == "Apple's total net sales were $383.3 billion [1]."
+    assert out["warnings"] == [messages.W_PRUNED]
+
+
+def test_segment_is_checked_against_its_own_labels_only() -> None:
+    """A figure that only another cited label holds is pruned (shared_label_support)."""
+    out = run(f"{INCOME} [E2]. Net sales were $97.0 billion [E1].", labels_two())
+    assert out["answer"] == f"{INCOME} [1]."
+    assert [c["id"] for c in out["citations"]] == ["ctx-income"]
+    assert out["warnings"] == [messages.W_PRUNED]
+
+
+def test_uncited_segment_without_digits_is_kept() -> None:
+    """A digit-free uncited segment stays and nothing is pruned (uncited_always_pruned)."""
+    out = run(f"{SALES} [E1]. Apple is a technology company.")
+    assert out["answer"] == f"{SALES} [1]. Apple is a technology company."
+    assert out["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ["It was filed in the 10-K.", "That was in 2023."],
+    ids=["exempt_token_pruned", "question_year_pruned"],
+)
+def test_uncited_segment_with_only_exempt_or_question_tokens_is_kept(tail: str) -> None:
+    """An uncited segment is checked against no evidence: exempt tokens and question years pass."""
+    out = run(f"{SALES} [E1]. {tail}")
+    assert out["answer"] == f"{SALES} [1]. {tail}"
+    assert out["warnings"] == []
+
+
+def test_no_citation_left_after_pruning_is_not_found() -> None:
+    """Kept text with no citation is not_found, UNVERIFIED and PRUNED (second_pass_skipped)."""
+    out = run("Net sales were $999 billion [E1]. Apple is a technology company.")
+    assert out["outcome"] == "not_found"
+    assert out["answer"] == messages.NOT_FOUND
+    assert set(out["warnings"]) == {messages.W_UNVERIFIED, messages.W_PRUNED}
+
+
+# --- step 6: renumbering and windows ---
+
+
+def test_markers_are_renumbered_by_first_appearance() -> None:
+    """[E2] first becomes [1]; a repeated label reuses its number (no_renumber)."""
+    text = f"{INCOME} [E2]. {SALES} [E1]. {INCOME} again [E2]."
+    out = run(text, labels_two())
+    assert out["answer"] == f"{INCOME} [1]. {SALES} [2]. {INCOME} again [1]."
+    assert [c["id"] for c in out["citations"]] == ["ctx-income", APPLE_PASSAGE.context_id]
+
+
+def test_long_evidence_window_holds_figure_near_the_end() -> None:
+    """The window is at most 500 characters and holds the late figure (window_from_start)."""
+    text = f"{PAD * 2}Total net sales were {FIGURE} in 2023."
+    out = run("$383.3 billion in 2023 [E1]", labels_long(text))
+    window = out["citations"][0]["text"]
+    assert len(window) <= 500
+    assert FIGURE in window
+    assert window in text
+
+
+def test_window_is_centred_on_the_figure() -> None:
+    """A mid-text figure sits near the middle of its window (window_not_centred)."""
+    text = f"{PAD}Total net sales were {FIGURE} in 2023.{PAD}"
+    out = run("$383.3 billion in 2023 [E1]", labels_long(text))
+    window = out["citations"][0]["text"]
+    assert len(window) == 500
+    assert 200 <= window.index(FIGURE) <= 300
+
+
+def test_window_follows_a_year_when_the_segment_has_no_figure() -> None:
+    """A year found verbatim positions the window (year_position_ignored)."""
+    text = f"{PAD}Reported in fiscal 2023 results.{PAD}"
+    out = run("Results for 2023 [E1].", labels_long(text))
+    assert "2023" in out["citations"][0]["text"]
+
+
+def test_window_starts_at_the_beginning_when_nothing_is_found() -> None:
+    """No figure, date or label gives the first 500 characters (window_position_invented)."""
+    text = f"Opening words. {PAD}{PAD}"
+    out = run("Apple reported sales [E1].", labels_long(text))
+    assert out["citations"][0]["text"] == text[:500]
+
+
+def test_check_returns_new_objects_and_leaves_inputs_alone() -> None:
+    """The draft and labels are not mutated (input_mutated)."""
+    labels = labels_apple()
+    draft = answered(f"{SALES} [E1][E9].")
+    before = (dict(draft), {k: dict(v) for k, v in labels.items()})
+    guard_out.check(draft, labels, QUESTION)
+    assert (draft, labels) == before
+
+
+# --- seal ---
+
+
+def test_seal_answered_without_citation_becomes_not_found() -> None:
+    """An answer with no citation is replaced (seal_trusts_outcome)."""
+    sealed = guard_out.seal(result("answered", citations=[]))
+    assert sealed["outcome"] == "not_found"
+    assert sealed["answer"] == messages.NOT_FOUND
+
+
+def test_seal_keeps_answered_with_citation() -> None:
+    """A cited answer passes unchanged, as a new dict (seal_returns_same_object)."""
+    original = result("answered", citations=[apple_citation()], warnings=["PRUNED"])
+    sealed = guard_out.seal(original)
+    assert sealed == original
+    assert sealed is not original
+
+
+@pytest.mark.parametrize("outcome", ["refused", "not_found", "clarify"])
+def test_seal_clears_citations_and_chart_unless_answered(outcome: str) -> None:
+    """Only an answered reply carries citations and a chart (refused_keeps_citations)."""
+    chart = {"chart_type": "table", "title": "t", "x_field": None, "y_fields": [], "data": []}
+    original = result(outcome, citations=[apple_citation()], chart=chart)
+    sealed = guard_out.seal(original)
+    assert sealed["outcome"] == outcome
+    assert sealed["answer"] == "text"
+    assert sealed["citations"] == []
+    assert sealed["chart"] is None
+    assert original["citations"] == [apple_citation()]
+    assert original["chart"] is chart
+
+
+def test_seal_removes_duplicate_warnings_in_first_seen_order() -> None:
+    """Warnings are de-duplicated and keep their order (warnings_sorted_or_repeated)."""
+    original = result(
+        "answered",
+        citations=[apple_citation()],
+        warnings=["UNVERIFIED", "PRUNED", "UNVERIFIED", "PRUNED", "DATES_IGNORED"],
+    )
+    sealed = guard_out.seal(original)
+    assert sealed["warnings"] == ["UNVERIFIED", "PRUNED", "DATES_IGNORED"]
+    assert original["warnings"].count("PRUNED") == 2

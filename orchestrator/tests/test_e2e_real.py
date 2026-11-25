@@ -1,0 +1,62 @@
+"""The three flows answered over the real Qdrant, PostgreSQL and models, with a scripted LLM."""
+
+import csv
+import time
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from orchestrator import graph
+from orchestrator.api_contract import AskRequest
+from orchestrator.tests.conftest import CANNED, draft_json
+
+pytestmark = pytest.mark.needs_data
+
+ROOT = Path(__file__).resolve().parents[2]
+DEADLINE_S = 120
+RAG_DRAFT = draft_json("Apple reported its total net sales for the year [E1].")
+
+
+def _csv_rows(name: str) -> list[dict[str, str]]:
+    with (ROOT / "data" / name).open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _ask(graphs, stub_llm, flow, replies):
+    stub_llm(replies)
+    request = AskRequest(question=flow.question)
+    return graph.answer(graphs, request, time.monotonic() + DEADLINE_S)
+
+
+def test_rag_cites_real_apple_passages(memory_graphs, stub_llm):
+    """The rag answer cites context ids that exist in the cleaned dataset under AAPL."""
+    flow = CANNED["rag"]
+    response = _ask(memory_graphs, stub_llm, flow, [flow.replies[0], RAG_DRAFT])
+    frame = pd.read_parquet(ROOT / "data/processed/cleaned_10k_reports.parquet")
+    known = set(frame.loc[frame["ticker"] == "AAPL", "context_id"])
+    assert response.outcome == "answered"
+    assert response.citations
+    assert {c.id for c in response.citations} <= known
+
+
+def test_sql_cites_real_apple_vendors(memory_graphs, stub_llm):
+    """The sql answer starts with the header citation and cites vendors present in vendors.csv."""
+    flow = CANNED["sql"]
+    response = _ask(memory_graphs, stub_llm, flow, list(flow.replies))
+    ids = [c.id for c in response.citations]
+    vendors = {row["vendor_id"] for row in _csv_rows("vendors.csv")}
+    assert response.outcome == "answered"
+    assert ids[:1] == ["late_payments:AAPL:header"]
+    assert {i.rsplit(":", 1)[1] for i in ids[1:]} <= vendors
+
+
+def test_anomaly_cites_real_tesla_transactions(memory_graphs, stub_llm):
+    """The anomaly answer cites transaction ids that exist in transactions.csv for TSLA."""
+    flow = CANNED["anomaly"]
+    response = _ask(memory_graphs, stub_llm, flow, list(flow.replies))
+    tesla = {r["company_id"] for r in _csv_rows("companies.csv") if r["ticker"] == "TSLA"}
+    owner = {r["txn_id"]: r["company_id"] for r in _csv_rows("transactions.csv")}
+    assert response.outcome == "answered"
+    assert response.citations
+    assert all(owner.get(c.id) in tesla for c in response.citations)

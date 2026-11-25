@@ -1,0 +1,359 @@
+"""Behaviour of number, date and label extraction and of grounding a sentence in evidence."""
+
+import datetime
+from decimal import Decimal
+
+import pytest
+
+from orchestrator import numbers
+
+D = Decimal
+MILLION = D(10) ** 6
+
+
+def _one(text: str) -> numbers.Number:
+    found = numbers.extract(text).numbers
+    assert len(found) == 1, found
+    return found[0]
+
+
+# --- extract: fields of a Number -------------------------------------------------
+
+FIELD_CASES = [
+    ("$383.3 billion", "$383.3 billion", D("383.3"), D(10) ** 9, True, 1, 4, ""),
+    ("15,068", "15,068", D(15068), D(1), False, 0, 5, ""),
+    ("36%", "36%", D(36), D(1), False, 0, 2, "%"),
+    ("3M", "3M", D(3), MILLION, True, 0, 1, ""),
+    ("20x", "20x", D(20), D(1), False, 0, 1, "x"),
+    ("(5)", "(5)", D(5), D(1), False, 0, 1, ""),
+    ("-7", "7", D(7), D(1), False, 0, 1, ""),
+    (".5", ".5", D("0.5"), D(1), False, 1, 1, ""),
+    ("$ 12", "$ 12", D(12), D(1), False, 0, 2, ""),
+]
+
+
+@pytest.mark.parametrize(
+    "text,raw,value,scale,explicit,decimals,sig,unit",
+    FIELD_CASES,
+    ids=[
+        "currency_word_scale",
+        "thousands_commas_dropped",
+        "percent_unit",
+        "glued_M_suffix",
+        "x_unit_not_scale",
+        "parentheses_in_raw",
+        "sign_ignored",
+        "leading_dot_decimal",
+        "currency_with_space",
+    ],
+)
+def test_number_fields(text, raw, value, scale, explicit, decimals, sig, unit):
+    """A single number carries the raw text, absolute value, scale, precision and unit."""
+    n = _one(text)
+    assert (n.raw, n.value, n.scale, n.explicit_scale) == (raw, value, scale, explicit)
+    assert (n.decimals, n.sig_digits, n.unit) == (decimals, sig, unit)
+
+
+@pytest.mark.parametrize(
+    "text,sig",
+    [
+        ("20", 1),
+        ("100", 1),
+        ("0.4", 1),
+        ("0.97", 2),
+        ("1.0", 2),
+        ("15,068", 5),
+    ],
+    ids=[
+        "trailing_zero_kept",
+        "trailing_zeros_kept",
+        "leading_zero_counted",
+        "leading_zero_dropped",
+        "trailing_zero_after_dot_dropped",
+        "commas_counted",
+    ],
+)
+def test_sig_digits(text, sig):
+    """Significant digits drop leading zeros, and trailing zeros only without a decimal point."""
+    assert _one(text).sig_digits == sig
+
+
+@pytest.mark.parametrize(
+    "text,scale,unit",
+    [
+        ("5 thousand", D(10) ** 3, ""),
+        ("5 thousands", D(10) ** 3, ""),
+        ("5 million", MILLION, ""),
+        ("5 billion", D(10) ** 9, ""),
+        ("5 trillion", D(10) ** 12, ""),
+        ("5bn", D(10) ** 9, ""),
+        ("5 bn", D(10) ** 9, ""),
+        ("5mm", MILLION, ""),
+        ("5K", D(10) ** 3, ""),
+        ("5k", D(10) ** 3, ""),
+        ("5M", MILLION, ""),
+        ("5B", D(10) ** 9, ""),
+        ("5 percent", D(1), "%"),
+        ("5 per cent", D(1), "%"),
+    ],
+)
+def test_scale_words_and_suffixes(text, scale, unit):
+    """Scale words and suffixes set the multiplier or the unit of the number."""
+    n = _one(text)
+    assert (n.value, n.scale, n.unit) == (D(5), scale, unit)
+
+
+def test_spaced_single_letter_is_not_a_scale():
+    """A single letter after a space is not a scale suffix."""
+    n = _one("383 B")
+    assert (n.value, n.scale, n.explicit_scale) == (D(383), D(1), False)
+
+
+@pytest.mark.parametrize("text", ["2023a", "3D", "1990s", "10b5"])
+def test_number_followed_by_word_char_is_not_a_number(text):
+    """A digit run glued to letters is not a number."""
+    assert numbers.extract(text).numbers == ()
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("1899", False),
+        ("1900", True),
+        ("2099", True),
+        ("2100", False),
+        ("2,023", False),
+        ("2023.0", False),
+        ("$2023", False),
+        ("2023%", False),
+        ("2023 million", False),
+    ],
+)
+def test_is_year_bounds(text, expected):
+    """Only a bare four-digit number from 1900 to 2099 is a year."""
+    assert _one(text).is_year is expected
+
+
+def test_labels_are_not_numbers():
+    """Quarter, fiscal-year and hyphenated tokens are labels."""
+    toks = numbers.extract("Q3 FY2023 COVID-19")
+    assert toks.numbers == ()
+    assert toks.labels == ("Q3", "FY2023", "COVID-19")
+
+
+def test_labels_strip_punctuation():
+    """Surrounding punctuation is stripped from a label."""
+    assert numbers.extract('("Q3,") ').labels == ("Q3",)
+
+
+def test_exempt_tokens_produce_nothing():
+    """Form names, item, note and rule references yield no numbers, dates or labels."""
+    toks = numbers.extract("See 10-k, 10-Q, 8-K, item 7A, Item 1A, Note 12 and Rule 10b5-1.")
+    assert (toks.numbers, toks.dates, toks.labels) == ((), (), ())
+
+
+def test_citation_markers_produce_nothing_and_keep_positions():
+    """A citation marker is ignored and later positions stay those of the input."""
+    text = "[E1] sold 5"
+    toks = numbers.extract(text)
+    assert (toks.labels, len(toks.numbers)) == ((), 1)
+    assert toks.numbers[0].start == text.index("5")
+
+
+def test_start_points_at_token_in_input():
+    """Each number starts where its raw text sits in the input."""
+    text = "[E2] Sales rose to $1,200 from 3M and (5) or 36%."
+    found = numbers.extract(text).numbers
+    assert [n.raw for n in found] == ["$1,200", "3M", "(5)", "36%"]
+    for n in found:
+        assert text[n.start : n.start + len(n.raw)] == n.raw
+
+
+# --- extract: dates ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,raw,day",
+    [
+        ("on 2023-03-15 it", "2023-03-15", datetime.date(2023, 3, 15)),
+        ("on March 15, 2023 it", "March 15, 2023", datetime.date(2023, 3, 15)),
+        ("on Mar 15 2023 it", "Mar 15 2023", datetime.date(2023, 3, 15)),
+        ("on Mar. 15, 2023 it", "Mar. 15, 2023", datetime.date(2023, 3, 15)),
+        ("on 15 March 2023 it", "15 March 2023", datetime.date(2023, 3, 15)),
+        ("on Sept 5 2023 it", "Sept 5 2023", datetime.date(2023, 9, 5)),
+        ("on MARCH 15, 2023 it", "MARCH 15, 2023", datetime.date(2023, 3, 15)),
+    ],
+    ids=["iso", "long_month", "abbrev_no_comma", "abbrev_dot", "day_first", "sept", "uppercase"],
+)
+def test_date_forms(text, raw, day):
+    """Each supported date form becomes one DateToken and leaves no numbers behind."""
+    toks = numbers.extract(text)
+    assert [(d.raw, d.value, d.start) for d in toks.dates] == [(raw, day, text.index(raw))]
+    assert toks.numbers == ()
+
+
+@pytest.mark.parametrize("text", ["2023-13-45", "February 30, 2023"])
+def test_invalid_date_is_not_a_date_token(text):
+    """A string that is not a real calendar date gives no DateToken."""
+    assert numbers.extract(text).dates == ()
+
+
+# --- declared_scale ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("($ in millions)", MILLION),
+        ("(in millions, except per share data)", MILLION),
+        ("dollars in thousands", D(10) ** 3),
+        ("Amounts IN BILLIONS", D(10) ** 9),
+        ("Revenue 15,068", None),
+        ("born in millionaire row", None),
+    ],
+)
+def test_declared_scale(text, expected):
+    """A table caption sets the declared scale; without one it is None."""
+    assert numbers.declared_scale(text) == expected
+
+
+# --- matches ----------------------------------------------------------------------
+
+
+def test_matches_declared_scale_applies_to_unscaled_cell():
+    """An unscaled table cell is read in the declared scale only when one is given."""
+    n, m = _one("$15.1 billion"), _one("15,068")
+    assert numbers.matches(n, m, MILLION) is True
+    assert numbers.matches(n, m, None) is False
+
+
+def test_matches_explicit_scale_ignores_declared():
+    """A cell with its own scale word is never also multiplied by the declared scale."""
+    assert numbers.matches(_one("12 million"), _one("12 thousand"), MILLION) is False
+
+
+@pytest.mark.parametrize(
+    "a,b,expected",
+    [
+        ("14.2x", "14.20x", True),
+        ("14.2x", "14.3x", False),
+        ("20x", "20", False),
+        ("20", "20x", False),
+    ],
+    ids=["equal_value", "different_value", "x_vs_plain", "plain_vs_x"],
+)
+def test_matches_x_unit(a, b, expected):
+    """A multiple only matches a multiple of exactly the same value."""
+    assert numbers.matches(_one(a), _one(b), None) is expected
+
+
+def test_matches_percent_vs_plain_not_compared():
+    """A percent matches a plain table cell of the same value."""
+    assert numbers.matches(_one("36%"), _one("36"), None) is True
+
+
+# --- unsupported: accepted pairs --------------------------------------------------
+
+ACCEPT = [
+    ("INV-2023-0042", "invoice_number=INV-2023-0042", "", "carves_number_out_of_hyphen_label"),
+    ("2022-2023", "fiscal 2022-2023 results", "", "hyphen_range_needs_verbatim_label"),
+    ("$383.3 billion", "$383,285 million", "", "rounded_scale_conversion_missing"),
+    ("$15.1 billion", "Revenue ($ in millions) | 15,068 |", "", "ignores_declared_scale"),
+    ("36%", "| 36 | %", "", "compares_percent_unit_against_plain_cell"),
+    ("0.97", "0.973", "", "ignores_decimals_tolerance"),
+    ("March 15, 2023", "2023-03-15", "", "compares_date_text_not_value"),
+    ("$2 billion", "2,000 million", "", "exact_scale_equality_missing"),
+    ("14.2x", "14.2x", "", "rejects_equal_multiple"),
+    ("(5)", "5", "", "keeps_parentheses_in_value"),
+    ("3M", "3M Company reported", "", "no_verbatim_fallback"),
+    ("2023", "no figures here", "In 2023 it grew", "question_cannot_support_year"),
+    ("FY2023", "no figures here", "FY2023 outlook", "question_cannot_support_label"),
+    ("Item 7A", "", "", "treats_item_as_number"),
+    ("10-K", "", "", "treats_form_name_as_number"),
+    ("Note 12", "", "", "treats_note_as_number"),
+    ("Rule 10b5-1", "", "", "treats_rule_as_number"),
+    ("[E1]", "", "", "treats_citation_marker_as_number"),
+]
+
+
+@pytest.mark.parametrize(
+    "token,evidence,question",
+    [(t, e, q) for t, e, q, _ in ACCEPT],
+    ids=[i for *_, i in ACCEPT],
+)
+def test_supported_token_is_not_reported(token, evidence, question):
+    """A token backed only by the evidence the rule names is supported."""
+    evidence_texts = [evidence] if evidence else []
+    assert numbers.unsupported(f"It was {token}", evidence_texts, question) == []
+
+
+# --- unsupported: rejected pairs --------------------------------------------------
+
+REJECT = [
+    ("$12 million", ["12 months"], "", "applies_scale_to_evidence_cell"),
+    ("36.5%", ["36"], "", "ignores_decimals"),
+    ("$0.4 trillion", ["$383,285 million"], "", "ignores_sig_digit_exact_rule"),
+    ("$999 billion", ["$383,285 million"], "", "accepts_any_scaled_value"),
+    ("$2 billion", ["$2,100 million"], "", "ignores_sig_digit_rule"),
+    (
+        "12 million",
+        ["(in millions) it sold 12 thousand units"],
+        "",
+        "uses_declared_scale_on_explicit",
+    ),
+    ("383B", ["Revenue was 5"], "", "accepts_B_suffix_without_evidence"),
+    ("12bn", ["Revenue was 5"], "", "accepts_bn_suffix_without_evidence"),
+    ("20x", ["20"], "", "ignores_x_unit"),
+    ("20x", [], "", "accepts_multiple_without_evidence"),
+    ("$900 billion", ["Apple sold units"], "Is $900 billion likely", "question_supports_number"),
+    ("383B", ["Apple sold units"], "Is 383B likely", "question_supports_suffix_number"),
+    ("Q3", ["Apple sold units"], "Which quarter", "label_needs_no_support"),
+    ("3M", ["Apple"], "", "verbatim_fallback_without_substring"),
+    ("March 15, 2023", ["Apple"], "On March 15, 2023", "question_supports_date"),
+    ("4", ["late_amount=48210.75"], "", "verbatim_fallback_matches_inside_a_number"),
+    ("36", ["1360 stores"], "", "verbatim_fallback_matches_digit_run"),
+    ("Q3", ["Q34 outlook"], "", "label_matches_inside_a_longer_token"),
+]
+
+
+@pytest.mark.parametrize(
+    "token,evidence,question",
+    [(t, e, q) for t, e, q, _ in REJECT],
+    ids=[i for *_, i in REJECT],
+)
+def test_unsupported_token_is_reported(token, evidence, question):
+    """A token the evidence does not back is returned as written."""
+    assert numbers.unsupported(f"It was {token}", evidence, question) == [token]
+
+
+# --- unsupported: years, labels, order --------------------------------------------
+
+
+def test_year_supported_by_iso_date_in_evidence():
+    """The four digits of a year inside an ISO date in evidence support the year."""
+    assert numbers.unsupported("In 2023", ["Period ended 2023-12-31"], "") == []
+
+
+def test_year_needs_digit_boundaries():
+    """A year inside a longer digit run is not supported."""
+    assert numbers.unsupported("In 2023", ["code 120234"], "") == ["2023"]
+
+
+def test_year_in_evidence_counts_as_number():
+    """A non-year number can be matched by a year-shaped number in evidence."""
+    assert numbers.unsupported("It was 2,023", ["Units 2023"], "") == []
+
+
+def test_label_supported_case_insensitively_by_evidence():
+    """A label is supported when it is a casefolded substring of the evidence."""
+    assert numbers.unsupported("In Q3", ["q3 results were strong"], "") == []
+
+
+def test_unsupported_returns_tokens_in_text_order():
+    """Several unsupported tokens come back in the order of the sentence."""
+    assert numbers.unsupported("Sold 7 and 9 units in Q3", ["nothing"], "") == ["7", "9", "Q3"]
+
+
+def test_unsupported_date_matches_by_date_value():
+    """A date in another written form but the same day is supported."""
+    assert numbers.unsupported("On 15 March 2023", ["Filed Mar 15, 2023"], "") == []
