@@ -319,3 +319,221 @@ def test_import_pins_offline_and_tracing_off(import_report: Callable[[], dict[st
     assert report["HF_HUB_OFFLINE"] == "1"
     assert [report[name] for name in TRACING_NAMES] == ["false"] * 4
     assert report["httpx"] == logging.WARNING
+
+
+MAX_BODY = 16 * 1024
+TOO_LARGE = {"detail": "Request body too large"}
+JSON_HEADERS = {"Content-Type": "application/json"}
+UI_ORIGIN = "http://localhost:5173"
+CHUNK_BYTES = 1024
+
+
+def padded_body(size: int) -> bytes:
+    """A valid /ask body of exactly `size` bytes (the question strips to "ok")."""
+    head, tail = b'{"question": "ok', b'"}'
+    return head + b" " * (size - len(head) - len(tail)) + tail
+
+
+def two_chunks(body: bytes) -> Iterator[bytes]:
+    half = len(body) // 2
+    yield body[:half]
+    yield body[half:]
+
+
+def post_padded(client: TestClient, size: int, **kwargs: Any) -> Any:
+    headers = {**JSON_HEADERS, **kwargs.pop("headers", {})}
+    return client.post("/ask", content=padded_body(size), headers=headers, **kwargs)
+
+
+def assert_too_large(reply: Any) -> None:
+    assert reply.status_code == 413
+    assert reply.json() == TOO_LARGE
+    assert reply.headers["content-type"] == "application/json"
+
+
+def test_body_over_the_cap_is_413_by_content_length(
+    app_client: TestClient, answer: Recorder
+) -> None:
+    """Fails an app that has no body cap or words the 413 differently."""
+    assert_too_large(post_padded(app_client, MAX_BODY + 1))
+    assert answer.calls == []
+
+
+def test_body_at_the_cap_is_accepted(app_client: TestClient, answer: Recorder) -> None:
+    """Fails an app whose cap is off by one and rejects exactly 16 KiB."""
+    assert post_padded(app_client, MAX_BODY).status_code == 200
+    assert len(answer.calls) == 1
+
+
+def test_chunked_body_over_the_cap_is_413(app_client: TestClient, answer: Recorder) -> None:
+    """Fails an app that checks only Content-Length and lets a chunked body through."""
+    body = padded_body(MAX_BODY + 1)
+    reply = app_client.post("/ask", content=two_chunks(body), headers=JSON_HEADERS)
+    assert "content-length" not in reply.request.headers
+    assert_too_large(reply)
+    assert answer.calls == []
+
+
+def test_chunked_body_at_the_cap_is_accepted(app_client: TestClient, answer: Recorder) -> None:
+    """Fails an app that counts chunked bytes wrongly and rejects exactly 16 KiB."""
+    body = padded_body(MAX_BODY)
+    reply = app_client.post("/ask", content=two_chunks(body), headers=JSON_HEADERS)
+    assert "content-length" not in reply.request.headers
+    assert reply.status_code == 200
+    assert len(answer.calls) == 1
+
+
+def raw_scope(headers: list[tuple[bytes, bytes]]) -> dict[str, Any]:
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/ask",
+        "raw_path": b"/ask",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"127.0.0.1"), (b"content-type", b"application/json"), *headers],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 80),
+    }
+
+
+def run_raw(headers: list[tuple[bytes, bytes]], max_calls: int) -> tuple[int | None, int]:
+    """Run one raw request whose body is 1 KiB chunks; returns (status, receive calls)."""
+    app = create_app(checkpointer=InMemorySaver(), warm_up=False)
+    calls = 0
+    status: int | None = None
+
+    async def receive() -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return {
+            "type": "http.request",
+            "body": b"x" * CHUNK_BYTES,
+            "more_body": calls <= max_calls,
+        }
+
+    async def send(message: dict[str, Any]) -> None:
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+
+    asyncio.run(app(raw_scope(headers), receive, send))
+    return status, calls
+
+
+def test_chunked_body_is_not_read_past_the_cap() -> None:
+    """Fails an app that reads the whole chunked body before answering 413."""
+    status, calls = run_raw([(b"transfer-encoding", b"chunked")], max_calls=1000)
+    assert status == 413
+    assert calls == MAX_BODY // CHUNK_BYTES + 1
+
+
+def test_declared_oversize_length_never_reads_the_body() -> None:
+    """Fails an app that reads the body before checking the declared Content-Length."""
+    status, calls = run_raw([(b"content-length", b"1000000000")], max_calls=1000)
+    assert status == 413
+    assert calls == 0
+
+
+def test_foreign_host_beats_the_body_cap(answer: Recorder) -> None:
+    """Fails an app that runs the body cap before the Host check."""
+    with client_for("http://evil.example") as client:
+        assert post_padded(client, MAX_BODY + 1).status_code == 400
+
+
+def test_413_carries_the_cors_header_for_the_ui_origin(
+    app_client: TestClient, answer: Recorder
+) -> None:
+    """Fails an app whose body cap sits outside the CORS layer so the UI cannot read the 413."""
+    reply = post_padded(app_client, MAX_BODY + 1, headers={"Origin": UI_ORIGIN})
+    assert reply.status_code == 413
+    assert reply.headers["access-control-allow-origin"] == UI_ORIGIN
+
+
+def test_long_question_within_its_own_bound_is_accepted(
+    app_client: TestClient, answer: Recorder
+) -> None:
+    """Fails an app whose body cap is so low that a 2000-char question is rejected."""
+    question = "q" * 2000
+    assert app_client.post("/ask", json={"question": question}).status_code == 200
+    assert answer.calls[0][1].question == question
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"question": "\\ud800"}',
+        b'{"question": "ok", "mode": "\\ud800"}',
+        b'{"question": "ok", "thread_id": "\\ud800"}',
+    ],
+    ids=["question", "mode", "thread_id"],
+)
+def test_lone_surrogate_is_422_not_500(
+    raw: bytes, caplog: pytest.LogCaptureFixture, app_client: TestClient, answer: Recorder
+) -> None:
+    """Fails an app that crashes (500, traceback) when it encodes an error holding a surrogate."""
+    with caplog.at_level(logging.DEBUG):
+        reply = app_client.post("/ask", content=raw, headers=JSON_HEADERS)
+    assert reply.status_code == 422
+    assert reply.headers["content-type"] == "application/json"
+    detail = reply.json()["detail"]
+    assert isinstance(detail, list) and detail
+    assert answer.calls == []
+    assert all(r.exc_info is None and r.levelno < logging.ERROR for r in caplog.records)
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw", "marker"),
+    [
+        (json.dumps({"question": "q" * 2001}).encode(), "q" * 50),
+        (json.dumps({"question": "q" * 15000 + "ECHO-MARK"}).encode(), "ECHO-MARK"),
+        (json.dumps({"question": "ok", "mode": "remote"}).encode(), "remote"),
+        (b"not json", "not json"),
+    ],
+    ids=["2001-chars", "15000-chars", "mode-remote", "not-json"],
+)
+def test_422_never_echoes_input_or_ctx(
+    raw: bytes, marker: str, app_client: TestClient, answer: Recorder
+) -> None:
+    """Fails an app that returns the rejected input or the error context in the 422."""
+    reply = app_client.post("/ask", content=raw, headers=JSON_HEADERS)
+    assert reply.status_code == 422
+    detail = reply.json()["detail"]
+    assert detail
+    for item in detail:
+        assert {"type", "loc", "msg"} <= item.keys()
+        assert "input" not in item and "ctx" not in item
+    assert marker not in reply.text
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            {},
+            [{"type": "missing", "loc": ["body", "question"], "msg": "Field required"}],
+        ),
+        (
+            {"question": "ok", "thread_id": "a$b"},
+            [
+                {
+                    "type": "string_pattern_mismatch",
+                    "loc": ["body", "thread_id"],
+                    "msg": "String should match pattern '^[A-Za-z0-9_-]{0,64}$'",
+                }
+            ],
+        ),
+    ],
+    ids=["missing", "thread-symbol"],
+)
+def test_422_detail_is_the_error_list_without_input_and_ctx(
+    body: dict[str, Any], expected: list[dict[str, Any]], app_client: TestClient
+) -> None:
+    """Fails an app that drops type, loc or msg, or keeps input or ctx, in the 422 list."""
+    reply = app_client.post("/ask", json=body)
+    assert reply.status_code == 422
+    assert reply.json() == {"detail": expected}

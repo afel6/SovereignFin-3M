@@ -27,13 +27,17 @@ from pathlib import Path  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
 import psycopg  # noqa: E402
-from fastapi import FastAPI  # noqa: E402
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse, Response  # noqa: E402
 from langgraph.checkpoint.base import BaseCheckpointSaver  # noqa: E402
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
 from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
 from psycopg.conninfo import conninfo_to_dict  # noqa: E402
 from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
+from starlette.types import ASGIApp, Message, Receive, Scope, Send  # noqa: E402
 
 from database.queries import QueryError  # noqa: E402
 from orchestrator import graph, llm, safety  # noqa: E402
@@ -65,11 +69,22 @@ WARM_UP_QUERY = "warm up"
 HEALTH_QUERY = "health"
 MS_PER_SECOND = 1000
 REDACTED_LOGGERS = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+# Secrets the server never uses; it drops them from its environment once the log filter has them.
+UNUSED_SECRET_NAMES = (
+    "DATABASE_URL_OWNER",
+    "DATABASE_URL_ADMIN",
+    "POSTGRES_PASSWORD",
+    "SF_OWNER_PASSWORD",
+)
+ASK_PATH = "/ask"
+MAX_BODY_BYTES = 16 * 1024
+ECHOED_ERROR_KEYS = ("input", "ctx")
 
 LLM_UNAVAILABLE = "LLM unavailable"
 QDRANT_UNAVAILABLE = "Qdrant unavailable"
 POSTGRES_UNAVAILABLE = "Postgres unavailable"
 INTERNAL_ERROR = "Internal error"
+BODY_TOO_LARGE = "Request body too large"
 NOT_LOOPBACK = "{key} must point to 127.0.0.1"
 CHECKPOINT_FOLDER_FAILED = "The checkpoint folder data/checkpoints cannot be created ({error})."
 CHECKPOINT_FILE_FAILED = (
@@ -172,18 +187,26 @@ def _install_redaction() -> Callable[[], None]:
     return remove
 
 
+def _hide_unused_secrets() -> Callable[[], None]:
+    """Remove UNUSED_SECRET_NAMES from the environment; the result puts them back."""
+    hidden = {name: os.environ.pop(name) for name in UNUSED_SECRET_NAMES if name in os.environ}
+    return lambda: os.environ.update(hidden)
+
+
 @asynccontextmanager
 async def _run_lifespan(
     app: FastAPI, checkpointer: BaseCheckpointSaver | None, warm_up: bool
 ) -> AsyncIterator[None]:
     with ExitStack() as stack:
         stack.callback(_install_redaction())
+        stack.callback(_hide_unused_secrets())
         _check_loopback()
         saver = checkpointer
         if saver is None:
             conn = _open_checkpoint_db()
             stack.callback(conn.close)
-            saver = SqliteSaver(conn)
+            # Only langgraph's own safe types are revived, never a class a checkpoint names.
+            saver = SqliteSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=None))
         app.state.graphs = graph.build_graphs(saver)
         pool = ThreadPoolExecutor(max_workers=ASK_WORKERS, thread_name_prefix="ask")
         app.state.pool = pool
@@ -247,6 +270,8 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
             yield
 
     app = FastAPI(title="SovereignFin-3M API", version="0.1.0", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, _invalid_body)
+    app.add_middleware(_AskBodyLimit)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=ALLOWED_ORIGINS,
@@ -257,7 +282,7 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
     @app.post(
-        "/ask",
+        ASK_PATH,
         response_model=AskResponse,
         responses={500: {"model": ErrorDetail}, 503: {"model": ErrorDetail}},
     )
@@ -273,6 +298,66 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
         return HealthResponse(status="ok" if up else "degraded", components=components)
 
     return app
+
+
+async def _invalid_body(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's 422 error list without the input and context it would echo."""
+    detail = [{k: v for k, v in e.items() if k not in ECHOED_ERROR_KEYS} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
+
+
+class _AskBodyLimit:
+    """Answer 413 to a POST /ask body over MAX_BODY_BYTES before the app reads any of it."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != ASK_PATH:
+            await self.app(scope, receive, send)
+            return
+        messages = None if _declares_too_much(scope) else await _read_capped(receive)
+        if messages is None:
+            await _error_reply(413, BODY_TOO_LARGE)(scope, receive, send)
+            return
+        await self.app(scope, _replay(messages, receive), send)
+
+
+def _declares_too_much(scope: Scope) -> bool:
+    """True when a Content-Length header is over MAX_BODY_BYTES."""
+    for name, value in scope["headers"]:
+        digits = value.lstrip(b"0")
+        if name == b"content-length" and digits.isdigit():
+            if len(digits) > len(str(MAX_BODY_BYTES)) or int(digits) > MAX_BODY_BYTES:
+                return True
+    return False
+
+
+async def _read_capped(receive: Receive) -> list[Message] | None:
+    """The body messages in order, or None as soon as their bytes pass MAX_BODY_BYTES."""
+    messages: list[Message] = []
+    size = 0
+    while True:
+        message = await receive()
+        messages.append(message)
+        if message["type"] != "http.request":  # the client went away; the app sees that
+            return messages
+        size += len(message.get("body", b""))
+        if size > MAX_BODY_BYTES:
+            return None
+        if not message.get("more_body", False):
+            return messages
+
+
+def _replay(messages: list[Message], receive: Receive) -> Receive:
+    """A receive that gives the messages already read, then the client's own."""
+    pending = iter(messages)
+
+    async def replayed() -> Message:
+        message = next(pending, None)
+        return message if message is not None else await receive()
+
+    return replayed
 
 
 def _status(up: bool) -> str:

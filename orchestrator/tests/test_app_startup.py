@@ -9,7 +9,8 @@ import sqlite3
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +24,10 @@ import orchestrator.app
 import orchestrator.graph
 from orchestrator import __main__ as entry
 from orchestrator.app import StartupError, create_app
+from orchestrator.llm import StubLLM
 from orchestrator.safety import RedactSecretsFilter
 from orchestrator.tests.backend_fakes import SERVER_ENV_VARS, clear_env
-from orchestrator.tests.conftest import FakeEngines
+from orchestrator.tests.conftest import FakeEngines, plan_json
 from rag_engine.store import RetrievalError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +37,13 @@ LOOPBACK_URL = f"postgresql://u:{PASSWORD}@127.0.0.1:5432/x"
 FOREIGN_URL = f"postgresql://u:{PASSWORD}@db.example:5432/x"
 LOGGER_NAMES = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
 DATABASE_MESSAGE = "DATABASE_URL must point to 127.0.0.1"
+REAL_BUILD_GRAPHS = orchestrator.graph.build_graphs
+HIDDEN_NAMES = (
+    "DATABASE_URL_OWNER",
+    "DATABASE_URL_ADMIN",
+    "POSTGRES_PASSWORD",
+    "SF_OWNER_PASSWORD",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -348,3 +357,84 @@ def test_module_run_exits_1_with_one_stderr_line(monkeypatch: pytest.MonkeyPatch
     )
     assert done.returncode == 1
     assert done.stderr == DATABASE_MESSAGE + "\n"
+
+
+@dataclass
+class Marker:
+    value: int
+
+
+def test_lifespan_checkpoint_saver_does_not_revive_arbitrary_classes(built: list[Any]) -> None:
+    """Fails an app whose own saver serializer revives any class a tampered checkpoint names."""
+    with TestClient(create_app(warm_up=False), base_url="http://127.0.0.1"):
+        saver = built[0]
+        packed = saver.serde.dumps_typed({"x": Marker(3)})
+        restored = saver.serde.loads_typed(packed)
+    assert not isinstance(restored["x"], Marker)
+
+
+def test_clarify_then_follow_up_works_through_the_lifespan_saver(
+    monkeypatch: pytest.MonkeyPatch,
+    stub_llm: Callable[[list[str]], StubLLM],
+    fake_engines: FakeEngines,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Fails an app whose restricted saver blocks the state a clarify follow-up must restore."""
+    monkeypatch.setattr(orchestrator.graph, "build_graphs", REAL_BUILD_GRAPHS)
+    stub_llm(
+        [
+            plan_json(routes=["sql"], sql_query="vendor_payments"),
+            plan_json(routes=["sql"], companies=["Apple"], sql_query="vendor_payments"),
+        ]
+    )
+    thread = "t-serde"
+    with caplog.at_level(logging.DEBUG):
+        with TestClient(create_app(warm_up=False), base_url="http://127.0.0.1") as client:
+            first = client.post(
+                "/ask",
+                json={"question": "How much did the company pay vendors?", "thread_id": thread},
+            )
+            second = client.post("/ask", json={"question": "Apple", "thread_id": thread})
+    assert first.status_code == 200
+    assert first.json()["outcome"] == "clarify"
+    assert second.status_code == 200
+    assert second.json()["outcome"] == "answered"
+    name, args, _ = fake_engines.calls[0]
+    assert (name, args[0], args[1]["ticker"]) == ("run_named", "vendor_payments", "AAPL")
+    assert "Blocked deserialization" not in caplog.text
+
+
+def test_owner_and_admin_secrets_leave_the_environment_but_stay_redacted(
+    monkeypatch: pytest.MonkeyPatch, saved_logging: None
+) -> None:
+    """Fails an app that keeps owner or admin credentials in os.environ, or stops redacting them."""
+    values = {
+        "DATABASE_URL_OWNER": "postgresql://owner:"
+        + "own"
+        + "-pw-"
+        + "1" * 8
+        + "@127.0.0.1:5432/x",
+        "DATABASE_URL_ADMIN": "postgresql://admin:"
+        + "adm"
+        + "-pw-"
+        + "2" * 8
+        + "@127.0.0.1:5432/x",
+        "POSTGRES_PASSWORD": "pg" + "-pass-" + "3" * 8,
+        "SF_OWNER_PASSWORD": "sf" + "-owner-" + "4" * 8,
+    }
+    reader = "postgresql://reader:" + "rd" + "-pw-" + "5" * 8 + "@127.0.0.1:5432/x"
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("DATABASE_URL", reader)
+    app = create_app(checkpointer=InMemorySaver(), warm_up=False)
+    uvicorn.Config(app)
+    stream = io.StringIO()
+    logging.getLogger("uvicorn").handlers[0].setStream(stream)
+    with TestClient(app, base_url="http://127.0.0.1"):
+        assert [n for n in HIDDEN_NAMES if n in os.environ] == []
+        assert os.environ["DATABASE_URL"] == reader
+        logging.getLogger("uvicorn.error").error("values %s end", " ".join(values.values()))
+        text = stream.getvalue()
+    assert "values" in text
+    assert [v for v in values.values() if v in text] == []
+    assert {n: os.environ.get(n) for n in HIDDEN_NAMES} == values

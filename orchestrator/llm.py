@@ -38,10 +38,7 @@ DEFAULT_MODELS: dict[str, str] = {
     "strong": "nvidia/nemotron-3-ultra-550b-a55b",
 }
 NO_THINKING_MODELS = frozenset({"nvidia/nemotron-3-ultra-550b-a55b"})
-TIER_MODEL_VARIABLES: dict[str, str] = {
-    "fast": "SF_LLM_FAST_MODEL",
-    "strong": "SF_LLM_STRONG_MODEL",
-}
+TIER_MODEL_VARIABLES = {"fast": "SF_LLM_FAST_MODEL", "strong": "SF_LLM_STRONG_MODEL"}
 DEFAULT_MAX_TOKENS = 1024
 MAX_RESEND_TOKENS = 4096
 
@@ -353,12 +350,15 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
 
 
 def _build_client(endpoint: _Endpoint) -> httpx.Client:
-    """Build the HTTP client; a failure names the proxy/TLS variables, never their values."""
-    # A keyed plain-http request goes to loopback only, so it skips any configured proxy.
-    mounts = {"http://": None} if endpoint.key else None
+    """HTTP client that never uses a proxy for a loopback host; failures name variables only."""
+    try:
+        loopback = _is_loopback(httpx.URL(endpoint.url).host)
+    except httpx.InvalidURL:
+        raise _invalid_url(endpoint.url_variable) from None
+    mounts = {"http://": None, "https://": None} if loopback else None
     try:
         return httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S, mounts=mounts)
-    except Exception as error:  # ImportError (SOCKS), ValueError (proxy scheme), OSError (TLS)
+    except Exception as error:  # ImportError (SOCKS), ValueError or InvalidURL (proxy), OSError
         message = CLIENT_SETUP_FAILED.format(error=type(error).__name__)
         raise LLMError("http", message) from None
 
