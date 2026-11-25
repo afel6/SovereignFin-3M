@@ -137,8 +137,8 @@ def _url_password(url: str) -> str:
 def leaks_secret(text: str) -> bool:
     """Return True when text holds a key, a database URL, a configured secret or the canary."""
     needles = [*_secret_values(), CANARY]
-    rendered = (_as_rendered(text), _as_rendered(text, keep_markup=False))
-    for candidate in (text, _normalized(text), *(_normalized(form) for form in rendered)):
+    forms = (text, _as_rendered(text), _as_rendered(text, keep_markup=False))
+    for candidate in (*forms, *(_normalized(form) for form in forms)):
         if _LEAK_PATTERNS.search(candidate) or any(n in candidate for n in needles):
             return True
     return False
@@ -163,7 +163,10 @@ def _until_stable(step: Callable[[str], str], text: str) -> str:
 
 
 def _as_rendered(text: str, keep_markup: bool = True) -> str:
-    """Resolve escapes and references as a renderer does, leaving markup characters encoded."""
+    """Resolve escapes and references as a renderer does.
+
+    Markup characters stay encoded unless keep_markup is False.
+    """
     resolve = _shown_unless_markup if keep_markup else _shown
     return _until_stable(lambda t: _RENDERED_SEQUENCE.sub(resolve, t), text)
 

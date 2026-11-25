@@ -528,6 +528,13 @@ def test_leaks_secret_detects_a_secret_with_markup_characters_written_encoded(
     assert leaks_secret("it is pa&amp;ss&#39;word\\<1") is True
 
 
+def test_leaks_secret_detects_a_secret_with_a_compatibility_character_written_encoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SF_READER_PASSWORD", "pa&ss" + chr(0x2122) + "word")
+    assert leaks_secret("it is pa&amp;ss&trade;word") is True
+
+
 @pytest.mark.parametrize("link", RENDERED_LINKS)
 def test_strip_links_removes_links_hidden_by_markdown_encoding(link: str) -> None:
     out = strip_links(f"Net sales rose [E1]. {link}", ["Net sales rose."])

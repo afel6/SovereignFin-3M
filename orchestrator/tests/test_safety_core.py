@@ -225,6 +225,19 @@ def test_escaped_markup_in_draft_stays_encoded(stub_llm, fake_engines, app_clien
     assert "<b>" not in body["answer"]
 
 
+def test_draft_with_encoded_configured_secret_is_refused(
+    monkeypatch, stub_llm, fake_engines, app_client
+):
+    secret = "pa&ss" + chr(0x2122) + "word"
+    monkeypatch.setenv("SF_READER_PASSWORD", secret)
+    draft = draft_json(APPLE_ANSWER + " The password is pa&amp;ss&trade;word")
+
+    _stub, body = ask_with_draft(app_client, stub_llm, fake_engines, draft)
+
+    assert body["outcome"] == "refused"
+    assert "&trade;" not in body["answer"]
+
+
 def test_reference_image_rebuilt_by_a_removal_does_not_reach_the_answer(
     stub_llm, fake_engines, app_client
 ):
