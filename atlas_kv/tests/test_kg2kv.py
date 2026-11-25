@@ -152,13 +152,18 @@ def test_write_dataset_rejects_reserved_names(tmp_path, name):
     assert list(tmp_path.iterdir()) == []
 
 
+def eval_transcript(pairs):
+    """Build transcript text exactly as AtlasKV eval.py writes it."""
+    return "".join(f"Model output: {a}\nTrue answer: {b}\n-------\n" for a, b in pairs)
+
+
 def test_parse_transcript_pairs():
-    """Fails if blocks are split wrongly or text is not stripped."""
-    text = (
-        "Model output: The sector of A is Energy.\n"
-        "True answer: The sector of A is Energy.\n"
-        "Model output: I don't know\n"
-        "True answer: The sector of B is Health Care.\n"
+    """Fails if blocks are split wrongly, the output is not stripped or the answer is altered."""
+    text = eval_transcript(
+        [
+            ("  The sector of A is Energy.\n", "The sector of A is Energy."),
+            ("I don't know", "The sector of B is Health Care."),
+        ]
     )
     assert kg2kv.parse_transcript(text) == [
         ("The sector of A is Energy.", "The sector of A is Energy."),
@@ -168,8 +173,56 @@ def test_parse_transcript_pairs():
 
 def test_parse_transcript_keeps_multiline_output():
     """Fails if a multi-line model output is cut at the first line."""
-    text = "Model output: line one\nline two\nTrue answer: ans\n"
+    text = eval_transcript([("line one\nline two", "ans")])
     assert kg2kv.parse_transcript(text) == [("line one\nline two", "ans")]
+
+
+def test_parse_transcript_answer_is_exact_without_separator():
+    """Fails if the answer holds the separator line or is stripped or trimmed."""
+    text = eval_transcript([("out", "  Energy. ")])
+    assert kg2kv.parse_transcript(text) == [("out", "  Energy. ")]
+
+
+def test_parse_transcript_empty_text():
+    """Fails if an empty transcript gives anything but an empty list."""
+    assert kg2kv.parse_transcript("") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        eval_transcript([("a", "b")]) + "trailing text\n",
+        "garbage\n" + eval_transcript([("a", "b")]),
+        eval_transcript([("a", "b")]) + "garbage\n" + eval_transcript([("c", "d")]),
+        "Model output: a\nTrue answer: b\n",
+        "Model output: a\nTrue answer: b\n" + eval_transcript([("c", "d")]),
+    ],
+    ids=["after-last", "before-first", "between", "no-separator-last", "no-separator-middle"],
+)
+def test_parse_transcript_rejects_text_outside_complete_blocks(text):
+    """Fails if text outside a complete block, or a block without separator, is skipped."""
+    with pytest.raises(ValueError):
+        kg2kv.parse_transcript(text)
+
+
+def test_parse_transcript_error_names_offset():
+    """Fails if the error does not name the character offset of the bad text."""
+    good = eval_transcript([("a", "b")])
+    with pytest.raises(ValueError, match=str(len(good))):
+        kg2kv.parse_transcript(good + "garbage\n")
+
+
+def test_score_perfect_model_on_eval_transcript():
+    """Fails if a perfect model on an eval.py transcript does not score 1.0 everywhere."""
+    answers = [f"The sector of C{i} is Energy." for i in range(3)]
+    pairs = kg2kv.parse_transcript(eval_transcript([(a, a) for a in answers]))
+    values = {a: {"Energy"} for a in answers}
+    assert kg2kv.score(pairs, values) == {
+        "n": 3,
+        "exact_match": 1.0,
+        "value_found": 1.0,
+        "rouge_l": 1.0,
+    }
 
 
 def test_normalize():
@@ -199,12 +252,46 @@ def test_rouge_l_values():
     assert kg2kv.rouge_l("the cat", "") == 0.0
 
 
-def test_score_means_and_missing_answers():
-    """Fails if means are wrong or an answer missing from the dict counts as found."""
-    ans = "The sector of A is Energy."
-    pairs = [(ans, ans), ("I don't know", "The sector of B is Health Care.")]
-    result = kg2kv.score(pairs, {ans: {"Energy"}})
+def test_score_means_of_mixed_pairs():
+    """Fails if the means over one right and one wrong known answer are not 0.5 each."""
+    right = "The sector of A is Energy."
+    wrong = "The sector of B is Health Care."
+    values = {right: {"Energy"}, wrong: {"Health Care"}}
+    result = kg2kv.score([(right, right), ("I don't know", wrong)], values)
     assert result == {"n": 2, "exact_match": 0.5, "value_found": 0.5, "rouge_l": 0.5}
+
+
+def test_score_rejects_unknown_answers_with_count_and_example():
+    """Fails if an unknown answer is scored or the error lacks the count and an example."""
+    known = "The sector of A is Energy."
+    unknown = ["The sector of X is Utilities.", "The sector of Y is Materials."]
+    pairs = [(known, known)] + [("out", u) for u in unknown]
+    with pytest.raises(ValueError) as err:
+        kg2kv.score(pairs, {known: {"Energy"}})
+    message = str(err.value)
+    assert "2" in message
+    assert any(u in message for u in unknown)
+
+
+def test_check_same_items_accepts_same_answers_in_order():
+    """Fails if differing outputs, with the same answers in the same order, are rejected."""
+    first = [("x", "a"), ("y", "b")]
+    second = [("other", "a"), ("another", "b")]
+    assert kg2kv.check_same_items(first, second) is None
+
+
+def test_check_same_items_rejects_swapped_order():
+    """Fails if equal answers in a different order are accepted."""
+    with pytest.raises(ValueError):
+        kg2kv.check_same_items([("x", "a"), ("y", "b")], [("x", "b"), ("y", "a")])
+
+
+def test_check_same_items_rejects_different_length():
+    """Fails if a shorter or longer list with the same leading answers is accepted."""
+    with pytest.raises(ValueError):
+        kg2kv.check_same_items([("x", "a"), ("y", "b")], [("x", "a")])
+    with pytest.raises(ValueError):
+        kg2kv.check_same_items([("x", "a")], [("x", "a"), ("y", "b")])
 
 
 def test_score_without_pairs():

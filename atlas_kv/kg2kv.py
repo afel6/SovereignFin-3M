@@ -14,6 +14,9 @@ UNIT_SEPARATOR = "\x1f"
 HASH_HEX_DIGITS = 8
 INVALID_NAME = "The dataset name must not contain 'train', 'val' or 'test': {name!r}."
 UNKNOWN_RELATION = "The relation {relation!r} has no question wording."
+BAD_TRANSCRIPT = "The transcript does not follow AtlasKV's eval.py format at character {offset}."
+UNKNOWN_ANSWERS = "{count} true answers are not in the test items, for example {example!r}."
+DIFFERENT_ITEMS = "The two transcripts do not hold the same true answers in the same order."
 
 # relation -> (noun when the tail is the value, noun when the head is the value or None)
 RELATION_NOUNS: dict[str, tuple[str, str | None]] = {
@@ -31,8 +34,10 @@ RELATION_NOUNS: dict[str, tuple[str, str | None]] = {
     "listed_on": ("listing exchange", "company listed on the exchange"),
 }
 
+# One block exactly as AtlasKV's eval.py writes it: the output runs to the first "\nTrue answer: ",
+# the answer is one line, then the separator line.
 _TRANSCRIPT_BLOCK = re.compile(
-    r"Model output:(.*?)\nTrue answer:(.*?)(?=\nModel output:|\Z)", re.DOTALL
+    r"Model output: ((?:(?!\nTrue answer: ).)*)\nTrue answer: ([^\n]*)\n-------\n", re.DOTALL
 )
 
 
@@ -105,8 +110,19 @@ def write_dataset(triples, out_dir: Path, name: str = DATASET_NAME) -> dict:
 
 
 def parse_transcript(text: str) -> list[tuple[str, str]]:
-    """Read an AtlasKV evaluation transcript into (model output, true answer) pairs."""
-    return [(m[0].strip(), m[1].strip()) for m in _TRANSCRIPT_BLOCK.findall(text)]
+    """Read an AtlasKV evaluation transcript into (model output, true answer) pairs.
+
+    Every character must belong to a complete block; anything else raises ValueError.
+    """
+    pairs = []
+    offset = 0
+    while offset < len(text):
+        block = _TRANSCRIPT_BLOCK.match(text, offset)
+        if block is None:
+            raise ValueError(BAD_TRANSCRIPT.format(offset=offset))
+        pairs.append((block[1].strip(), block[2]))
+        offset = block.end()
+    return pairs
 
 
 def normalize(text: str) -> str:
@@ -152,12 +168,19 @@ def rouge_l(output: str, reference: str) -> float:
 
 
 def score(pairs: list[tuple[str, str]], values_by_answer: dict[str, set[str]]) -> dict[str, float]:
-    """Average exact match, value found and ROUGE-L over (output, answer) pairs."""
+    """Average exact match, value found and ROUGE-L over (output, answer) pairs.
+
+    Every answer must be a key of values_by_answer; otherwise ValueError, because the transcript
+    and the test items disagree and value_found would mean nothing.
+    """
+    unknown = [a for _, a in pairs if a not in values_by_answer]
+    if unknown:
+        raise ValueError(UNKNOWN_ANSWERS.format(count=len(unknown), example=unknown[0]))
     n = len(pairs)
     if n == 0:
         return {"n": 0.0, "exact_match": 0.0, "value_found": 0.0, "rouge_l": 0.0}
     exact = sum(exact_match(o, a) for o, a in pairs)
-    found = sum(any(value_found(o, v) for v in values_by_answer.get(a, ())) for o, a in pairs)
+    found = sum(any(value_found(o, v) for v in values_by_answer[a]) for o, a in pairs)
     rouge = sum(rouge_l(o, a) for o, a in pairs)
     return {
         "n": float(n),
@@ -165,3 +188,9 @@ def score(pairs: list[tuple[str, str]], values_by_answer: dict[str, set[str]]) -
         "value_found": found / n,
         "rouge_l": rouge / n,
     }
+
+
+def check_same_items(first: list[tuple[str, str]], second: list[tuple[str, str]]) -> None:
+    """Raise ValueError unless both runs hold the same true answers in the same order."""
+    if [a for _, a in first] != [a for _, a in second]:
+        raise ValueError(DIFFERENT_ITEMS)
