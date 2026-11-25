@@ -11,7 +11,7 @@ from rag_engine.store import RetrievalError
 
 DENSE_MODEL = "BAAI/bge-small-en-v1.5"
 SPARSE_MODEL = "Qdrant/bm25"
-MODEL_CACHE_DIR = Path("data/models")
+MODEL_CACHE_DIR = Path(__file__).resolve().parents[1] / "data" / "models"
 MAX_MODEL_TOKENS = 512
 WINDOW_TOKENS = 500
 WINDOW_OVERLAP_TOKENS = 50
@@ -69,6 +69,9 @@ class FastEmbedder:
     """Embedder backed by fastembed models stored in a local cache folder."""
 
     def __init__(self, cache_dir: Path = MODEL_CACHE_DIR, local_files_only: bool = True) -> None:
+        if local_files_only and not cache_dir.is_dir():
+            # fastembed would create the folder before it finds no model in it.
+            raise RetrievalError(MODELS_MISSING)
         from fastembed import SparseTextEmbedding, TextEmbedding
         from tokenizers import Tokenizer
 

@@ -1,6 +1,9 @@
 """store: error mapping, the query time limit and the Qdrant URL."""
 
+import contextlib
+import json
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -9,6 +12,11 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 from rag_engine import store
 
 HANG_GUARD_S = 60
+TRICKLE_GAP_S = 0.05
+SHORT_LIMIT_S = 0.5
+STUCK_CALLS = 4
+TRICKLE_LENGTH = 1_000_000
+HEALTHY_BODY = b'{"result": [], "status": "ok", "time": 0.0}'
 
 
 class FailingClient:
@@ -27,6 +35,121 @@ def _run(client):
     return store.run_query(lambda: client.query_batch_points("c", []))
 
 
+class _QuietHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.answer()
+
+    def answer(self):
+        raise NotImplementedError
+
+
+def _fixed_handler(body: bytes, content_type: str):
+    class Fixed(_QuietHandler):
+        def answer(self):
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Fixed
+
+
+def _trickle_handler(stop: threading.Event, hung_up: threading.Semaphore, part: str):
+    """Answer one byte every TRICKLE_GAP_S, in the headers or in the body, until hung up."""
+
+    class Trickle(_QuietHandler):
+        def answer(self):
+            if part == "headers":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Pad: ")
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(TRICKLE_LENGTH))
+                self.end_headers()
+            self.wfile.flush()
+            while not stop.is_set():
+                try:
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                except OSError:
+                    hung_up.release()
+                    return
+                stop.wait(TRICKLE_GAP_S)
+
+    return Trickle
+
+
+@contextlib.contextmanager
+def _serving(handler, stop: threading.Event | None = None):
+    """Serve the handler on a free loopback port; yield the base URL."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        if stop is not None:
+            stop.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(HANG_GUARD_S)
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type"),
+    [
+        (b"<html><body>sign in</body></html>", "text/html"),
+        (b"\xff\x80 not utf-8", "application/json"),
+    ],
+)
+def test_unparseable_ok_reply_becomes_qdrant_down(monkeypatch, body, content_type):
+    """Catches a 200 reply that is not JSON leaking a decode error instead of QDRANT_DOWN."""
+    with _serving(_fixed_handler(body, content_type)) as url:
+        monkeypatch.setenv("QDRANT_URL", url)
+        store.get_client.cache_clear()
+        try:
+            with pytest.raises(store.RetrievalError) as err:
+                _run(store.get_client())
+        finally:
+            store.get_client.cache_clear()
+    assert str(err.value) == store.QDRANT_DOWN
+
+
+@pytest.mark.parametrize("part", ["headers", "body"])
+def test_timed_out_calls_end_their_requests(monkeypatch, part):
+    """Catches a time limit that leaves a request running while bytes keep arriving."""
+    stop = threading.Event()
+    hung_up = threading.Semaphore(0)
+    original_limit = store.QUERY_TIMEOUT_S
+    try:
+        with (
+            _serving(_trickle_handler(stop, hung_up, part), stop) as slow_url,
+            _serving(_fixed_handler(HEALTHY_BODY, "application/json")) as healthy_url,
+        ):
+            monkeypatch.setattr(store, "QUERY_TIMEOUT_S", SHORT_LIMIT_S)
+            monkeypatch.setenv("QDRANT_URL", slow_url)
+            store.get_client.cache_clear()
+            stuck_client = store.get_client()
+            for _ in range(STUCK_CALLS):
+                with pytest.raises(store.RetrievalError) as err:
+                    _run(stuck_client)
+                assert str(err.value) == store.QDRANT_TIMEOUT
+            monkeypatch.setattr(store, "QUERY_TIMEOUT_S", original_limit)
+            monkeypatch.setenv("QDRANT_URL", healthy_url)
+            store.get_client.cache_clear()
+            assert _run(store.get_client()) == []
+            for _ in range(STUCK_CALLS):
+                assert hung_up.acquire(timeout=HANG_GUARD_S)
+    finally:
+        store.get_client.cache_clear()
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -34,6 +157,8 @@ def _run(client):
         _unexpected(500),
         httpx.ConnectError("http://127.0.0.1:6333 refused"),
         ConnectionRefusedError("127.0.0.1:6333"),
+        json.JSONDecodeError("Expecting value", "<html>", 0),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
     ],
 )
 def test_transport_errors_become_qdrant_down(error):

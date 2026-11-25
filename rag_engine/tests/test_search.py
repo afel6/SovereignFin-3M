@@ -38,12 +38,12 @@ def indexed(tmp_path, memory_client, write_cleaned):
 
 @pytest.fixture
 def calls(memory_client, monkeypatch):
-    """Count query_batch_points calls on the shared client."""
+    """Record the requests list of each query_batch_points call on the shared client."""
     log = []
     real = memory_client.query_batch_points
 
     def counting(*args, **kwargs):
-        log.append(1)
+        log.append(args[1] if len(args) > 1 else kwargs["requests"])
         return real(*args, **kwargs)
 
     monkeypatch.setattr(memory_client, "query_batch_points", counting)
@@ -216,3 +216,72 @@ def test_unbuildable_qdrant_url_is_one_friendly_error(monkeypatch, fake_embedder
         store.get_client.cache_clear()
     assert str(err.value) == store.QDRANT_URL_INVALID
     assert block_network == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a\ud800b", "a\ufffdb"),
+        ("\udc00", "\ufffd"),
+        ("end\ud800", "end\ufffd"),
+        ("x\ud83d\ude00y", "x\U0001f600y"),
+        ("\ufeffrevenue growth", "\ufeffrevenue growth"),
+        ("", ""),
+    ],
+)
+def test_lone_surrogates_are_replaced(text, expected):
+    """Catches a sanitizer that keeps a lone surrogate, splits a pair, or alters other text."""
+    assert api._replace_lone_surrogates(text) == expected
+
+
+def test_query_with_lone_surrogate_reaches_the_embedder_as_utf8(indexed, fake_embedder):
+    """Catches a raw query with a lone surrogate reaching a tokenizer that needs UTF-8."""
+    result = api.search("zorblax \ud800 quindle", ["AAA"], k=5)
+    assert result
+    assert all(isinstance(p, api.Passage) for p in result)
+    assert fake_embedder.queries
+    for text in fake_embedder.queries:
+        text.encode("utf-8")
+
+
+def test_unstorable_ticker_is_an_unknown_ticker(indexed, calls):
+    """Catches a ticker with a lone surrogate sent to Qdrant instead of being ignored."""
+    assert api.search(C1, ["\ud800"], k=5) == api.search(C1, None, k=5)
+    assert api.search(C1, ["AAA", "\ud800"], k=5) == api.search(C1, ["AAA"], k=5)
+    assert calls
+    for requests in calls:
+        for request in requests:
+            request.model_dump_json()
+
+
+def _canned_points():
+    return [
+        SimpleNamespace(
+            payload={
+                "context_id": cid,
+                "ticker": ["AAA"],
+                "filing": "f",
+                "text": cid,
+                "row_ids": [],
+            },
+            score=score,
+        )
+        for cid, score in (("c", 0.5), ("b", 0.5), ("a", 0.5), ("d", 0.25))
+    ]
+
+
+@pytest.mark.parametrize("tickers", [None, ["AAA"]])
+@pytest.mark.parametrize(("k", "expected"), [(2, ["a", "b"]), (4, ["a", "b", "c", "d"])])
+def test_equal_scores_are_ordered_by_context_id_before_the_cut(
+    monkeypatch, fake_embedder, tickers, k, expected
+):
+    """Catches a tie order that follows Qdrant, or a k cut made before the tie order."""
+    canned = _canned_points()
+    client = SimpleNamespace(
+        query_batch_points=lambda collection, requests: [
+            SimpleNamespace(points=canned[: r.limit]) for r in requests
+        ]
+    )
+    monkeypatch.setattr(store, "get_client", lambda: client)
+    monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.0)
+    assert _ids(api.search("zorblax quindle", tickers, k=k)) == expected

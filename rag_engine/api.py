@@ -7,7 +7,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-DEFAULT_CLEANED = Path("data/processed/cleaned_10k_reports.parquet")
+DEFAULT_CLEANED = (
+    Path(__file__).resolve().parents[1] / "data" / "processed" / "cleaned_10k_reports.parquet"
+)
 PREFETCH_LIMIT = 50  # candidates per branch before fusion (>= the largest k the evaluation uses)
 # Best dense cosine inside the ticker filter below which the filtered result counts as a miss.
 # Dev split: 0.2% of right-ticker queries fall back, 43% of wrong-ticker queries do.
@@ -63,16 +65,36 @@ def _passage(point: Any, tickers: list[str] | None) -> Passage:
     )
 
 
-def _fused(
-    models: Any, store: Any, dense: list[float], sparse: Any, depth: int, k: int, flt: Any
-) -> Any:
+def _ranked(points: Sequence[Any], tickers: list[str], k: int) -> list[Passage]:
+    """The k best passages: descending score, equal scores by context_id."""
+    passages = [_passage(p, tickers) for p in points]
+    return sorted(passages, key=lambda p: (-p.score, p.context_id))[:k]
+
+
+def _replace_lone_surrogates(text: str) -> str:
+    """Return the text with each lone surrogate as U+FFFD and each surrogate pair joined."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def _storable(ticker: str) -> bool:
+    """Whether Qdrant can hold the ticker (text with a lone surrogate is not UTF-8)."""
+    try:
+        ticker.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _fused(models: Any, store: Any, dense: list[float], sparse: Any, depth: int, flt: Any) -> Any:
+    prefetch = [
+        models.Prefetch(query=[dense], using=store.DENSE_VECTOR, limit=depth, filter=flt),
+        models.Prefetch(query=sparse, using=store.SPARSE_VECTOR, limit=depth, filter=flt),
+    ]
+    # Every candidate of both branches, so equal scores are ordered before the k cut.
     return models.QueryRequest(
-        prefetch=[
-            models.Prefetch(query=[dense], using=store.DENSE_VECTOR, limit=depth, filter=flt),
-            models.Prefetch(query=sparse, using=store.SPARSE_VECTOR, limit=depth, filter=flt),
-        ],
+        prefetch=prefetch,
         query=models.FusionQuery(fusion=models.Fusion.RRF),
-        limit=k,
+        limit=len(prefetch) * depth,
         with_payload=True,
     )
 
@@ -85,18 +107,21 @@ def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Pas
 
     from rag_engine import embedding, store
 
+    text = _replace_lone_surrogates(query)
+    # A ticker Qdrant cannot hold matches no passage: it counts as an unknown ticker.
+    storable = [t for t in tickers or [] if _storable(t)]
     emb = embedding.get_embedder()
-    dense = emb.dense_query(query)
-    sparse = emb.sparse_query(query)
+    dense = emb.dense_query(text)
+    sparse = emb.sparse_query(text)
     client = store.get_client()
     depth = max(PREFETCH_LIMIT, k)
 
     def fused(flt: Any) -> Any:
-        return _fused(models, store, dense, sparse, depth, k, flt)
+        return _fused(models, store, dense, sparse, depth, flt)
 
-    if tickers:
+    if storable:
         flt = models.Filter(
-            must=[models.FieldCondition(key="ticker", match=models.MatchAny(any=list(tickers)))]
+            must=[models.FieldCondition(key="ticker", match=models.MatchAny(any=storable))]
         )
         top_dense = models.QueryRequest(
             query=[dense], using=store.DENSE_VECTOR, filter=flt, limit=1
@@ -106,9 +131,9 @@ def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Pas
         )
         points, dense_top = responses[0].points, responses[1].points
         if points and dense_top and dense_top[0].score >= MIN_FILTERED_DENSE_SCORE:
-            return [_passage(p, tickers) for p in points]
+            return _ranked(points, storable, k)
     responses = store.run_query(lambda: client.query_batch_points(store.COLLECTION, [fused(None)]))
-    return [_passage(p, tickers) for p in responses[0].points]
+    return _ranked(responses[0].points, storable, k)
 
 
 def require_values(frame: Any, columns: Sequence[str]) -> None:
