@@ -497,6 +497,32 @@ def test_lone_surrogate_is_422_not_500(
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"question": "ok\xff"}',
+        b'{"question": "\xc3"}',
+        b'{"question": "ok", "x": ' + b"1" * 5000 + b"}",
+        b'{"question": "ok", "x": ' + b"[" * 15000 + b"]" * 15000 + b"}",
+    ],
+    ids=["invalid-utf8", "truncated-utf8", "int-over-4300-digits", "nesting-too-deep"],
+)
+def test_unparsable_body_is_422_json_invalid(
+    raw: bytes, caplog: pytest.LogCaptureFixture, app_client: TestClient, answer: Recorder
+) -> None:
+    """Fails an app that answers an unparsable body with 400 or 500, not 422 json_invalid."""
+    assert len(raw) <= MAX_BODY
+    with caplog.at_level(logging.DEBUG):
+        reply = app_client.post("/ask", content=raw, headers=JSON_HEADERS)
+    assert reply.status_code == 422, (reply.status_code, reply.text)
+    assert reply.json() == {
+        "detail": [{"type": "json_invalid", "loc": ["body", 0], "msg": "JSON decode error"}]
+    }
+    assert answer.calls == []
+    assert all(r.exc_info is None and r.levelno < logging.ERROR for r in caplog.records)
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.parametrize(
     ("raw", "marker"),
     [
         (json.dumps({"question": "q" * 2001}).encode(), "q" * 50),

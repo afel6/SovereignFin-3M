@@ -50,7 +50,10 @@ def text():
 
 
 @pytest.mark.parametrize("key", ["", KEY])
-@pytest.mark.parametrize("base", ["ftp://llm.example.test/v1", "not a url", "http://[::1"])
+@pytest.mark.parametrize(
+    "base",
+    ["ftp://llm.example.test/v1", "not a url", "http://[::1", "http://llm.example.test/\udc80"],
+)
 def test_invalid_base_url_is_http_naming_variable(monkeypatch, base, key):
     """A bad SF_LLM_BASE_URL fails before any network use, naming the variable."""
     monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
@@ -177,6 +180,16 @@ def test_non_loopback_llm_host_still_uses_proxy(monkeypatch, proxy_server):
     monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy_server.server_port}")
     assert text() == "via proxy"
     assert proxy_server.paths == ["http://llm.example.test/v1/chat/completions"]
+
+
+def test_proxy_gets_the_base_path_as_written_with_its_query(monkeypatch, proxy_server):
+    """Fails if the proxy's absolute-form target loses dot segments or the query, or is relative."""
+    monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("SF_LLM_BASE_URL", "http://llm.example.test/a/../v1?api-version=2024-01")
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy_server.server_port}")
+    assert text() == "via proxy"
+    expected = "http://llm.example.test/a/../v1/chat/completions?api-version=2024-01"
+    assert proxy_server.paths == [expected]
 
 
 def test_invalid_ollama_host_is_http_naming_variable(monkeypatch):

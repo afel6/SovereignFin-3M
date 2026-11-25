@@ -1,5 +1,6 @@
 """Tests for orchestrator.llm: modes, endpoints, retries, timeouts, JSON repair, stub, secrecy."""
 
+import base64
 import itertools
 import json
 import logging
@@ -243,6 +244,33 @@ def test_openai_compatible_url_joins_base(script, monkeypatch, base):
     assert s.requests[0].url == "http://llm.example.test/v1/chat/completions"
 
 
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        (
+            "http://llm.example.test/v1?api-version=2024-01",
+            "http://llm.example.test/v1/chat/completions?api-version=2024-01",
+        ),
+        (
+            "http://llm.example.test/v1/?api-version=2024-01",
+            "http://llm.example.test/v1/chat/completions?api-version=2024-01",
+        ),
+        (
+            "http://llm.example.test?api-version=2024-01",
+            "http://llm.example.test/chat/completions?api-version=2024-01",
+        ),
+    ],
+)
+def test_openai_compatible_url_keeps_query_after_joined_path(script, monkeypatch, base, expected):
+    """Fails if the chat path is appended after the base URL's query string."""
+    monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("SF_LLM_BASE_URL", base)
+    monkeypatch.delenv("SF_LLM_API_KEY", raising=False)
+    s = script(ok("hi"))
+    text()
+    assert s.requests[0].url == expected
+
+
 def test_openai_compatible_sends_own_key_never_nvidia_key(script, compat, monkeypatch):
     """Bearer comes from SF_LLM_API_KEY; NVIDIA_API_KEY stays out of the request."""
     other = "sk" + "-" + "o" * 20
@@ -286,6 +314,10 @@ def test_local_request_shape(script, local, monkeypatch):
     [
         ("", "http://127.0.0.1:11434/v1/chat/completions"),
         ("http://ollama.example.test:9999", "http://ollama.example.test:9999/v1/chat/completions"),
+        (
+            "http://ollama.example.test:9999/?x=1",
+            "http://ollama.example.test:9999/v1/chat/completions?x=1",
+        ),
     ],
 )
 def test_local_host_comes_from_ollama_host(script, local, monkeypatch, host, expected):
@@ -294,6 +326,15 @@ def test_local_host_comes_from_ollama_host(script, local, monkeypatch, host, exp
     s = script(ok("a"))
     text(mode="local")
     assert s.requests[0].url == expected
+
+
+def test_ollama_host_userinfo_is_sent_as_basic_auth(script, local, monkeypatch):
+    """Fails if OLLAMA_HOST userinfo stops being sent as Basic auth the way httpx sends it."""
+    monkeypatch.setenv("OLLAMA_HOST", "http://u:p@ollama.example.test:9999")
+    s = script(ok("a"))
+    text(mode="local")
+    expected = "Basic " + base64.b64encode(b"u:p").decode("ascii")
+    assert s.requests[0].headers["authorization"] == expected
 
 
 def test_local_json_sets_response_format(script, local):

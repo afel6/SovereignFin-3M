@@ -13,6 +13,8 @@ This module imports only the standard library, pydantic and httpx, so any folder
 import ipaddress
 import json
 import os
+import re
+import string
 import time
 from collections import deque
 from collections.abc import Iterable
@@ -20,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -31,8 +34,9 @@ Message = dict[str, str]
 
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
-OLLAMA_API_PATH = "v1"
 CHAT_PATH = "chat/completions"
+OLLAMA_CHAT_PATH = f"v1/{CHAT_PATH}"
+WRITTEN_PATH = re.compile(r"https?://[^/?#]*([^#]*)", re.IGNORECASE)  # path and query as written
 DEFAULT_MODELS: dict[str, str] = {
     "fast": "nvidia/nemotron-3.5-bolt-e4b",
     "strong": "nvidia/nemotron-3-ultra-550b-a55b",
@@ -126,8 +130,7 @@ stub = StubLLM()
 
 @dataclass(frozen=True)
 class _Endpoint:
-    url: str
-    url_variable: str  # variable that configured the URL; "" for the fixed NVIDIA URL
+    url: httpx.URL
     key: str = field(repr=False)  # "" sends no Authorization header
     key_variable: str
     model: str  # "" lets the endpoint choose its default model
@@ -191,8 +194,21 @@ def _env(name: str) -> str:
     return os.environ.get(name, "")
 
 
-def _join(base: str, path: str) -> str:
-    return base + path if base.endswith("/") else f"{base}/{path}"
+def _chat_url(base: str, path: str, variable: str, keep_userinfo: bool = True) -> httpx.URL:
+    """`path` joined to the base URL's path as written; the query stays, userinfo if kept."""
+    try:
+        url = httpx.URL(base)
+    except (httpx.InvalidURL, UnicodeError):  # a lone surrogate cannot be percent-encoded
+        raise _invalid_url(variable) from None
+    written = WRITTEN_PATH.match(base)
+    if written is None or not url.host:
+        raise _invalid_url(variable)
+    joined = quote(f"{written[1].partition('?')[0].removesuffix('/')}/{path}", string.punctuation)
+    # httpx.URL resolves "." and ".." and has no public way to keep them, so the parsed path of
+    # this new URL is set as written (only spaces and non-ASCII encoded) for every route.
+    userinfo = url._uri_reference.userinfo if keep_userinfo else ""
+    url._uri_reference = url._uri_reference._replace(path=joined, userinfo=userinfo)
+    return url
 
 
 def _messages(system: str, user: str) -> list[Message]:
@@ -210,31 +226,21 @@ def _backend(mode: Mode, tier: Tier) -> _Endpoint | StubLLM:
         key = _env("NVIDIA_API_KEY")
         if not key:
             raise LLMError("not_configured", NVIDIA_NOT_CONFIGURED)
-        url = _join(NVIDIA_BASE_URL, CHAT_PATH)
+        url = _chat_url(NVIDIA_BASE_URL, CHAT_PATH, "")
         resolved = model or DEFAULT_MODELS[tier]
         no_thinking = resolved in NO_THINKING_MODELS
-        return _Endpoint(url, "", key, "NVIDIA_API_KEY", resolved, False, no_thinking)
+        return _Endpoint(url, key, "NVIDIA_API_KEY", resolved, False, no_thinking)
     if provider == "openai_compatible":
         base = _env("SF_LLM_BASE_URL")
         if not base:
             raise LLMError("not_configured", OPENAI_COMPATIBLE_NOT_CONFIGURED)
         key = _env("SF_LLM_API_KEY")
-        url = _join(base, CHAT_PATH)
-        if key:
-            _check_key_transport(url)
-        return _Endpoint(url, "SF_LLM_BASE_URL", key, "SF_LLM_API_KEY", model, False)
+        # Userinfo in the URL is never sent: SF_LLM_API_KEY is the only credential.
+        url = _chat_url(base, CHAT_PATH, "SF_LLM_BASE_URL", keep_userinfo=False)
+        if key and url.scheme == "http" and not _is_loopback(url.host):
+            raise LLMError("http", CLEAR_TEXT_KEY)  # the key would cross the network in clear text
+        return _Endpoint(url, key, "SF_LLM_API_KEY", model, False)
     raise LLMError("not_configured", UNKNOWN_PROVIDER)
-
-
-def _check_key_transport(url: str) -> None:
-    """Refuse a URL that would carry the key in clear text off this machine."""
-    try:
-        parsed = httpx.URL(url)  # the parser the client connects with
-    except httpx.InvalidURL:
-        raise _invalid_url("SF_LLM_BASE_URL") from None
-    if parsed.scheme == "https" or (parsed.scheme == "http" and _is_loopback(parsed.host)):
-        return
-    raise LLMError("http", CLEAR_TEXT_KEY)
 
 
 def _is_loopback(host: str) -> bool:
@@ -255,8 +261,8 @@ def _local_endpoint() -> _Endpoint:
     if not model:
         raise LLMError("not_configured", LOCAL_NOT_CONFIGURED)
     host = _env("OLLAMA_HOST") or OLLAMA_DEFAULT_HOST
-    url = _join(_join(host, OLLAMA_API_PATH), CHAT_PATH)
-    return _Endpoint(url, "OLLAMA_HOST", "", "", model, True)
+    url = _chat_url(host, OLLAMA_CHAT_PATH, "OLLAMA_HOST")
+    return _Endpoint(url, "", "", model, True)
 
 
 def _complete(
@@ -333,8 +339,6 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
         status, reply = future.result(timeout=ATTEMPT_TIMEOUT_S)
     except (FutureTimeout, httpx.TimeoutException):
         raise LLMError("timeout", TIMED_OUT) from None
-    except (httpx.InvalidURL, httpx.UnsupportedProtocol):
-        raise _invalid_url(endpoint.url_variable) from None
     except UnicodeEncodeError:
         message = f"LLM request failed: {endpoint.key_variable} must hold ASCII characters only."
         raise LLMError("http", message) from None
@@ -351,11 +355,7 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
 
 def _build_client(endpoint: _Endpoint) -> httpx.Client:
     """HTTP client that never uses a proxy for a loopback host; failures name variables only."""
-    try:
-        loopback = _is_loopback(httpx.URL(endpoint.url).host)
-    except httpx.InvalidURL:
-        raise _invalid_url(endpoint.url_variable) from None
-    mounts = {"http://": None, "https://": None} if loopback else None
+    mounts = {"http://": None, "https://": None} if _is_loopback(endpoint.url.host) else None
     try:
         return httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S, mounts=mounts)
     except Exception as error:  # ImportError (SOCKS), ValueError or InvalidURL (proxy), OSError

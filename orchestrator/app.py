@@ -27,8 +27,9 @@ from pathlib import Path  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
 import psycopg  # noqa: E402
-from fastapi import FastAPI, Request  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.encoders import jsonable_encoder  # noqa: E402
+from fastapi.exception_handlers import http_exception_handler  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse, Response  # noqa: E402
@@ -79,7 +80,10 @@ UNUSED_SECRET_NAMES = (
 ASK_PATH = "/ask"
 MAX_BODY_BYTES = 32 * 1024
 ECHOED_ERROR_KEYS = ("input", "ctx")
+BODY_NOT_PARSED = "There was an error parsing the body"  # json.loads error other than bad syntax
+UNPARSABLE_BODY = {"type": "json_invalid", "loc": ["body", 0], "msg": "JSON decode error"}
 
+ERROR_RESPONSES = {500: {"model": ErrorDetail}, 503: {"model": ErrorDetail}}
 LLM_UNAVAILABLE = "LLM unavailable"
 QDRANT_UNAVAILABLE = "Qdrant unavailable"
 POSTGRES_UNAVAILABLE = "Postgres unavailable"
@@ -132,24 +136,21 @@ def _check_qdrant_url(url: str) -> None:
 
 def _check_loopback() -> None:
     """Refuse to start when the database or vector store is not on this machine."""
-    url = os.environ.get("DATABASE_URL", "")
-    if url:
+    if url := os.environ.get("DATABASE_URL", ""):
         _check_database_url(url)
-    qdrant = os.environ.get("QDRANT_URL", "")
-    if qdrant:
+    if qdrant := os.environ.get("QDRANT_URL", ""):
         _check_qdrant_url(qdrant)
 
 
 def _open_checkpoint_db() -> sqlite3.Connection:
     """Open the checkpoint database and prove it can be written."""
-    path = CHECKPOINT_PATH
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        CHECKPOINT_PATH.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise StartupError(CHECKPOINT_FOLDER_FAILED.format(error=type(exc).__name__)) from None
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(path, check_same_thread=False)
+        conn = sqlite3.connect(CHECKPOINT_PATH, check_same_thread=False)
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("CREATE TABLE sf_write_probe (x)")
         conn.rollback()
@@ -271,6 +272,7 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
 
     app = FastAPI(title="SovereignFin-3M API", version="0.1.0", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, _invalid_body)
+    app.add_exception_handler(400, _unparsable_body)
     app.add_middleware(_AskBodyLimit)
     app.add_middleware(
         CORSMiddleware,
@@ -281,11 +283,7 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
-    @app.post(
-        ASK_PATH,
-        response_model=AskResponse,
-        responses={500: {"model": ErrorDetail}, 503: {"model": ErrorDetail}},
-    )
+    @app.post(ASK_PATH, response_model=AskResponse, responses=ERROR_RESPONSES)
     async def ask(request: AskRequest) -> Response | AskResponse:
         return await _answer(app, request)
 
@@ -304,6 +302,13 @@ async def _invalid_body(request: Request, exc: RequestValidationError) -> JSONRe
     """FastAPI's 422 error list without the input and context it would echo."""
     detail = [{k: v for k, v in e.items() if k not in ECHOED_ERROR_KEYS} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
+
+
+async def _unparsable_body(request: Request, exc: HTTPException) -> Response:
+    """A body json.loads cannot read (not UTF-8, a huge integer, deep nesting) is a 422 as well."""
+    if exc.detail == BODY_NOT_PARSED:
+        return JSONResponse(status_code=422, content={"detail": [UNPARSABLE_BODY]})
+    return await http_exception_handler(request, exc)
 
 
 class _AskBodyLimit:
