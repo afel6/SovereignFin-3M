@@ -21,11 +21,15 @@ MAX_EVIDENCE_ITEMS = 24
 MAX_SQL_ROWS = 20  # evidence rows per SQL call (all rows still go to the chart)
 MAX_ROW_CHARS = 300
 MAX_ANOMALY_ITEMS = 10
-SYNTHETIC_PREFIX = "Synthetic ERP data: "
 WINDOW_CHARS = 500
 KG_ID_HEX_CHARS = 16
 KG_FIELD_SEPARATOR = "\x1f"
-_SPECIAL_SUFFIXES = (":header", ":empty")
+_SCOPE_SUFFIXES = (":header", ":empty")
+
+
+def is_scope_item(evidence_id: str) -> bool:
+    """Tell whether an evidence id is a query's scope line (header or empty result)."""
+    return evidence_id.endswith(_SCOPE_SUFFIXES)
 
 
 def fmt_value(value: object) -> str:
@@ -110,10 +114,7 @@ def sql_header_text(
     """Describe a named query's scope so the answer can state what the rows cover."""
     start = params.get("start_date") or "any"
     end = params.get("end_date") or "any"
-    text = (
-        f"{SYNTHETIC_PREFIX}{name} for {ticker or 'all companies'}, "
-        f"invoices {start} to {end}: {n_rows} rows"
-    )
+    text = f"{name} for {ticker or 'all companies'}, invoices {start} to {end}: {n_rows} rows"
     if name == "late_payments":
         text += f"; late means paid more than {params.get('min_days_late')} days after the due date"
     elif name == "anomaly_summary":
@@ -140,7 +141,7 @@ def sql_row_id(name: str, ticker: str | None, row: Mapping[str, object]) -> str:
         return f"top_transactions:{fmt_value(row.get('txn_id'))}"
     if name == "anomaly_summary":
         return f"anomaly_summary:{ticker or 'all'}:{fmt_value(row.get('model_version'))}"
-    return f"{name}:{ticker or 'all'}"
+    raise ValueError(f"unknown query name: {name}")
 
 
 def sql_evidence(
@@ -219,7 +220,7 @@ def label(evidence: Sequence[Evidence]) -> dict[str, Evidence]:
     """Number evidence E1..En for the prompt, keeping scope items when over the item limit."""
     items = list(evidence)
     if len(items) > MAX_EVIDENCE_ITEMS:
-        special = [i for i, e in enumerate(items) if e["id"].endswith(_SPECIAL_SUFFIXES)]
+        special = [i for i, e in enumerate(items) if is_scope_item(e["id"])]
         keep = set(special[:MAX_EVIDENCE_ITEMS])
         for i in range(len(items)):
             if len(keep) >= MAX_EVIDENCE_ITEMS:

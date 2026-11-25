@@ -63,7 +63,11 @@ def _segments(text: str) -> list[str]:
 
 
 def _segment_ok(segment: str, labels: Mapping[str, Evidence], question: str) -> bool:
-    texts = [labels[label]["text"] for label in _cited_labels(segment, labels)]
+    cited = _cited_labels(segment, labels)
+    if not cited:
+        found = numbers.extract(segment)
+        return not (found.numbers or found.dates or found.labels)
+    texts = [labels[label]["text"] for label in cited]
     return not numbers.unsupported(segment, texts, question)
 
 
@@ -164,6 +168,8 @@ def check(draft: DraftDict, labels: Mapping[str, Evidence], question: str) -> Re
     segments = _segments(kept)
     citations = [_citation(label, labels[label], segments) for label in order]
     final = _SPACES.sub(" ", _renumber(kept, order)).strip()
+    if safety.leaks_secret(final):
+        return _result("refused", messages.REFUSED, [], [])
     return _result("answered", final, citations, warnings)
 
 

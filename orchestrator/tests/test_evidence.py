@@ -8,7 +8,7 @@ import pytest
 
 from atlas_kv.api import Fact
 from orchestrator import evidence as ev
-from orchestrator.tests.conftest import APPLE_PASSAGE, LATE_ROWS, TESLA_HITS
+from orchestrator.tests.conftest import APPLE_PASSAGE, LATE_ROWS, TESLA_HITS, evidence_item
 from rag_engine.api import Passage
 
 LATE_PARAMS = {"start_date": "2023-01-01", "end_date": "2023-12-31", "min_days_late": 15}
@@ -32,7 +32,7 @@ def passage(context_id: str, ticker: str, text: str = "t", score: float = 0.5) -
 
 def item(item_id: str) -> dict:
     """A minimal evidence item."""
-    return {"id": item_id, "source": "sql", "ticker": None, "text": item_id}
+    return evidence_item(item_id, item_id, "sql")
 
 
 @pytest.mark.parametrize(
@@ -131,7 +131,6 @@ def test_keep_tickers_ignores_score(score):
     assert ev.keep_tickers([p], ["AAPL"]) == ([p], False)
 
 
-PRE = "Synthetic ERP data: "
 DATES = {"start_date": "2023-01-01", "end_date": "2023-12-31"}
 
 
@@ -140,15 +139,15 @@ FLAG_RULE = "; flagged means an anomaly score of at least 0.7"
 # fmt: off
 HEADER_CASES = [
     ("late_payments", "AAPL", LATE_PARAMS, 2,
-     PRE + "late_payments for AAPL, invoices 2023-01-01 to 2023-12-31: 2 rows" + LATE_RULE),
+     "late_payments for AAPL, invoices 2023-01-01 to 2023-12-31: 2 rows" + LATE_RULE),
     ("anomaly_summary", "AAPL", {**DATES, "min_score": 0.7}, 3,
-     PRE + "anomaly_summary for AAPL, invoices 2023-01-01 to 2023-12-31: 3 rows" + FLAG_RULE),
+     "anomaly_summary for AAPL, invoices 2023-01-01 to 2023-12-31: 3 rows" + FLAG_RULE),
     ("vendor_payments", None, {}, 0,
-     PRE + "vendor_payments for all companies, invoices any to any: 0 rows"),
+     "vendor_payments for all companies, invoices any to any: 0 rows"),
     ("top_transactions", "TSLA", {"start_date": None, "end_date": "2023-06-30"}, 5,
-     PRE + "top_transactions for TSLA, invoices any to 2023-06-30: 5 rows"),
+     "top_transactions for TSLA, invoices any to 2023-06-30: 5 rows"),
     ("company_overview", "MSFT", {"start_date": "2022-01-01"}, 1,
-     PRE + "company_overview for MSFT, invoices 2022-01-01 to any: 1 rows"),
+     "company_overview for MSFT, invoices 2022-01-01 to any: 1 rows"),
 ]
 # fmt: on
 
@@ -250,7 +249,7 @@ def test_sql_evidence_no_rows_gives_one_empty_item():
             "id": "late_payments:AAPL:empty",
             "source": "sql",
             "ticker": "AAPL",
-            "text": "Synthetic ERP data: late_payments for AAPL, invoices 2023-01-01 to "
+            "text": "late_payments for AAPL, invoices 2023-01-01 to "
             "2023-12-31: 0 rows; late means paid more than 15 days after the due date",
         }
     ]

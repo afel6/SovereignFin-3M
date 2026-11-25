@@ -20,7 +20,6 @@ DEFAULT_MIN_DAYS_LATE = 15
 ANOMALY_FLAG_SCORE = 0.5
 MAX_ANOMALY_K = 20
 YEAR_FILTER_FETCH = 200
-NULLABLE_TICKER_QUERIES = frozenset({"late_payments", "top_transactions", "anomaly_summary"})
 CLARIFY_QUERIES = frozenset({"company_overview", "vendor_payments"})
 
 SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
@@ -88,9 +87,11 @@ def _exit(kind: Exit, message: str, years: tuple[int, ...], warnings: Sequence[s
     return Decision(kind, message, (), (), (), years, tuple(warnings))
 
 
-def _initial_routes(question: str, plan: Plan | None, rq: QueryName | None) -> set[Route]:
+def _initial_routes(
+    question: str, plan: Plan | None, rule_query_name: QueryName | None
+) -> set[Route]:
     routes: set[Route] = set(plan.routes if plan else ()) | set(rule_routes(question))
-    if rq or (plan and plan.sql_query):
+    if rule_query_name or (plan and plan.sql_query):
         routes.add("sql")
     if "kg" in routes:
         routes.add("rag")
@@ -98,10 +99,10 @@ def _initial_routes(question: str, plan: Plan | None, rq: QueryName | None) -> s
 
 
 def _resolve_query(
-    rq: QueryName | None, plan: Plan | None, tickers: Sequence[str]
+    rule_query_name: QueryName | None, plan: Plan | None, tickers: Sequence[str]
 ) -> QueryName | None:
-    if rq:
-        return rq
+    if rule_query_name:
+        return rule_query_name
     if plan and plan.sql_query:
         return plan.sql_query
     return "company_overview" if tickers else None
@@ -193,9 +194,9 @@ def decide(question: str, plan: Plan | None, tickers: Sequence[str]) -> Decision
     """Turn the question, the plan (None when planning failed) and tickers into a Decision."""
     if plan and plan.harmful:
         return _exit("refused", messages.REFUSED, (), ())
-    rq = rule_query(question)
-    routes = _initial_routes(question, plan, rq)
-    query = _resolve_query(rq, plan, tickers) if "sql" in routes else None
+    rule_query_name = rule_query(question)
+    routes = _initial_routes(question, plan, rule_query_name)
+    query = _resolve_query(rule_query_name, plan, tickers) if "sql" in routes else None
     routes, warnings = _drop_unmatched_sql(routes, query)
     years = question_years(question)
     routes, period_warnings = _drop_uncovered_period(routes, years)

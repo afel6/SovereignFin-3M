@@ -90,6 +90,7 @@ def test_link_unmatched_text_is_empty_and_not_truncated():
 RESOLVES_CASES = [
     pytest.param("Zorblax Corp", False, id="unknown_company_resolves"),
     pytest.param("Apple Inc.", True, id="company_name_with_suffix_missed"),
+    pytest.param("Visa Inc.", True, id="company_name_equals_casefolded"),
     pytest.param("apple", True, id="alias_lookup_case_sensitive"),
     pytest.param("$AAPL", True, id="dollar_symbol_missed"),
     pytest.param("brk.a", True, id="lowercase_dotted_symbol_missed"),

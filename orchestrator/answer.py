@@ -5,12 +5,13 @@ The answer is built from the evidence texts themselves, so it computes no number
 
 from collections.abc import Mapping
 
+from orchestrator.evidence import is_scope_item
 from orchestrator.state import DraftDict, Evidence
 
 TEMPLATE_MAX_ITEMS = 5
 REST_IN_CHART = "The rest are in the chart."
+SQL_LEAD = "Results from the synthetic ERP data."
 ANOMALY_LEAD = "Highest stored anomaly scores in the synthetic ERP data."
-_SPECIAL_SUFFIXES = (":header", ":empty")
 _EMPTY_SUFFIX = ":empty"
 
 
@@ -28,13 +29,22 @@ def _has_anomaly_hits(labels: Mapping[str, Evidence]) -> bool:
     )
 
 
+def _leads(labels: Mapping[str, Evidence]) -> list[str]:
+    leads = []
+    if any(item["source"] == "sql" for item in labels.values()):
+        leads.append(SQL_LEAD)
+    if _has_anomaly_hits(labels):
+        leads.append(ANOMALY_LEAD)
+    return leads
+
+
 def template(labels: Mapping[str, Evidence]) -> DraftDict:
     """Write header and empty items plus up to TEMPLATE_MAX_ITEMS others as cited sentences."""
-    sentences = [ANOMALY_LEAD] if _has_anomaly_hits(labels) else []
+    sentences = _leads(labels)
     written = 0
     skipped = False
     for label, item in labels.items():
-        special = item["id"].endswith(_SPECIAL_SUFFIXES)
+        special = is_scope_item(item["id"])
         if not special and written >= TEMPLATE_MAX_ITEMS:
             skipped = True
             continue

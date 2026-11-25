@@ -45,7 +45,7 @@ def _usable(result: ToolResult | None, cited_ids: Collection[str]) -> bool:
 def build(results: Sequence[ToolResult | None], cited_ids: Collection[str]) -> ChartDict | None:
     """Chart the first result that has rows and a cited evidence item, else return None."""
     for result in results:
-        if result is None or not _usable(result, cited_ids):
+        if not _usable(result, cited_ids):
             continue
         chart_type, x_field, y_field, title = CHARTS[str(result["chart_kind"])]
         return ChartDict(

@@ -103,10 +103,11 @@ def test_scale_words_and_suffixes(text, scale, unit):
     assert (n.value, n.scale, n.unit) == (D(5), scale, unit)
 
 
-def test_spaced_single_letter_is_not_a_scale():
-    """A single letter after a space is not a scale suffix."""
+def test_spaced_single_letter_is_a_scale():
+    """A single-letter scale suffix may follow one space."""
     n = _one("383 B")
-    assert (n.value, n.scale, n.explicit_scale) == (D(383), D(1), False)
+    assert (n.value, n.scale, n.explicit_scale) == (D(383), D(10) ** 9, True)
+    assert _one("20 x").unit == "x"
 
 
 @pytest.mark.parametrize("text", ["2023a", "3D", "1990s", "10b5"])
@@ -313,6 +314,15 @@ REJECT = [
     ("4", ["late_amount=48210.75"], "", "verbatim_fallback_matches_inside_a_number"),
     ("36", ["1360 stores"], "", "verbatim_fallback_matches_digit_run"),
     ("Q3", ["Q34 outlook"], "", "label_matches_inside_a_longer_token"),
+    ("383 B", ["383 stores"], "", "spaced_suffix_needs_scaled_evidence"),
+    ("$900b", ["Apple sold units"], "Was revenue $900b?", "question_cannot_support_figure_label"),
+    ("$2T", ["Apple sold units"], "Was revenue $2T?", "question_cannot_support_currency_label"),
+    ("$900-billion", ["Apple sold units"], "Was revenue $900-billion?", "hyphen_scale_label"),
+    ("900m", ["Apple sold units"], "Was revenue 900m?", "glued_scale_label_backed_by_question"),
+    ("2T", ["Apple sold units"], "Was revenue 2T?", "trillion_letter_backed_by_question"),
+    ("900-billion", ["Apple sold units"], "Was it 900-billion?", "hyphen_scale_without_currency"),
+    ("19", ["COVID-19 cases"], "", "verbatim_not_glued_by_hyphen"),
+    ("12", ["See Note 12"], "", "verbatim_ignores_exempt_note"),
 ]
 
 

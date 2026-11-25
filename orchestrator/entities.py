@@ -162,27 +162,22 @@ def strip_suffix(name: str) -> str:
 
 
 @cache
-def _known_keys() -> tuple[frozenset[str], frozenset[str]]:
-    """Casefolded symbols/names, and suffix-stripped names, of the reference list."""
-    exact: set[str] = set()
-    stripped: set[str] = set()
+def _known_keys() -> frozenset[str]:
+    """Casefolded symbols, aliases and company names of the reference list."""
+    keys: set[str] = set()
     for company in companies():
-        exact.add(company.ticker.casefold())
-        for name in _names(company):
-            exact.add(name.casefold())
-            stripped.add(strip_suffix(name))
-    return frozenset(exact), frozenset(stripped)
+        keys.add(company.ticker.casefold())
+        keys.update(name.casefold() for name in _names(company))
+    return frozenset(keys)
 
 
 def resolves(name: str) -> bool:
     """Tell whether a name refers to a company of the reference list."""
     if link(name).tickers:
         return True
-    exact, stripped = _known_keys()
+    known = _known_keys()
     key = name.strip().removeprefix("$").casefold()
-    if key in exact or key.replace(".", "-") in exact:
-        return True
-    return strip_suffix(name) in stripped
+    return key in known or key.replace(".", "-") in known
 
 
 def unknown_names(question: str, names: Sequence[str]) -> list[str]:

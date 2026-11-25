@@ -82,7 +82,7 @@ _NUMBER_RE = re.compile(
     (?P<digits>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)
     (?P<suf>
         \s?(?:%|(?i:percent|per\ cent|thousands?|millions?|billions?|trillions?|bn|mm))
-        |[KkMBx]
+        |\ ?[KkMBx]
     )?
     (?(open)\))
     (?!\w|[.,]\d|-\w)
@@ -92,6 +92,10 @@ _NUMBER_RE = re.compile(
 _DECLARED_RE = re.compile(r"\bin\s+(thousands|millions|billions)\b")
 _LABEL_STRIP = ".,;:!?()[]{}\"'‘’“”"
 _DIGIT_RE = re.compile(r"\d")
+_CURRENCY_OR_PERCENT_RE = re.compile(r"[$€£¥%]")
+_FIGURE_LABEL_RE = re.compile(
+    r"[0-9][0-9,.]*(?:-?(?:k|m|b|t|bn|mm|x|thousand|million|billion|trillion)s?)?"
+)
 
 
 @dataclass(frozen=True)
@@ -167,8 +171,7 @@ def _number(match: re.Match[str]) -> Number:
     clean = digits.replace(",", "")
     value = Decimal(clean)
     suffix = " ".join((match["suf"] or "").split()).casefold()
-    if suffix.endswith("s") and suffix != "bs":
-        suffix = suffix[:-1]
+    suffix = suffix.removesuffix("s")
     unit = ""
     if suffix in _PERCENT_WORDS:
         unit = UNIT_PERCENT
@@ -253,27 +256,39 @@ def matches(n: Number, m: Number, declared: Decimal | None) -> bool:
 @dataclass(frozen=True)
 class _Evidence:
     folded: str
+    plain: str  # casefolded text with form, item, note and rule references blanked
     tokens: Tokens
     declared: Decimal | None
 
 
-def _has_year(year: str, text: str) -> bool:
+def has_year(year: int | str, text: str) -> bool:
+    """Tell whether a four-digit year stands in a text, not inside a longer digit run."""
     return re.search(rf"(?<!\d){year}(?!\d)", text) is not None
 
 
 def _verbatim(token: str, folded: str) -> bool:
-    """Tell whether a casefolded token stands on its own in a casefolded text."""
-    pattern = rf"(?<![0-9a-z.,]){re.escape(token)}(?![0-9a-z]|[.,][0-9])"
+    """Tell whether a casefolded token stands on its own in a casefolded text.
+
+    A match glued to a word by a hyphen ("19" in "covid-19") does not count.
+    """
+    pattern = rf"(?<![0-9a-z.,])(?<![0-9a-z]-){re.escape(token)}(?![0-9a-z]|[.,][0-9])(?!-[0-9a-z])"
     return re.search(pattern, folded) is not None
+
+
+def _figure_shaped(label: str) -> bool:
+    """Tell whether a label reads like an amount ("$900b", "900-billion", "50%")."""
+    if _CURRENCY_OR_PERCENT_RE.search(label):
+        return True
+    return _FIGURE_LABEL_RE.fullmatch(label.casefold()) is not None
 
 
 def _number_supported(n: Number, evidence: Sequence[_Evidence], question: str) -> bool:
     if n.is_year:
         year = str(int(n.value))
-        return _has_year(year, question) or any(_has_year(year, e.folded) for e in evidence)
+        return has_year(year, question) or any(has_year(year, e.folded) for e in evidence)
     raw = n.raw.casefold()
     return any(
-        _verbatim(raw, e.folded) or any(matches(n, m, e.declared) for m in e.tokens.numbers)
+        _verbatim(raw, e.plain) or any(matches(n, m, e.declared) for m in e.tokens.numbers)
         for e in evidence
     )
 
@@ -281,16 +296,15 @@ def _number_supported(n: Number, evidence: Sequence[_Evidence], question: str) -
 def _date_supported(d: DateToken, evidence: Sequence[_Evidence]) -> bool:
     raw = d.raw.casefold()
     return any(
-        _verbatim(raw, e.folded) or any(d.value == x.value for x in e.tokens.dates)
-        for e in evidence
+        _verbatim(raw, e.plain) or any(d.value == x.value for x in e.tokens.dates) for e in evidence
     )
 
 
 def _label_supported(label: str, evidence: Sequence[_Evidence], question: str) -> bool:
     folded = label.casefold()
-    return _verbatim(folded, question.casefold()) or any(
-        _verbatim(folded, e.folded) for e in evidence
-    )
+    if not _figure_shaped(label) and _verbatim(folded, question.casefold()):
+        return True
+    return any(_verbatim(folded, e.plain) for e in evidence)
 
 
 def unsupported(sentence: str, evidence_texts: Sequence[str], question: str) -> list[str]:
@@ -299,7 +313,15 @@ def unsupported(sentence: str, evidence_texts: Sequence[str], question: str) -> 
     An empty list means every number, date and label in the sentence is supported.
     """
     tokens = extract(sentence)
-    evidence = [_Evidence(t.casefold(), extract(t), declared_scale(t)) for t in evidence_texts]
+    evidence = [
+        _Evidence(
+            t.casefold(),
+            _EXEMPT_RE.sub(_blank, t).casefold(),
+            extract(t),
+            declared_scale(t),
+        )
+        for t in evidence_texts
+    ]
     bad: list[tuple[int, str]] = []
     bad.extend(
         (n.start, n.raw) for n in tokens.numbers if not _number_supported(n, evidence, question)

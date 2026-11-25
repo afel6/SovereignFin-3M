@@ -8,7 +8,7 @@ import pytest
 
 from orchestrator import answer, evidence, guard_out, messages
 from orchestrator.state import Evidence
-from orchestrator.tests.conftest import LATE_ROWS, TESLA_HITS
+from orchestrator.tests.conftest import LATE_ROWS, TESLA_HITS, evidence_item
 from rdl_engine.api import AnomalyHit
 
 QUESTION = "Show the vendor payment records for the companies"
@@ -16,8 +16,8 @@ RANGE = {"start_date": "2023-01-01", "end_date": "2023-12-31"}
 LEAD = "Highest stored anomaly scores in the synthetic ERP data."
 
 
-def _ev(text: str, id_: str = "row:1", source: str = "sql") -> Evidence:
-    return Evidence(id=id_, source=source, ticker=None, text=text)  # type: ignore[typeddict-item]
+def _ev(text: str, id_: str = "row:1", source: str = "rag") -> Evidence:
+    return evidence_item(id_, text, source)  # type: ignore[return-value]
 
 
 def _labels(items: Sequence[Evidence]) -> dict[str, Evidence]:
@@ -114,6 +114,16 @@ def test_constants_match_the_spec():
     """Changing the cap or the note wording is a visible contract change."""
     assert answer.TEMPLATE_MAX_ITEMS == 5
     assert answer.REST_IN_CHART == "The rest are in the chart."
+
+
+def test_sql_items_get_sql_lead_first_without_digit_or_citation():
+    """SQL evidence is introduced as synthetic data; with anomaly hits the SQL lead comes first."""
+    labels = _labels([_ev("Scope: 2 rows", "q:all:header", "sql"), _ev("row", "r:1", "sql")])
+    text = answer.template(labels)["answer"]
+    assert text.startswith(answer.SQL_LEAD + " Scope: 2 rows [E1].")
+    both = _labels([*labels.values(), *evidence.anomaly_evidence(TESLA_HITS, "TSLA", [])])
+    assert answer.template(both)["answer"].startswith(f"{answer.SQL_LEAD} {LEAD} ")
+    assert answer.SQL_LEAD not in answer.template(_labels([_ev("x")]))["answer"]
 
 
 def test_anomaly_hits_get_lead_sentence_first_without_digit_or_citation():

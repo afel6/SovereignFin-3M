@@ -113,6 +113,15 @@ def test_leak_inside_a_segment_that_would_be_pruned_is_still_refused() -> None:
     assert out["answer"] == messages.REFUSED
 
 
+def test_secret_rejoined_by_marker_removal_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Removing an unknown marker can rejoin a split secret (leak_check_on_raw_draft_only)."""
+    secret = "abcdefgh" + "ijklmnop"
+    monkeypatch.setenv("NVIDIA_API_KEY", secret)
+    out = run(f"Apple is a company {secret[:8]}[E9]{secret[8:]} [E1].")
+    assert out["outcome"] == "refused"
+    assert out["answer"] == messages.REFUSED
+
+
 # --- steps 3-4: links, markers ---
 
 
@@ -260,16 +269,18 @@ def test_uncited_segment_without_digits_is_kept() -> None:
     assert out["warnings"] == []
 
 
-@pytest.mark.parametrize(
-    "tail",
-    ["It was filed in the 10-K.", "That was in 2023."],
-    ids=["exempt_token_pruned", "question_year_pruned"],
-)
-def test_uncited_segment_with_only_exempt_or_question_tokens_is_kept(tail: str) -> None:
-    """An uncited segment is checked against no evidence: exempt tokens and question years pass."""
-    out = run(f"{SALES} [E1]. {tail}")
-    assert out["answer"] == f"{SALES} [1]. {tail}"
+def test_uncited_segment_with_only_exempt_token_is_kept() -> None:
+    """An uncited segment with only an exempt form name has no figure to check."""
+    out = run(f"{SALES} [E1]. It was filed in the 10-K.")
+    assert out["answer"] == f"{SALES} [1]. It was filed in the 10-K."
     assert out["warnings"] == []
+
+
+def test_uncited_segment_with_question_year_is_pruned() -> None:
+    """The question never supports a figure of an uncited segment."""
+    out = run(f"{SALES} [E1]. That was in 2023.")
+    assert out["answer"] == f"{SALES} [1]."
+    assert out["warnings"] == [messages.W_PRUNED]
 
 
 def test_no_citation_left_after_pruning_is_not_found() -> None:

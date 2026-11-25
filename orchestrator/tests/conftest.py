@@ -224,8 +224,14 @@ def app_client() -> Iterator[Any]:
     """A TestClient on the real app (lifespan run, in-memory checkpointer, no warm-up)."""
     from fastapi.testclient import TestClient
     from langgraph.checkpoint.memory import InMemorySaver
+
     from orchestrator.app import create_app
 
     app = create_app(checkpointer=InMemorySaver(), warm_up=False)
     with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
         yield client
+
+
+def evidence_item(id: str, text: str, source: str = "rag", ticker: str | None = None) -> dict:
+    """A minimal evidence item."""
+    return {"id": id, "source": source, "ticker": ticker, "text": text}

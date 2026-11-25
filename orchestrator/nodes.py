@@ -5,7 +5,6 @@ Every step takes the run state and the run context and returns a partial update 
 
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Sequence
 
@@ -21,6 +20,7 @@ from orchestrator import (
     guard_out,
     llm,
     messages,
+    numbers,
     prompts,
     routing,
     safety,
@@ -33,13 +33,13 @@ from rdl_engine import api as rdl_api
 MAX_EFFECTIVE_CHARS = 4000
 RAG_K = 5
 KG_K = 8
-TOOL_NODES = ("rag", "sql", "anomaly", "kg")
+TOOL_NODES = routing.ROUTE_ORDER
 DEADLINE_PASSED = "The request ran past its time limit."
 
 _NOT_RUN_ERRORS = (queries.QueryParamsError, queries.UnknownQueryError)
 
 
-def _exit(outcome: str, text: str) -> Result:
+def _exit_result(outcome: str, text: str) -> Result:
     return {
         "answer": text,
         "outcome": outcome,  # type: ignore[typeddict-item]
@@ -92,7 +92,7 @@ def guard_in_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
         "unknown_names": [],
     }
     if safety.screen(effective) is not None:
-        update["result"] = _exit("refused", messages.REFUSED)
+        update["result"] = _exit_result("refused", messages.REFUSED)
     return update
 
 
@@ -132,7 +132,7 @@ def plan_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
         "warnings": [*warnings, *decision.warnings],
     }
     if decision.exit:
-        update["result"] = _exit(decision.exit, decision.message)
+        update["result"] = _exit_result(decision.exit, decision.message)
     return update
 
 
@@ -200,7 +200,7 @@ def _year_uncovered(years: Sequence[int], texts: Sequence[str]) -> bool:
     for year in years:
         if year in routing.KNOWN_YEARS:
             continue
-        if not any(re.search(rf"(?<!\d){year}(?!\d)", text) for text in texts):
+        if not any(numbers.has_year(year, text) for text in texts):
             return True
     return False
 
@@ -208,14 +208,14 @@ def _year_uncovered(years: Sequence[int], texts: Sequence[str]) -> bool:
 def _early_exit(state: AskState, items: list[Evidence]) -> tuple[Result, str | None] | None:
     """Apply outcome rules 6-8; return the exit and an extra warning, or None to continue."""
     if not items:
-        return _exit("not_found", messages.NOT_FOUND), None
+        return _exit_result("not_found", messages.NOT_FOUND), None
     texts = [item["text"] for item in items]
     unknown = state.get("unknown_names") or []
     if not state.get("tickers") and any(not entities.named_in(n, texts) for n in unknown):
-        return _exit("not_found", messages.UNKNOWN_COMPANY), messages.W_UNKNOWN_COMPANY
+        return _exit_result("not_found", messages.UNKNOWN_COMPANY), messages.W_UNKNOWN_COMPANY
     years = routing.question_years(state["effective_question"])
     if _year_uncovered(years, texts):
-        return _exit("not_found", messages.YEAR_NOT_COVERED), messages.W_OUT_OF_CORPUS_YEAR
+        return _exit_result("not_found", messages.YEAR_NOT_COVERED), messages.W_OUT_OF_CORPUS_YEAR
     return None
 
 
