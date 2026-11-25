@@ -338,6 +338,67 @@ def test_window_follows_a_year_when_the_segment_has_no_figure() -> None:
     assert "2023" in out["citations"][0]["text"]
 
 
+FOLD_FILLERS = [
+    pytest.param("…", id="ellipsis"),
+    pytest.param("­", id="soft_hyphen"),
+    pytest.param("​", id="zero_width_space"),
+    pytest.param("ﬁ", id="fi_ligature"),
+    pytest.param("™", id="trade_mark"),
+    pytest.param("é", id="combining_acute"),
+    pytest.param("Ⅻ", id="roman_twelve"),
+]
+TAIL = " tail" * 200
+WINDOW_MAX = 500
+
+
+@pytest.mark.parametrize("filler", FOLD_FILLERS)
+def test_window_holds_figure_after_characters_that_change_when_folded(filler: str) -> None:
+    """Text before the figure that folds to another length does not shift the window."""
+    text = ("Note " + filler) * 300 + f" Total net sales were {FIGURE} in 2023." + TAIL
+    out = run("$383.3 billion in 2023 [E1]", labels_long(text))
+    window = out["citations"][0]["text"]
+    assert out["outcome"] == "answered"
+    assert len(window) <= WINDOW_MAX
+    assert FIGURE in window
+    assert window in text
+
+
+@pytest.mark.parametrize("filler", FOLD_FILLERS)
+def test_window_holds_date_after_characters_that_change_when_folded(filler: str) -> None:
+    """A date written another way in the sentence still centres the window on the evidence date."""
+    text = ("Note " + filler) * 300 + " Filed on 2023-03-15 with the regulator." + TAIL
+    out = run("Filed on March 15, 2023 [E1].", labels_long(text))
+    window = out["citations"][0]["text"]
+    assert "2023-03-15" in window
+    assert len(window) <= WINDOW_MAX
+    assert window in text
+
+
+@pytest.mark.parametrize("filler", FOLD_FILLERS)
+def test_window_holds_label_after_characters_that_change_when_folded(filler: str) -> None:
+    """A year found in the evidence positions the window after folded-length changes too."""
+    text = ("Note " + filler) * 300 + " Reported in fiscal 2023 results." + TAIL
+    out = run("Results for 2023 [E1].", labels_long(text))
+    window = out["citations"][0]["text"]
+    assert "fiscal 2023" in window
+    assert len(window) <= WINDOW_MAX
+    assert window in text
+
+
+def test_window_holds_label_that_matches_only_under_full_casefold() -> None:
+    """A label backed through casefolding ("ß" as "ss") also positions the window."""
+    text = f"{PAD}Reported for STRASSE-12 results.{PAD}"
+    out = run("Results for Straße-12 [E1].", labels_long(text))
+    assert "STRASSE-12" in out["citations"][0]["text"]
+
+
+def test_window_holds_the_timestamp_that_backs_the_sentence() -> None:
+    """A timestamp centres on the evidence timestamp with its time, not an earlier one that day."""
+    text = f"First run 2026-11-24T01:00:00+00:00.{PAD}Last run 2026-11-24T23:24:54+00:00.{PAD}"
+    out = run("Last run 2026-11-24T23:24:54+00:00 [E1].", labels_long(text))
+    assert "2026-11-24T23:24:54+00:00" in out["citations"][0]["text"]
+
+
 def test_window_starts_at_the_beginning_when_nothing_is_found() -> None:
     """No figure, date or label gives the first 500 characters (window_position_invented)."""
     text = f"Opening words. {PAD}{PAD}"

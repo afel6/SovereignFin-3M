@@ -1,7 +1,7 @@
 """Template answers for sql-only and anomaly-only routes, checked through the output guard."""
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -210,8 +210,8 @@ def _summary_rows() -> list[dict[str, object]]:
             "flagged_count": 88,
             "max_score": 0.981,
             "avg_score": 0.1234567,
-            "data_snapshot": "2024-01-15",
-            "last_scored_at": date(2024, 1, 16),
+            "data_snapshot": 1732490694,
+            "last_scored_at": datetime(2024, 1, 16, 23, 24, 54, 945593, tzinfo=UTC),
         }
     ]
 
@@ -255,7 +255,91 @@ def test_template_passes_output_guard_answered_and_cited(case: str):
     labels: Mapping[str, Evidence] = _labels(GUARD_CASES[case]())
     result = guard_out.check(answer.template(labels), labels, QUESTION)
     assert result["outcome"] == "answered"
-    assert "PRUNED" not in result["warnings"]
-    assert "UNVERIFIED" not in result["warnings"]
+    assert result["warnings"] == []
     assert result["answer"] != messages.NOT_FOUND
     assert len(result["citations"]) >= 1
+    assert _cited_ids(result) == _quoted_ids(labels)
+
+
+def _quoted_ids(labels: Mapping[str, Evidence]) -> list[str]:
+    """Ids the template quotes: every scope item and the first TEMPLATE_MAX_ITEMS others."""
+    others = [i["id"] for i in labels.values() if not evidence.is_scope_item(i["id"])]
+    kept = set(others[: answer.TEMPLATE_MAX_ITEMS])
+    return [i["id"] for i in labels.values() if evidence.is_scope_item(i["id"]) or i["id"] in kept]
+
+
+def _cited_ids(result) -> list[str]:
+    return [c["id"] for c in result["citations"]]
+
+
+# --- templates over the column types the database driver returns -------------------
+
+D = Decimal
+SCORED = datetime(2026, 11, 24, 23, 24, 54, 945593, tzinfo=UTC)
+BASELINES: dict[str, dict[str, object]] = {
+    "company_overview": _overview_rows()[0],
+    "vendor_payments": _vendor_row(0),
+    "late_payments": dict(LATE_ROWS[0]),
+    "top_transactions": _txn_rows()[1],
+    "anomaly_summary": _summary_rows()[0],
+}
+SWEEP_VALUES = {
+    "dec_large": D("98765432.10"),
+    "dec_negative": D("-0.50"),
+    "dec_numeric_14_2_max": D("999999999999.99"),
+    "date": date(2023, 12, 29),
+    "dt_utc_micro": SCORED,
+    "dt_minus8": datetime(2026, 11, 24, 23, 24, 54, tzinfo=timezone(timedelta(hours=-8))),
+    "dt_naive": datetime(2026, 11, 24, 23, 24, 54),
+    "int_max": 2**63 - 1,
+    "int_min": -(2**63),
+    "none": None,
+    "float_long": 0.1234567890123456,
+    "float_tiny": 1.5e-05,
+    "invoice_code": "INV-2023-03-15-01",
+}
+
+
+def _sweep_cases():
+    for name, base in BASELINES.items():
+        for column in base:
+            for key, value in SWEEP_VALUES.items():
+                yield pytest.param(name, {**base, column: value}, id=f"{name}-{column}-{key}")
+
+
+@pytest.mark.parametrize("name,row", list(_sweep_cases()))
+def test_template_passes_output_guard_for_driver_typed_values(name: str, row):
+    """Any value a driver column can hold is quoted verbatim, so the guard keeps every sentence."""
+    labels = _labels(_sql(name, [row]))
+    result = guard_out.check(answer.template(labels), labels, QUESTION)
+    assert result["outcome"] == "answered"
+    assert result["warnings"] == []
+    assert _cited_ids(result) == _quoted_ids(labels)
+
+
+def _hit_with(**changes) -> AnomalyHit:
+    return _hit(1).model_copy(update=changes)
+
+
+HIT_CASES = {
+    "amount_cent": {"amount": 0.01},
+    "amount_1e15": {"amount": 1e15},
+    "amount_beyond_2_53": {"amount": float(2**53 + 1)},
+    "score_zero": {"score": 0.0},
+    "score_one": {"score": 1.0},
+    "vendor_id_max": {"vendor_id": 2**63 - 1},
+    "transaction_id_max": {"transaction_id": "9223372036854775807"},
+    "invoice_date_jan_1": {"invoice_date": date(2021, 1, 1)},
+    "no_reasons": {"reasons": []},
+    "ratio_reason": {"reasons": ["Amount 3.5x the vendor median"]},
+}
+
+
+@pytest.mark.parametrize("changes", HIT_CASES.values(), ids=list(HIT_CASES))
+def test_anomaly_template_passes_output_guard_for_edge_hit_values(changes):
+    """Edge amounts, scores, ids and reasons of a stored hit survive the output guard."""
+    labels = _labels(evidence.anomaly_evidence([_hit_with(**changes)], "TSLA", [2023]))
+    result = guard_out.check(answer.template(labels), labels, QUESTION)
+    assert result["outcome"] == "answered"
+    assert result["warnings"] == []
+    assert _cited_ids(result) == _quoted_ids(labels)

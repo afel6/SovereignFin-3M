@@ -74,3 +74,19 @@ def test_all_company_anomalies_of_a_year_cite_real_transactions_of_that_year(
     assert response.citations
     assert all(invoiced.get(c.id, "").startswith("2023-") for c in response.citations)
     assert messages.W_ANOMALY_TRUNCATED not in response.warnings
+
+
+def test_anomaly_summary_row_with_real_column_types_is_cited(memory_graphs, stub_llm):
+    """The flagged-count row of anomaly_summary survives the output guard and is cited."""
+    stub_llm([plan_json(routes=["sql"], companies=["Microsoft"], sql_query="anomaly_summary")])
+    request = AskRequest(question="Any red flags in Microsoft invoices for 2022?")
+    response = graph.answer(memory_graphs, request, time.monotonic() + DEADLINE_S)
+    ids = [c.id for c in response.citations]
+    rows = [
+        i
+        for i in ids
+        if i.startswith("anomaly_summary:MSFT:") and not i.endswith((":header", ":empty"))
+    ]
+    assert response.outcome == "answered"
+    assert messages.W_PRUNED not in response.warnings
+    assert rows, ids

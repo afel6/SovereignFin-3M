@@ -2,6 +2,7 @@
 
 import datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -207,6 +208,78 @@ def test_date_forms(text, raw, day):
 def test_invalid_date_is_not_a_date_token(text):
     """A string that is not a real calendar date gives no DateToken."""
     assert numbers.extract(text).dates == ()
+
+
+# --- extract: timestamps ----------------------------------------------------------
+
+TIMESTAMPS = [
+    "2026-11-24T23:24:54.945593+00:00",
+    "2026-11-24T23:24:54+00:00",
+    "2026-11-24T23:24:54-08:00",
+    "2026-11-24T23:24:54+05:53:28",
+    "2026-11-24T23:24:54",
+    "2026-11-24T23:24:54Z",
+    "2026-11-24T23:24",
+]
+STAMP = "2026-11-24T23:24:54+00:00"
+STAMP_EVIDENCE = [f"last_scored_at={STAMP}"]
+
+
+@pytest.mark.parametrize("ts", TIMESTAMPS)
+def test_timestamp_is_one_date_token(ts):
+    """A date followed by a time is a single date token with no numbers or labels left over."""
+    text = f"scored at {ts} ok"
+    toks = numbers.extract(text)
+    assert [(d.raw, d.value, d.start) for d in toks.dates] == [
+        (ts, datetime.date(2026, 11, 24), text.index(ts))
+    ]
+    assert toks.numbers == ()
+    assert toks.labels == ()
+
+
+@pytest.mark.parametrize("ts", TIMESTAMPS)
+def test_timestamp_in_row_text_backs_itself(ts):
+    """A timestamp copied from the evidence row is supported."""
+    assert numbers.unsupported(f"last_scored_at={ts} [E1].", [f"last_scored_at={ts}"], "") == []
+
+
+@pytest.mark.parametrize("figure", ["24", "54"])
+def test_time_parts_of_a_timestamp_back_no_figure(figure):
+    """The hour, minute or second inside an evidence timestamp never supports a number."""
+    sentence = f"{figure} invoices were flagged [E1]."
+    assert numbers.unsupported(sentence, STAMP_EVIDENCE, "") == [figure]
+
+
+def test_day_of_an_evidence_date_backs_no_figure():
+    """The day written inside an evidence date never supports a number of the sentence."""
+    assert numbers.unsupported(
+        "15 invoices were filed [E1].", ["Filed on March 15, 2023."], ""
+    ) == ["15"]
+
+
+def test_timestamp_with_other_time_on_same_day_is_unsupported():
+    """The same day with a different time is not backed by the evidence timestamp."""
+    other = "2026-11-24T10:00:00+00:00"
+    assert numbers.unsupported(f"Scored at {other} [E1].", STAMP_EVIDENCE, "") == [other]
+
+
+def test_timestamp_is_not_backed_by_date_only_evidence():
+    """A sentence naming a time needs evidence that names the same time."""
+    assert numbers.unsupported(f"Scored at {STAMP} [E1].", ["Scored on 2026-11-24."], "") == [STAMP]
+
+
+@pytest.mark.parametrize(
+    "sentence", ["Scored on 2026-11-24 [E1].", "Scored on November 24, 2026 [E1]."]
+)
+def test_date_only_sentence_is_backed_by_evidence_timestamp_of_that_day(sentence):
+    """A date without a time is supported by an evidence timestamp of the same day."""
+    evidence = ["last_scored_at=2026-11-24T23:24:54.945593+00:00"]
+    assert numbers.unsupported(sentence, evidence, "") == []
+
+
+def test_year_is_backed_by_year_inside_evidence_timestamp():
+    """The year of an evidence timestamp supports the same year in a sentence."""
+    assert numbers.unsupported("In 2026 [E1].", STAMP_EVIDENCE, "") == []
 
 
 # --- declared_scale ---------------------------------------------------------------
@@ -497,3 +570,17 @@ def test_unsupported_returns_tokens_in_text_order():
 def test_unsupported_date_matches_by_date_value():
     """A date in another written form but the same day is supported."""
     assert numbers.unsupported("On 15 March 2023", ["Filed Mar 15, 2023"], "") == []
+
+
+# --- module size ------------------------------------------------------------------
+
+MODULE_LINE_CAP = 400
+ORCHESTRATOR_DIR = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("module", ["numbers.py", "date_tokens.py"])
+def test_module_stays_within_line_cap(module):
+    """The number and date modules each exist and stay within the module line cap."""
+    path = ORCHESTRATOR_DIR / module
+    assert path.is_file()
+    assert len(path.read_text(encoding="utf-8").splitlines()) <= MODULE_LINE_CAP

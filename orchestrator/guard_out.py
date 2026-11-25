@@ -5,11 +5,12 @@ numbers the cited evidence does not back, renumbers the citations and cuts a sho
 of each cited evidence text.
 """
 
+import bisect
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
+from orchestrator import date_tokens, messages, numbers, safety
 from orchestrator import evidence as evidence_mod
-from orchestrator import messages, numbers, safety
 from orchestrator.state import CitationDict, DraftDict, Evidence, Result
 
 _MARKER = re.compile(r"\[E(\d+)\]")
@@ -85,9 +86,21 @@ def _second_pass_ok(text: str, labels: Mapping[str, Evidence], question: str) ->
     return all(not numbers.unsupported(s, texts, question) for s in _segments(text))
 
 
+def _source_offset(text: str, offset: int, transform: Callable[[str], str]) -> int:
+    """Map an offset in transform(text) to text: the last i with len(transform(text[:i])) <= it."""
+    if transform(text) == text:
+        return offset
+
+    def length(i: int) -> int:
+        return len(transform(text[:i]))
+
+    return bisect.bisect_right(range(len(text) + 1), offset, key=length) - 1
+
+
 def _find_folded(token: str, folded_text: str) -> int | None:
-    found = folded_text.find(token.casefold())
-    return found if found >= 0 else None
+    """Offset in folded_text of the token, both compared casefolded."""
+    found = folded_text.casefold().find(token.casefold())
+    return _source_offset(folded_text, found, str.casefold) if found >= 0 else None
 
 
 def _figure_position(segment: str, etext: str) -> int | None:
@@ -107,9 +120,9 @@ def _fallback_position(segment: str, etext: str) -> int | None:
     evidence_dates = numbers.extract(etext).dates
     for d in tokens.dates:
         for x in evidence_dates:
-            if d.value == x.value:
+            if date_tokens.backs(x, d):
                 return x.start
-    folded = etext.casefold()
+    folded = numbers.fold(etext)
     words = [d.raw for d in tokens.dates] + list(tokens.labels)
     words += [n.raw for n in tokens.numbers if n.is_year]
     for word in words:
@@ -120,6 +133,7 @@ def _fallback_position(segment: str, etext: str) -> int | None:
 
 
 def _position(label: str, segments: Sequence[str], etext: str) -> int | None:
+    """Offset in numbers.fold(etext) of what a citing segment states, else None."""
     marker = f"[{label}]"
     citing = [s for s in segments if marker in s]
     for segment in citing:
@@ -134,12 +148,16 @@ def _position(label: str, segments: Sequence[str], etext: str) -> int | None:
 
 
 def _citation(label: str, evidence: Evidence, segments: Sequence[str]) -> CitationDict:
-    position = _position(label, segments, evidence["text"])
+    text = evidence["text"]
+    position = _position(label, segments, text)
+    if position is not None:
+        # numbers.fold uncached, so the prefixes do not crowd whole texts out of its cache
+        position = _source_offset(text, position, numbers.fold.__wrapped__)
     return {
         "id": evidence["id"],
         "source": evidence["source"],
         "ticker": evidence["ticker"],
-        "text": evidence_mod.window(evidence["text"], position),
+        "text": evidence_mod.window(text, position),
     }
 
 
