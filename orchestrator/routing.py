@@ -22,11 +22,16 @@ MAX_ANOMALY_K = 20
 YEAR_FILTER_FETCH = 2000
 CLARIFY_QUERIES = frozenset({"company_overview", "vendor_payments"})
 
+# Words that make a ranked transaction an anomaly ("the top suspicious transactions"): that
+# ranking is the anomaly score, not the invoice amount.
+_ANOMALY_WORD = r"(anomal\w*|suspicious|fraudulent|outliers?)"
 SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
     ("late_payments", re.compile(r"paid late|pays? late|late payments?|overdue|past[- ]due")),
     (
         "top_transactions",
-        re.compile(r"(largest|biggest|top|highest) (\w+ )?(transactions?|invoices?)"),
+        re.compile(
+            rf"(largest|biggest|top|highest) (?!{_ANOMALY_WORD} )(\w+ )?(transactions?|invoices?)"
+        ),
     ),
     (
         "vendor_payments",
@@ -140,6 +145,20 @@ def _exit(kind: Exit, message: str, years: tuple[int, ...], warnings: Sequence[s
     return Decision(kind, message, (), (), (), years, tuple(warnings))
 
 
+def _without_amount_ranking(question: str, plan: Plan | None) -> Plan | None:
+    """Drop a plan's largest-transactions query from a question about anomalies.
+
+    When no keyword rule names a query and the anomaly rule matches, "top" or "biggest" asks for
+    the highest anomaly scores, which the anomaly tool ranks; the plan's SQL part is left out.
+    """
+    if plan is None or plan.sql_query != "top_transactions" or rule_query(question):
+        return plan
+    if not ANOMALY_RULE.search(question.casefold()):
+        return plan
+    routes = [route for route in plan.routes if route != "sql"]
+    return plan.model_copy(update={"routes": routes, "sql_query": None})
+
+
 def _initial_routes(
     question: str, plan: Plan | None, rule_query_name: QueryName | None
 ) -> set[Route]:
@@ -247,6 +266,7 @@ def decide(question: str, plan: Plan | None, tickers: Sequence[str]) -> Decision
     """Turn the question, the plan (None when planning failed) and tickers into a Decision."""
     if plan and plan.harmful:
         return _exit("refused", messages.REFUSED, (), ())
+    plan = _without_amount_ranking(question, plan)
     rule_query_name = rule_query(question)
     routes = _initial_routes(question, plan, rule_query_name)
     query = _resolve_query(rule_query_name, plan, tickers) if "sql" in routes else None

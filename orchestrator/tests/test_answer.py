@@ -116,13 +116,15 @@ def test_constants_match_the_spec():
     assert answer.REST_IN_CHART == "The rest are in the chart."
 
 
-def test_sql_items_get_sql_lead_first_without_digit_or_citation():
-    """SQL evidence is introduced as synthetic data; with anomaly hits the SQL lead comes first."""
+def test_sql_items_get_sql_lead_without_digit_or_citation():
+    """A missing SQL lead, or the SQL lead before the anomaly hits, fails."""
     labels = _labels([_ev("Scope: 2 rows", "q:all:header", "sql"), _ev("row", "r:1", "sql")])
     text = answer.template(labels)["answer"]
     assert text.startswith(answer.SQL_LEAD + " Scope: 2 rows [E1].")
     both = _labels([*labels.values(), *evidence.anomaly_evidence(TESLA_HITS, "TSLA", [])])
-    assert answer.template(both)["answer"].startswith(f"{answer.SQL_LEAD} {LEAD} ")
+    both_text = answer.template(both)["answer"]
+    assert both_text.startswith(f"{LEAD} Transaction 90211")
+    assert both_text.index(answer.SQL_LEAD) > both_text.index("Transaction 90211")
     assert answer.SQL_LEAD not in answer.template(_labels([_ev("x")]))["answer"]
 
 
@@ -343,3 +345,76 @@ def test_anomaly_template_passes_output_guard_for_edge_hit_values(changes):
     assert result["outcome"] == "answered"
     assert result["warnings"] == []
     assert _cited_ids(result) == _quoted_ids(labels)
+
+
+# --- sql and anomaly evidence together: anomaly section first ------------------------
+
+TOP_PARAMS = {"start_date": None, "end_date": None, "limit": 5}
+HIT_COUNT = 7
+ROW_COUNT = 5
+
+
+def _both(hit_count: int, row_count: int) -> dict[str, Evidence]:
+    """SQL evidence first, then anomaly evidence, as the graph builds them."""
+    rows = _txn_rows()[:row_count]
+    sql_items = evidence.sql_evidence("top_transactions", "GOOGL", TOP_PARAMS, rows)
+    hits = [_hit(n).model_copy(update={"ticker": "GOOGL"}) for n in range(1, hit_count + 1)]
+    return _labels([*sql_items, *evidence.anomaly_evidence(hits, "GOOGL", [])])
+
+
+def _sentence(item: Evidence) -> str:
+    return item["text"].rstrip(".")
+
+
+def _quoted(labels: Mapping[str, Evidence], text: str) -> list[str]:
+    """Ids of the items whose sentence is in the answer, in the order written."""
+    found = [(text.index(_sentence(i)), i["id"]) for i in labels.values() if _sentence(i) in text]
+    return [id_ for _, id_ in sorted(found)]
+
+
+def _split(labels: Mapping[str, Evidence], hit_count: int, row_count: int):
+    ids = [i["id"] for i in labels.values()]
+    return ids[-hit_count:], ids[0], ids[1 : 1 + row_count]
+
+
+def test_anomaly_section_comes_first_then_sql_section():
+    """Catches SQL written first, hits sharing the SQL row budget, or hits 6-7 quoted."""
+    labels = _both(HIT_COUNT, ROW_COUNT)
+    text = answer.template(labels)["answer"]
+    hit_ids, header, rows = _split(labels, HIT_COUNT, ROW_COUNT)
+    assert text.startswith(answer.ANOMALY_LEAD)
+    assert _quoted(labels, text) == [*hit_ids[:5], header, *rows]
+    assert text.index(answer.SQL_LEAD) > text.index(
+        _sentence(labels[_label_of(labels, hit_ids[4])])
+    )
+    assert text.index(answer.SQL_LEAD) < text.index(_sentence(labels[_label_of(labels, header)]))
+    assert answer.REST_IN_CHART not in text
+
+
+def test_both_sections_pass_output_guard_with_citations_in_section_order():
+    """Catches citations numbered in label order (SQL first) instead of the written order."""
+    labels = _both(HIT_COUNT, ROW_COUNT)
+    result = guard_out.check(answer.template(labels), labels, QUESTION)
+    hit_ids, header, rows = _split(labels, HIT_COUNT, ROW_COUNT)
+    assert result["outcome"] == "answered"
+    assert result["warnings"] == []
+    assert _cited_ids(result) == [*hit_ids[:5], header, *rows]
+
+
+def test_rest_in_chart_not_written_when_chart_shows_the_short_sql_section():
+    """Catches a note triggered by unquoted hits when the chart shows the 3 SQL rows."""
+    text = answer.template(_both(HIT_COUNT, 3))["answer"]
+    assert answer.REST_IN_CHART not in text
+
+
+def test_rest_in_chart_written_when_sql_rows_are_left_out():
+    """Catches no note when 7 SQL rows are in the chart and only 5 are quoted."""
+    labels = _both(2, 7)
+    text = answer.template(labels)["answer"]
+    hit_ids, header, rows = _split(labels, 2, 7)
+    assert text.endswith(" " + answer.REST_IN_CHART)
+    assert _quoted(labels, text) == [*hit_ids, header, *rows[:5]]
+
+
+def _label_of(labels: Mapping[str, Evidence], id_: str) -> str:
+    return next(k for k, v in labels.items() if v["id"] == id_)

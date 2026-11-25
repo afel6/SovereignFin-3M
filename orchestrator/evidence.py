@@ -216,14 +216,16 @@ def kg_evidence(facts: Sequence[Fact]) -> list[Evidence]:
     return items
 
 
-def label(evidence: Sequence[Evidence]) -> dict[str, Evidence]:
-    """Number evidence E1..En for the prompt, keeping scope items when over the item limit."""
+def label(
+    evidence: Sequence[Evidence], limit: int | None = MAX_EVIDENCE_ITEMS
+) -> dict[str, Evidence]:
+    """Number evidence E1..En, keeping scope items first when over the limit (None: no limit)."""
     items = list(evidence)
-    if len(items) > MAX_EVIDENCE_ITEMS:
+    if limit is not None and len(items) > limit:
         special = [i for i, e in enumerate(items) if is_scope_item(e["id"])]
-        keep = set(special[:MAX_EVIDENCE_ITEMS])
+        keep = set(special[:limit])
         for i in range(len(items)):
-            if len(keep) >= MAX_EVIDENCE_ITEMS:
+            if len(keep) >= limit:
                 break
             keep.add(i)
         items = [e for i, e in enumerate(items) if i in keep]

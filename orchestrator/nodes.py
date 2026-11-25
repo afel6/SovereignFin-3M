@@ -237,9 +237,11 @@ def synthesize_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
     if early:
         result, extra = early
         return {"warnings": [*warnings, *([extra] if extra else [])], "result": result}
-    labels = evidence.label(items)
     if state.get("rag") is None and state.get("kg") is None:
+        # No prompt is built here, so the prompt's item cap does not apply.
+        labels = evidence.label(items, limit=None)
         return {"warnings": warnings, "labels": labels, "draft": answer.template(labels)}
+    labels = evidence.label(items)
     _check_deadline(runtime)
     ctx = runtime.context
     draft = llm.complete_json(
@@ -265,7 +267,7 @@ def chart_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
     if result["outcome"] != "answered":
         return {}
     cited = [c["id"] for c in result["citations"]]
-    spec = chart.build([state.get("sql"), state.get("anomaly")], cited)
+    spec = chart.build([state.get(name) for name in chart.SOURCE_ORDER], cited)
     return {"result": {**result, "chart": spec}}
 
 

@@ -7,6 +7,9 @@ from collections.abc import Collection, Sequence
 from orchestrator.api_contract import MAX_CHART_ROWS
 from orchestrator.state import ChartDict, ToolResult
 
+# The tool results a chart may show, in the order the first usable one is taken.
+SOURCE_ORDER = ("sql", "anomaly")
+
 # kind -> (chart_type, x_field, y_field, title); titles hold no digit
 CHARTS: dict[str, tuple[str, str | None, str, str]] = {
     "late_payments": (

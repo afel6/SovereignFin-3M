@@ -11,6 +11,7 @@ import orchestrator.llm
 import orchestrator.safety
 from database import queries
 from orchestrator import graph, messages, routing
+from orchestrator.answer import REST_IN_CHART
 from orchestrator.api_contract import AskRequest
 from orchestrator.llm import LLMError
 from orchestrator.tests.conftest import (
@@ -518,3 +519,139 @@ def test_busy_thread_times_out(memory_graphs, stub_llm, fake_engines):
     assert raised.value.kind == "timeout"
     assert stub.calls == []
     assert fake_engines.calls == []
+
+
+# --- red-flag questions: anomaly hits first, invoices only when asked ------------------
+
+RED_FLAG_CASES = [
+    ("Alphabet Inc.", "GOOGL"),
+    ("Comcast Corporation", "CMCSA"),
+    ("Intuit Inc.", "INTU"),
+    ("Gilead Sciences, Inc.", "GILD"),
+    ("Hilton Worldwide Holdings Inc.", "HLT"),
+]
+HIT_TITLE = "Highest anomaly scores (synthetic ERP data)"
+INVOICE_TITLE = "Largest transactions (synthetic ERP data)"
+TOP_FIVE = 5
+SEVEN_HITS = 7
+CAP_ROWS = 20
+CAP_HITS = 10
+
+
+def hits_for(ticker, count, base=60000):
+    """Anomaly hits of one ticker with unique ids."""
+    return [
+        TESLA_HITS[0].model_copy(
+            update={"transaction_id": f"{ticker}-{base + i}", "ticker": ticker}
+        )
+        for i in range(count)
+    ]
+
+
+def invoice_rows(ticker, count):
+    """Largest-transaction rows of one ticker with unique txn ids."""
+    return [
+        {
+            "txn_id": 5000 + i,
+            "ticker": ticker,
+            "invoice_number": f"INV-2023-{i:04d}",
+            "invoice_date": date(2023, 3, 1 + i),
+            "due_date": date(2023, 4, 1 + i),
+            "paid_on": None,
+            "amount": 90000 - i * 100,
+            "vendor_id": 17 + i,
+            "vendor_name": f"Northwind {i}",
+            "payment_method": "wire",
+        }
+        for i in range(count)
+    ]
+
+
+@pytest.mark.parametrize(("name", "ticker"), RED_FLAG_CASES)
+def test_red_flag_question_answers_from_anomaly_hits_only(
+    name, ticker, memory_graphs, stub_llm, fake_engines
+):
+    """Catches a plan top_transactions call that adds invoices and hides the anomaly hits."""
+    stub = stub_llm(
+        [
+            plan_json(
+                routes=["sql", "anomaly"],
+                companies=[name],
+                sql_query="top_transactions",
+                limit=TOP_FIVE,
+            )
+        ]
+    )
+    hits = hits_for(ticker, SEVEN_HITS)
+    fake_engines.returns["top_anomalies"] = hits
+    fake_engines.returns["run_named"] = invoice_rows(ticker, TOP_FIVE)
+    response = ask(memory_graphs, f"What are the 5 biggest red flags in the payments of {name}?")
+    assert response.outcome == "answered"
+    assert response.route == ["anomaly"]
+    assert [c.id for c in response.citations] == [h.transaction_id for h in hits[:TOP_FIVE]]
+    assert fake_engines.calls == [("top_anomalies", (ticker, TOP_FIVE), {})]
+    assert len(stub.calls) == 1
+    assert response.chart.title == HIT_TITLE
+
+
+def test_red_flags_and_invoices_asked_together_quote_hits_then_rows(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Catches an answer that drops the asked invoices or writes them before the hits."""
+    stub_llm(
+        [
+            plan_json(
+                routes=["anomaly"],
+                companies=["Apple"],
+                sql_query="top_transactions",
+                limit=TOP_FIVE,
+            )
+        ]
+    )
+    hits = hits_for("AAPL", SEVEN_HITS)
+    rows = invoice_rows("AAPL", TOP_FIVE + 1)
+    fake_engines.returns["top_anomalies"] = hits
+    fake_engines.returns["run_named"] = rows
+    question = "What are the red flags and the 5 largest invoices of Apple?"
+    response = ask(memory_graphs, question)
+    expected = [
+        *[h.transaction_id for h in hits[:TOP_FIVE]],
+        "top_transactions:AAPL:header",
+        *[f"top_transactions:{r['txn_id']}" for r in rows[:TOP_FIVE]],
+    ]
+    assert response.route == ["sql", "anomaly"]
+    assert [c.id for c in response.citations] == expected
+    assert response.answer.endswith(" " + REST_IN_CHART)
+    assert response.chart.title == INVOICE_TITLE
+
+
+def test_hits_survive_the_prompt_cap_with_three_tickers_of_sql_rows(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Catches the 24-item evidence cap dropping the anomaly hits behind many SQL rows."""
+    stub_llm(
+        [
+            plan_json(
+                routes=["sql", "anomaly"],
+                companies=["Apple", "Microsoft", "Tesla"],
+                sql_query="top_transactions",
+                limit=CAP_ROWS,
+            )
+        ]
+    )
+    fake_engines.returns["run_named"] = lambda name, params: invoice_rows(
+        params["ticker"], CAP_ROWS
+    )
+    fake_engines.returns["top_anomalies"] = lambda ticker, fetch: hits_for(ticker, CAP_HITS)
+    question = "What are the red flags and the largest invoices of Apple, Microsoft and Tesla?"
+    response = ask(memory_graphs, question)
+    rows = invoice_rows("AAPL", CAP_ROWS)
+    expected = [
+        *[h.transaction_id for h in hits_for("AAPL", CAP_HITS)[:TOP_FIVE]],
+        "top_transactions:AAPL:header",
+        *[f"top_transactions:{r['txn_id']}" for r in rows[:TOP_FIVE]],
+        "top_transactions:MSFT:header",
+        "top_transactions:TSLA:header",
+    ]
+    assert [c.id for c in response.citations] == expected
+    assert response.answer.endswith(" " + REST_IN_CHART)

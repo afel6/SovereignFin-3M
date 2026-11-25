@@ -122,6 +122,14 @@ def test_question_years(text, expected) -> None:
     assert question_years(text) == expected
 
 
+ANOMALY_RANKED_QUESTIONS = (
+    "What are the top suspicious transactions for Tesla?",
+    "Show the biggest anomalous invoices of Apple",
+    "List the highest fraudulent transactions",
+    "Show the largest outlier invoices",
+)
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -156,6 +164,7 @@ def test_rule_query_positive(text, expected) -> None:
         "the top three big invoices",
         "How much was spent on suppliers?",
         "Which transactions are flagged?",
+        *ANOMALY_RANKED_QUESTIONS,
     ],
 )
 def test_rule_query_near_miss(text) -> None:
@@ -186,6 +195,7 @@ def test_rule_query_first_rule_wins(text, expected) -> None:
         ("How many anomalies are flagged?", {"sql", "anomaly"}),
         (NEUTRAL, set()),
         ("Which transactions are flagged?", set()),
+        *[(q, {"anomaly"}) for q in ANOMALY_RANKED_QUESTIONS],
     ],
 )
 def test_rule_routes(text, expected) -> None:
@@ -468,3 +478,60 @@ def test_anomaly_k_and_fetch(limit, question, k, fetch) -> None:
     got = decide(question, make_plan(["anomaly"], limit=limit), ["AAPL"])
     assert got.anomaly_calls == ({"ticker": "AAPL", "k": k, "fetch": fetch},)
     assert got.sql_calls == ()
+
+
+REDFLAG_TEMPLATE = "What are the 5 biggest red flags in the payments of {}?"
+REDFLAG_CASES = [
+    (REDFLAG_TEMPLATE.format("Alphabet Inc."), "GOOGL"),
+    (REDFLAG_TEMPLATE.format("Comcast Corporation"), "CMCSA"),
+    (REDFLAG_TEMPLATE.format("Intuit Inc."), "INTU"),
+    (REDFLAG_TEMPLATE.format("Gilead Sciences, Inc."), "GILD"),
+    (REDFLAG_TEMPLATE.format("Hilton Worldwide Holdings Inc."), "HLT"),
+    ("What are the top 5 red flags for Apple?", "AAPL"),
+    ("What are Apple's biggest anomalies?", "AAPL"),
+    ("What are the most suspicious invoices of Apple?", "AAPL"),
+]
+TOP5_ROUTE_SETS = [["sql"], ["sql", "anomaly"], ["anomaly"], []]
+RED_FLAG_LIMIT = 5
+
+
+@pytest.mark.parametrize("with_ticker", [True, False], ids=["ticker", "no_ticker"])
+@pytest.mark.parametrize("routes", TOP5_ROUTE_SETS, ids=["sql", "sql_anomaly", "anomaly", "none"])
+@pytest.mark.parametrize(("question", "ticker"), REDFLAG_CASES)
+def test_anomaly_question_ignores_plan_top_transactions(
+    question, ticker, routes, with_ticker
+) -> None:
+    """Catches a router keeping the plan's top_transactions call on a red-flag question."""
+    plan = make_plan(routes, sql_query="top_transactions", limit=RED_FLAG_LIMIT)
+    tickers = [ticker] if with_ticker else []
+    anomaly = {
+        "ticker": ticker if with_ticker else None,
+        "k": RED_FLAG_LIMIT,
+        "fetch": RED_FLAG_LIMIT,
+    }
+    assert decide(question, plan, tickers) == dec(routes=("anomaly",), anomaly=[anomaly])
+
+
+def test_anomaly_question_top_transactions_keeps_rag() -> None:
+    """Catches dropping the plan's rag route together with its ignored SQL part."""
+    plan = make_plan(["rag", "sql"], sql_query="top_transactions", limit=RED_FLAG_LIMIT)
+    got = decide(REDFLAG_CASES[0][0], plan, ["GOOGL"])
+    assert got.routes == ("rag", "anomaly")
+    assert got.sql_calls == ()
+
+
+def test_explicit_invoice_request_keeps_sql_and_anomaly() -> None:
+    """Catches the override also dropping SQL the keyword rule asks for (largest invoices)."""
+    plan = make_plan(["anomaly"], sql_query="top_transactions", limit=RED_FLAG_LIMIT)
+    question = "What are the red flags and the 5 largest invoices of Apple?"
+    top5 = sql("top_transactions", ticker="AAPL", start_date=None, end_date=None, limit=5)
+    anomaly = {"ticker": "AAPL", "k": 5, "fetch": 5}
+    expected = dec(routes=("sql", "anomaly"), sql_calls=[top5], anomaly=[anomaly])
+    assert decide(question, plan, ["AAPL"]) == expected
+
+
+def test_other_plan_queries_kept_on_anomaly_question() -> None:
+    """Catches the override dropping every plan query (late_payments) on anomaly questions."""
+    plan = make_plan(["sql", "anomaly"], sql_query="late_payments")
+    got = decide("Any red flags for Apple?", plan, ["AAPL"])
+    assert got == dec(routes=("sql", "anomaly"), sql_calls=[late()], anomaly=[ANOM_AAPL])
