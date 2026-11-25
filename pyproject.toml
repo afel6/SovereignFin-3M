@@ -103,7 +103,8 @@ markers = [
     "needs_data: needs downloaded data or models; run with `pytest -m needs_data`",
 ]
 
-# Coverage counts core packages only. The gate script runs `pytest --cov`, which applies
+# Coverage counts the core packages, the fallback UI and the chart (database/charts/) and
+# dashboard (frontend/) contributor folders. The gate script runs `pytest --cov`, which applies
 # fail_under; a plain `pytest` run (for example on one contributor folder) measures nothing.
 [tool.coverage.run]
 source = [
@@ -114,12 +115,12 @@ source = [
     "atlas_kv",
     "orchestrator",
     "evaluation",
+    "frontend",
 ]
 omit = [
     "*/tests/*",
     "data_pipeline/clean/*",
     "database/tenk/*",
-    "database/charts/*",
     "rag_engine/contrib/*",
     "atlas_kv/contrib/*",
     "evaluation/safety/*",
