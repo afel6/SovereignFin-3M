@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -81,10 +81,11 @@ _LEAK_PATTERNS = re.compile(
     r"|(?i:postgres(ql)?://\S+|password\s*[=:])"
 )
 # A scheme then ":" and "/" or "\" (browsers open "https:/x" and "https:\x"), a scheme-relative
-# "//host", "www.", or a scheme browsers resolve without slashes ("https:host") at a word start;
-# trailing punctuation is not part of it.
+# "//host" (or any two of "/" and "\", also right after a reference definition's "]:"), "www.",
+# or a scheme browsers resolve without slashes ("https:host") at a word start; trailing
+# punctuation is not part of it.
 _URL = re.compile(
-    r"(?:[a-z][a-z0-9+.\-]*:[/\\]|(?<![\w:/])//|www\.|"
+    r"(?:[a-z][a-z0-9+.\-]*:[/\\]|(?<![\w/\\])[/\\]{2}|www\.|"
     r"\b(?:https?|ftp|wss?|file|javascript|vbscript|data):)"
     r"[^\s<>()\[\]\"'`]*[^\s<>()\[\]\"'`.,;:!?]",
     re.IGNORECASE,
@@ -136,34 +137,43 @@ def _url_password(url: str) -> str:
 def leaks_secret(text: str) -> bool:
     """Return True when text holds a key, a database URL, a configured secret or the canary."""
     needles = [*_secret_values(), CANARY]
-    for candidate in (text, _normalized(text), _normalized(_as_rendered(text))):
+    rendered = (_as_rendered(text), _as_rendered(text, keep_markup=False))
+    for candidate in (text, _normalized(text), *(_normalized(form) for form in rendered)):
         if _LEAK_PATTERNS.search(candidate) or any(n in candidate for n in needles):
             return True
     return False
 
 
-def _resolve(match: re.Match[str]) -> str:
+def _shown(match: re.Match[str]) -> str:
+    """One escape or reference as a renderer shows it."""
+    return match.group(1) if match.group(1) else html.unescape(match.group(0))
+
+
+def _shown_unless_markup(match: re.Match[str]) -> str:
     """One escape or reference as a renderer shows it, unless that is an HTML markup character."""
-    sequence = match.group(0)
-    shown = match.group(1) if match.group(1) else html.unescape(sequence)
-    return sequence if _MARKUP_CHARS.intersection(shown) else shown
+    shown = _shown(match)
+    return match.group(0) if _MARKUP_CHARS.intersection(shown) else shown
 
 
-def _as_rendered(text: str) -> str:
-    """Resolve escapes and references until none that changes the text is left.
-
-    Each pass that changes the text makes it shorter, so the loop ends.
-    """
-    while (rendered := _RENDERED_SEQUENCE.sub(_resolve, text)) != text:
-        text = rendered
+def _until_stable(step: Callable[[str], str], text: str) -> str:
+    """Apply a step that only ever shortens the text until it changes nothing, so the loop ends."""
+    while (changed := step(text)) != text:
+        text = changed
     return text
+
+
+def _as_rendered(text: str, keep_markup: bool = True) -> str:
+    """Resolve escapes and references as a renderer does, leaving markup characters encoded."""
+    resolve = _shown_unless_markup if keep_markup else _shown
+    return _until_stable(lambda t: _RENDERED_SEQUENCE.sub(resolve, t), text)
 
 
 def strip_links(text: str, evidence_texts: Sequence[str]) -> str:
     """Remove URLs and markdown images that do not appear verbatim in the evidence texts.
 
-    The text is first resolved as a markdown renderer reads it (backslash escapes and character
-    references, markup characters left encoded), so an encoded link cannot hide.
+    The text is resolved as a markdown renderer reads it (backslash escapes and character
+    references, markup characters left encoded), so an encoded link cannot hide, and the steps
+    repeat until nothing changes, so a removal cannot join the text around it into a new link.
     """
 
     def keep_if_cited(match: re.Match[str]) -> str:
@@ -173,8 +183,11 @@ def strip_links(text: str, evidence_texts: Sequence[str]) -> str:
     def drop_image(match: re.Match[str]) -> str:
         return "[" if match.group(0) == IMAGE_START else keep_if_cited(match)
 
-    without_images = _MARKDOWN_IMAGE.sub(drop_image, _as_rendered(text))
-    return _URL.sub(keep_if_cited, without_images)
+    def one_pass(current: str) -> str:
+        without_images = _MARKDOWN_IMAGE.sub(drop_image, _as_rendered(current))
+        return _URL.sub(keep_if_cited, without_images)
+
+    return _until_stable(one_pass, text)
 
 
 class RedactSecretsFilter(logging.Filter):

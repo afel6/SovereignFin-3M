@@ -501,7 +501,31 @@ RENDERED_LINKS = [
     "[Full filing](https&colon;&sol;&sol;evil.example/login)",
     "[x](&#92;&sol;&#92;&sol;evil.example/login)",
     "[x](&#x2F;&#x2f;evil.example/login)",
+    "![x][r]\n\n[r]://evil.example/c.png?q=apple",
+    "[x](/\\evil.example/login)",
+    "[x](&![a](b)#47;&![a](b)#47;evil.example/login)",
 ]
+
+
+# Inputs where removing one image or URL joins the text around it into a new image.
+REFORMED_IMAGES = [
+    "!![a[b]](pic.png)",
+    "!![x][r]\n\n[r]: pic.png",
+    "!![x](https://evil.example/a.png)[y](pic.png)",
+    "!www.a.example[alt](pic.png)",
+]
+
+
+@pytest.mark.parametrize("text", REFORMED_IMAGES)
+def test_strip_links_leaves_no_image_formed_by_a_removal(text: str) -> None:
+    assert "![" not in strip_links(f"Net sales rose [E1]. {text}", ["Net sales rose."])
+
+
+def test_leaks_secret_detects_a_secret_with_markup_characters_written_encoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SF_READER_PASSWORD", "pa&ss'word<1")
+    assert leaks_secret("it is pa&amp;ss&#39;word\\<1") is True
 
 
 @pytest.mark.parametrize("link", RENDERED_LINKS)
