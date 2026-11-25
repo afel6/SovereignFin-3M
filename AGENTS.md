@@ -20,7 +20,7 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default); ev
 ### Tests
 
 - Write the failing pytest test first, then the code.
-- Mark tests that need PostgreSQL with `integration` and tests that need downloaded data or models with `needs_data`. Both are deselected by default; run them with `uv run pytest -m "integration or needs_data" <path>`.
+- Mark tests that need PostgreSQL with `integration` and tests that need downloaded data or models with `needs_data`. Both are deselected by default; run them with `uv run --env-file .env pytest -m "integration or needs_data" <path>`.
 - Express every condition through a marker or a fixture; the repository has no `skip`, `skipif`, `importorskip` or `xfail`.
 - Keep tests offline: set `SF_LLM_PROVIDER=stub` for the LLM, and use `httpx.MockTransport` or FastAPI's `TestClient` for HTTP.
 
