@@ -1,12 +1,15 @@
 # SovereignFin-3M
 
-Local-first financial intelligence engine (university team project). A LangGraph supervisor routes analyst questions to:
+Local-first financial question answering (university team project). A LangGraph supervisor routes an analyst's question to:
 
-- **Agentic RAG** over SEC 10-K question/answer snippets (Qdrant)
-- **Relational Deep Learning** (PyTorch Geometric) that flags anomalous vendor transactions in a synthetic PostgreSQL database
+- **Retrieval** over SEC 10-K question/answer snippets (Qdrant, dense + BM25)
+- **Named read-only SQL** over a synthetic ERP database (PostgreSQL)
+- **Anomaly scores** for the ERP transactions: a gradient-boosted tree model, compared with a graph neural network (PyTorch Geometric)
 - **Knowledge-graph retrieval**: facts from a knowledge graph added to the prompt, plus an experimental AtlasKV study
 
-The LLM is a free hosted OpenAI-compatible API by default (NVIDIA build API); a local mode (Ollama) is planned. Embeddings, Qdrant, PostgreSQL and the graph model run locally. Data stays on the machine except the question and the retrieved snippets, which are sent to the configured LLM provider.
+and returns a cited answer with an optional chart.
+
+The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on this machine; the question and the evidence retrieved for it are sent to the LLM provider. The API's `local` mode (an Ollama model on this machine) is a future option: until it is configured, a `local` request gets 503 "Local mode is not configured on this machine."
 
 ## Repository layout
 
@@ -14,12 +17,13 @@ The LLM is a free hosted OpenAI-compatible API by default (NVIDIA build API); a 
 |---|---|
 | `data_pipeline/` | Dataset download, cleaning, synthetic data generation |
 | `database/` | PostgreSQL schema (`init.sql`) and queries |
-| `rag_engine/` | Retrieval and answer generation over 10-K snippets |
-| `rdl_engine/` | Graph neural network for transaction anomaly detection |
+| `rag_engine/` | Hybrid retrieval over 10-K snippets |
+| `rdl_engine/` | Transaction anomaly scoring (gradient-boosted trees and a graph neural network) |
 | `atlas_kv/` | Knowledge-graph triples, fact retrieval and the experimental AtlasKV study |
-| `orchestrator/` | LangGraph supervisor and tools |
+| `orchestrator/` | LangGraph supervisor, tools and the HTTP API |
 | `frontend/` | User interface |
-| `evaluation/` | Metrics and benchmark harness |
+| `evaluation/` | Metrics, benchmark harness and results |
+| `notebooks/` | AtlasKV Colab notebook |
 | `docs/` | Contracts, task briefs and presentation |
 | `scripts/` | The local gate (`gate.py`) |
 
@@ -30,56 +34,99 @@ uv sync --group server
 cp .env.example .env   # fill in passwords; NVIDIA_API_KEY only for live LLM calls
 docker compose up -d   # Docker Desktop must be running
 uv run uvicorn orchestrator.mock_server:app --port 8000   # mock server: canned answers matching the HTTP contract
-uv run --env-file .env python -m orchestrator             # or the real server on 127.0.0.1:8000 (needs the loaded database and retrieval index)
-uv run python scripts/gate.py
+uv run --env-file .env python -m orchestrator             # or the real server on 127.0.0.1:8000 (after "Run it from scratch")
+uv run python scripts/gate.py                             # lock check, ruff, pytest with coverage (about 17 minutes on a laptop)
 ```
 
-## Knowledge graph, dashboard and evaluations
+## Run it from scratch
 
-These steps use more dependency groups than the quick start. `uv sync` keeps only the groups it names, so name them all:
+You need Python 3.13 and uv, Docker (Docker Desktop on Windows and macOS) for PostgreSQL and Qdrant, and a free API key for the NVIDIA build API (build.nvidia.com). Run the steps from the repository root, in this order. The times are rough, measured on a laptop CPU.
+
+### 1. Install and configure
 
 ```bash
-uv sync --group server --group data --group ui --group eval
+uv sync --all-groups   # every dependency group, including CPU PyTorch for the anomaly models
+cp .env.example .env
+docker compose up -d   # PostgreSQL on 127.0.0.1:5432, Qdrant on 127.0.0.1:6333
 ```
 
-### Build the knowledge graph
+Fill in `.env` before `docker compose up`, because Compose reads `POSTGRES_PASSWORD` from it. Choose `POSTGRES_PASSWORD`, `SF_OWNER_PASSWORD` and `SF_READER_PASSWORD`, write the same passwords into `DATABASE_URL`, `DATABASE_URL_OWNER` and `DATABASE_URL_ADMIN`, and set `NVIDIA_API_KEY`. The other values can stay as they are.
 
-The graph is built from the synthetic ERP tables and the committed ticker list (`data_pipeline/reference/tickers.csv`), with the embedding models of the retrieval engine. Once the models are on disk it runs offline.
+### 2. Data
 
 ```bash
-uv run python -m data_pipeline.synth --out-dir data   # synthetic companies, vendors and transactions (CSV files in data/)
-uv run python -m rag_engine prefetch-models           # embedding models, downloaded once into data/models/
-uv run python -m atlas_kv build                       # writes the graph to data/kg/
+uv run python -m data_pipeline.download                                           # 10-K Q/A file from Hugging Face into data/raw/
+uv run python -m data_pipeline.contract.build_reference --out-dir data/processed  # cleaned set: data/processed/cleaned_10k_reports.parquet
+uv run python -m data_pipeline.synth --out-dir data                               # synthetic companies, vendors, transactions and labels
 ```
 
-Restart a running server after a rebuild. [atlas_kv/README.md](atlas_kv/README.md) has the details.
-
-### Run the dashboard
-
-`frontend/fallback/` holds a Streamlit dashboard. Start the mock or the real server as in the quick start, then:
+### 3. Database and anomaly scores
 
 ```bash
-uv run streamlit run frontend/fallback/app.py --server.address 127.0.0.1
+uv run --env-file .env python -m database.rebuild   # roles, tables and the synthetic data
+uv run --env-file .env python -m rdl_engine.train   # fits the anomaly models and stores a score per transaction (about 3 minutes)
 ```
 
-Open http://127.0.0.1:8501. The page calls the API at http://127.0.0.1:8000; set `SF_API_BASE` to use another address. It shows every answer, citation and error as plain text.
+A rebuild empties the stored scores: run the train step again after every rebuild.
 
-### Run the benchmark and the knowledge-graph evaluation
-
-Both use the real system: Docker running, the database loaded with its anomaly scores, the retrieval index and the knowledge graph built, and `NVIDIA_API_KEY` in `.env` for the calls to the real LLM.
+### 4. Retrieval index and knowledge graph
 
 ```bash
-uv run --env-file .env python -m evaluation.core run      # the system against a plain dense-retrieval baseline; resumable
-uv run python -m evaluation.core report                   # rewrites the report and charts from evaluation/core/runs.csv
-uv run --env-file .env python -m evaluation.kg            # answers with the knowledge-graph route on and off, LLM stubbed
-uv run --env-file .env python -m evaluation.kg --live 4   # the same, plus 4 questions to the real LLM
+uv run python -m rag_engine prefetch-models   # embedding models into data/models/ (once, about 65 MB, needs the network)
+uv run python -m rag_engine build-index       # Qdrant collection from the cleaned set (about 13 minutes)
+uv run python -m atlas_kv build               # knowledge graph into data/kg/ (offline)
 ```
 
-`evaluation.core run` takes `--limit N`, `--ids A,B`, `--arm both|system|baseline` and `--dry-run` (a stub LLM, output in the system temp folder). When the database has changed since the questions were drawn, `run` stops and asks for `uv run --env-file .env python -m evaluation.core sample` first. The benchmark report is `evaluation/core/results.md`; the knowledge-graph evaluation writes `evaluation/kg/results.md`.
+[atlas_kv/README.md](atlas_kv/README.md) has the knowledge-graph details. Restart a running API after a rebuild.
+
+### 5. API and dashboard
+
+```bash
+uv run --env-file .env python -m orchestrator                              # API on 127.0.0.1:8000
+uv run streamlit run frontend/fallback/app.py --server.address 127.0.0.1   # dashboard, in a second terminal
+```
+
+Open `http://127.0.0.1:8501`. The page calls the API at `http://127.0.0.1:8000`; set `SF_API_BASE` to use another address. It shows every answer, citation and error as plain text. The HTTP API is specified in [docs/contracts.md](docs/contracts.md).
+
+### 6. Evaluations
+
+Each of these writes its report over the committed one, so `git diff` shows any difference.
+
+```bash
+uv run python -m evaluation.retrieval --split test --skip-build   # recall on the test split, with the index from step 4
+uv run python -m evaluation.rdl.run                               # GBDT vs GNN on the anomaly task (about 6.5 minutes)
+uv run --env-file .env python -m evaluation.kg --live 4           # KG on vs off; --live N adds N questions to the real LLM
+```
+
+The benchmark compares the system with a plain dense-retrieval baseline. A fresh database has a new snapshot, so its database questions are drawn again; give that run a folder of its own so the committed results stay as they are:
+
+```bash
+uv run --env-file .env python -m evaluation.core sample --out data/eval-core/questions.csv
+uv run --env-file .env python -m evaluation.core run --questions data/eval-core/questions.csv --out-dir data/eval-core
+uv run python -m evaluation.core report --questions data/eval-core/questions.csv --out-dir data/eval-core
+```
+
+`run` is resumable and waits `--delay` seconds (default 3) between model calls; it also takes `--limit N`, `--ids A,B`, `--arm both|system|baseline` and `--dry-run` (a stub LLM, output in the system temp folder).
 
 ### AtlasKV study on Colab
 
 This step is run by hand by the maintainer on Google Colab (T4 GPU); neither the gate nor CI runs it. The notebook `notebooks/atlaskv_colab.ipynb` clones the branch named by `REPO_REF` in its first code cell, which is `main`, so it runs only once `main` holds `atlas_kv/kg2kv.py`; before that it stops in section 2 with one line. The steps are in [atlas_kv/README.md](atlas_kv/README.md#running-the-atlaskv-experiment-on-colab). Its results go in `evaluation/kg/atlaskv_results.md`, a file of their own, because every `python -m evaluation.kg` run rewrites `evaluation/kg/results.md`.
+
+## Results
+
+Measured on the real data with the free hosted LLM. The linked files hold the full tables and their caveats; [docs/presentation/core/slides.md](docs/presentation/core/slides.md) presents them.
+
+| Area | Result | Source |
+|---|---|---|
+| Retrieval, 10-K test split | Recall@5 0.934 with the ticker filter (5564 questions), 0.868 without it (1782 questions) | [results_test.md](evaluation/retrieval/results_test.md) |
+| Anomaly detection, test AUPRC | GBDT 0.999 ± 0.001, GNN 0.974 ± 0.004, rules 0.168. GNN minus GBDT -0.025, 95% CI [-0.038, -0.013]: the GNN is worse, so the stored scores come from the GBDT. 68% of the stored scores are in-sample | [rdl/results.md](evaluation/rdl/results.md) |
+| Knowledge graph on vs off | Gold value in the evidence 57/93 vs 9/93; in live answers 14/20 vs 4/20. These facts exist only in the ERP data, so this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
+| Benchmark, 10-K numeric match (n=80) | System 0.900, plain dense RAG 0.887: +0.013, 95% CI -0.075 to +0.100, within noise | [core/results.md](evaluation/core/results.md) |
+| Benchmark, 10-K citation correct (n=120) | System 0.875, plain dense RAG 0.817 | [core/results.md](evaluation/core/results.md) |
+| Benchmark, database questions (system) | SQL citation correct 15/15; anomaly 15/15 (10/15 before red-flag questions were answered from the anomaly scores) | [core/results.md](evaluation/core/results.md) |
+| Benchmark, 10-K latency p50 / p95 | System 6039 / 10361 ms (two model calls), plain dense RAG 3266 / 6221 ms (one call) | [core/results.md](evaluation/core/results.md) |
+
+The ERP data is synthetic, the benchmark sample is small, and one free LLM provider answers every question.
 
 ## Contributing
 
