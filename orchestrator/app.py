@@ -27,10 +27,7 @@ from pathlib import Path  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
 import psycopg  # noqa: E402
-from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.encoders import jsonable_encoder  # noqa: E402
-from fastapi.exception_handlers import http_exception_handler  # noqa: E402
-from fastapi.exceptions import RequestValidationError  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse, Response  # noqa: E402
 from langgraph.checkpoint.base import BaseCheckpointSaver  # noqa: E402
@@ -38,7 +35,6 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
 from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
 from psycopg.conninfo import conninfo_to_dict  # noqa: E402
 from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
-from starlette.types import ASGIApp, Message, Receive, Scope, Send  # noqa: E402
 
 from database.queries import QueryError  # noqa: E402
 from orchestrator import graph, llm, safety  # noqa: E402
@@ -49,6 +45,7 @@ from orchestrator.api_contract import (  # noqa: E402
     HealthComponents,
     HealthResponse,
 )
+from orchestrator.http_guards import ASK_PATH, add_request_guards  # noqa: E402
 from orchestrator.mock_server import ALLOWED_ORIGINS  # noqa: E402
 from rag_engine import api as rag_api  # noqa: E402
 from rag_engine.store import RetrievalError  # noqa: E402
@@ -77,18 +74,12 @@ UNUSED_SECRET_NAMES = (
     "POSTGRES_PASSWORD",
     "SF_OWNER_PASSWORD",
 )
-ASK_PATH = "/ask"
-MAX_BODY_BYTES = 32 * 1024
-ECHOED_ERROR_KEYS = ("input", "ctx")
-BODY_NOT_PARSED = "There was an error parsing the body"  # json.loads error other than bad syntax
-UNPARSABLE_BODY = {"type": "json_invalid", "loc": ["body", 0], "msg": "JSON decode error"}
 
 ERROR_RESPONSES = {500: {"model": ErrorDetail}, 503: {"model": ErrorDetail}}
 LLM_UNAVAILABLE = "LLM unavailable"
 QDRANT_UNAVAILABLE = "Qdrant unavailable"
 POSTGRES_UNAVAILABLE = "Postgres unavailable"
 INTERNAL_ERROR = "Internal error"
-BODY_TOO_LARGE = "Request body too large"
 NOT_LOOPBACK = "{key} must point to 127.0.0.1"
 CHECKPOINT_FOLDER_FAILED = "The checkpoint folder data/checkpoints cannot be created ({error})."
 CHECKPOINT_FILE_FAILED = (
@@ -271,9 +262,7 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
             yield
 
     app = FastAPI(title="SovereignFin-3M API", version="0.1.0", lifespan=lifespan)
-    app.add_exception_handler(RequestValidationError, _invalid_body)
-    app.add_exception_handler(400, _unparsable_body)
-    app.add_middleware(_AskBodyLimit)
+    add_request_guards(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=ALLOWED_ORIGINS,
@@ -296,73 +285,6 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
         return HealthResponse(status="ok" if up else "degraded", components=components)
 
     return app
-
-
-async def _invalid_body(request: Request, exc: RequestValidationError) -> JSONResponse:
-    """FastAPI's 422 error list without the input and context it would echo."""
-    detail = [{k: v for k, v in e.items() if k not in ECHOED_ERROR_KEYS} for e in exc.errors()]
-    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
-
-
-async def _unparsable_body(request: Request, exc: HTTPException) -> Response:
-    """A body json.loads cannot read (not UTF-8, a huge integer, deep nesting) is a 422 as well."""
-    if exc.detail == BODY_NOT_PARSED:
-        return JSONResponse(status_code=422, content={"detail": [UNPARSABLE_BODY]})
-    return await http_exception_handler(request, exc)
-
-
-class _AskBodyLimit:
-    """Answer 413 to a POST /ask body over MAX_BODY_BYTES before the app reads any of it."""
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != ASK_PATH:
-            await self.app(scope, receive, send)
-            return
-        messages = None if _declares_too_much(scope) else await _read_capped(receive)
-        if messages is None:
-            await _error_reply(413, BODY_TOO_LARGE)(scope, receive, send)
-            return
-        await self.app(scope, _replay(messages, receive), send)
-
-
-def _declares_too_much(scope: Scope) -> bool:
-    """True when a Content-Length header is over MAX_BODY_BYTES."""
-    for name, value in scope["headers"]:
-        digits = value.lstrip(b"0")
-        if name == b"content-length" and digits.isdigit():
-            if len(digits) > len(str(MAX_BODY_BYTES)) or int(digits) > MAX_BODY_BYTES:
-                return True
-    return False
-
-
-async def _read_capped(receive: Receive) -> list[Message] | None:
-    """The body messages in order, or None as soon as their bytes pass MAX_BODY_BYTES."""
-    messages: list[Message] = []
-    size = 0
-    while True:
-        message = await receive()
-        messages.append(message)
-        if message["type"] != "http.request":  # the client went away; the app sees that
-            return messages
-        size += len(message.get("body", b""))
-        if size > MAX_BODY_BYTES:
-            return None
-        if not message.get("more_body", False):
-            return messages
-
-
-def _replay(messages: list[Message], receive: Receive) -> Receive:
-    """A receive that gives the messages already read, then the client's own."""
-    pending = iter(messages)
-
-    async def replayed() -> Message:
-        message = next(pending, None)
-        return message if message is not None else await receive()
-
-    return replayed
 
 
 def _status(up: bool) -> str:

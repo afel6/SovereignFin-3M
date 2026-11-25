@@ -5,6 +5,22 @@ from fastapi.testclient import TestClient
 
 from orchestrator.api_contract import AskResponse, HealthResponse
 from orchestrator.mock_server import app
+from orchestrator.tests.backend_fakes import (
+    CHUNK_BYTES,
+    DETAIL_CASES,
+    ECHO_CASES,
+    JSON_HEADERS,
+    JSON_INVALID_REPLY,
+    LONE_SURROGATE_BODIES,
+    MAX_BODY,
+    UI_ORIGIN,
+    UNPARSABLE_BODIES,
+    assert_too_large,
+    padded_body,
+    post_padded,
+    run_raw,
+    two_chunks,
+)
 
 client = TestClient(app)
 
@@ -99,14 +115,18 @@ def test_explicit_cloud_mode_is_echoed():
     ],
 )
 def test_invalid_body_is_422(payload):
-    """Fails if an invalid body is accepted."""
-    assert client.post("/ask", json=payload).status_code == 422
+    """Fails if an invalid body is accepted or its 422 list keeps input or ctx."""
+    response = client.post("/ask", json=payload)
+    assert response.status_code == 422
+    for item in response.json()["detail"]:
+        assert "input" not in item and "ctx" not in item
 
 
 def test_non_json_body_is_422():
-    """Fails if a body that is not JSON gives anything but 422."""
+    """Fails if a body that is not JSON gives anything but the 422 json_invalid reply."""
     response = client.post("/ask", content="not json", headers={"content-type": "application/json"})
     assert response.status_code == 422
+    assert response.json() == JSON_INVALID_REPLY
 
 
 @pytest.mark.parametrize(
@@ -178,3 +198,86 @@ def test_actual_requests_have_no_cors_header_for_other_origin(origin):
     headers = {"Origin": origin}
     assert ACAO not in client.post("/ask", json={"question": "revenue"}, headers=headers).headers
     assert ACAO not in client.get("/health", headers=headers).headers
+
+
+def test_body_over_the_cap_is_413_by_content_length():
+    """Fails a mock that has no body cap or words the 413 differently."""
+    assert_too_large(post_padded(client, MAX_BODY + 1))
+
+
+def test_body_at_the_cap_is_accepted():
+    """Fails a mock whose cap is off by one and rejects exactly 32 KiB."""
+    assert post_padded(client, MAX_BODY).status_code == 200
+
+
+def test_chunked_body_over_the_cap_is_413():
+    """Fails a mock that checks only Content-Length and lets a chunked body through."""
+    reply = client.post("/ask", content=two_chunks(padded_body(MAX_BODY + 1)), headers=JSON_HEADERS)
+    assert "content-length" not in reply.request.headers
+    assert_too_large(reply)
+
+
+def test_chunked_body_at_the_cap_is_accepted():
+    """Fails a mock that counts chunked bytes wrongly and rejects exactly 32 KiB."""
+    reply = client.post("/ask", content=two_chunks(padded_body(MAX_BODY)), headers=JSON_HEADERS)
+    assert "content-length" not in reply.request.headers
+    assert reply.status_code == 200
+
+
+def test_413_carries_the_cors_header_for_the_ui_origin():
+    """Fails a mock whose body cap sits outside the CORS layer so the UI cannot read the 413."""
+    reply = post_padded(client, MAX_BODY + 1, headers={"Origin": UI_ORIGIN})
+    assert reply.status_code == 413
+    assert reply.headers[ACAO] == UI_ORIGIN
+
+
+def test_declared_oversize_length_never_reads_the_body():
+    """Fails a mock that reads the body before checking the declared Content-Length."""
+    assert run_raw(app, [(b"content-length", b"1000000000")], max_calls=1000) == (413, 0)
+
+
+def test_chunked_body_is_not_read_past_the_cap():
+    """Fails a mock that reads the whole chunked body before answering 413."""
+    result = run_raw(app, [(b"transfer-encoding", b"chunked")], max_calls=1000)
+    assert result == (413, MAX_BODY // CHUNK_BYTES + 1)
+
+
+@pytest.mark.parametrize("raw", LONE_SURROGATE_BODIES)
+def test_lone_surrogate_is_422_not_500(raw):
+    """Fails a mock that crashes or leaks input or ctx when an error holds a lone surrogate."""
+    reply = client.post("/ask", content=raw, headers=JSON_HEADERS)
+    assert reply.status_code == 422
+    assert reply.headers["content-type"] == "application/json"
+    detail = reply.json()["detail"]
+    assert isinstance(detail, list) and detail
+    for item in detail:
+        assert {"type", "loc", "msg"} <= item.keys()
+        assert "input" not in item and "ctx" not in item
+
+
+@pytest.mark.parametrize("raw", UNPARSABLE_BODIES)
+def test_unparsable_body_is_422_json_invalid(raw):
+    """Fails a mock that answers an unparsable body with 400 or 500, not 422 json_invalid."""
+    assert len(raw) <= MAX_BODY
+    reply = client.post("/ask", content=raw, headers=JSON_HEADERS)
+    assert reply.status_code == 422, (reply.status_code, reply.text)
+    assert reply.json() == JSON_INVALID_REPLY
+
+
+@pytest.mark.parametrize(("raw", "marker"), ECHO_CASES)
+def test_422_never_echoes_input_or_ctx(raw, marker):
+    """Fails a mock that returns the rejected input or the error context in the 422."""
+    reply = client.post("/ask", content=raw, headers=JSON_HEADERS)
+    assert reply.status_code == 422
+    for item in reply.json()["detail"]:
+        assert {"type", "loc", "msg"} <= item.keys()
+        assert "input" not in item and "ctx" not in item
+    assert marker not in reply.text
+
+
+@pytest.mark.parametrize(("body", "expected"), DETAIL_CASES)
+def test_422_detail_is_the_error_list_without_input_and_ctx(body, expected):
+    """Fails a mock that drops type, loc or msg, or keeps input or ctx, in the 422 list."""
+    reply = client.post("/ask", json=body)
+    assert reply.status_code == 422
+    assert reply.json() == {"detail": expected}

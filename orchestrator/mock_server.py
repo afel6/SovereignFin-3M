@@ -1,7 +1,8 @@
 """Mock HTTP API with canned answers, for developing clients without a backend.
 
-It serves the same models and status codes as the real server. The answer is picked
-by keyword in the question; mode "local" always returns 503.
+It serves the same models and status codes as the real server, with the same 413 body cap
+and 422 bodies. The answer is picked by keyword in the question; mode "local" always
+returns 503.
 
 Run it:
     uv run uvicorn orchestrator.mock_server:app --host 127.0.0.1 --port 8000
@@ -21,6 +22,7 @@ from orchestrator.api_contract import (
     HealthComponents,
     HealthResponse,
 )
+from orchestrator.http_guards import ASK_PATH, add_request_guards
 from orchestrator.llm import LOCAL_NOT_CONFIGURED
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "mock_responses.json"
@@ -47,6 +49,7 @@ def _load_responses() -> dict[str, AskResponse]:
 RESPONSES = _load_responses()
 
 app = FastAPI(title="SovereignFin-3M mock API", version="0.1.0")
+add_request_guards(app)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -62,7 +65,7 @@ def _pick_key(question: str) -> str:
     return next((word for word in KEYWORDS if word in folded), NO_MATCH_KEY)
 
 
-@app.post("/ask", response_model=AskResponse, responses={503: {"model": ErrorDetail}})
+@app.post(ASK_PATH, response_model=AskResponse, responses={503: {"model": ErrorDetail}})
 def ask(request: AskRequest) -> AskResponse:
     """Return the canned answer that matches the question."""
     start = time.perf_counter()

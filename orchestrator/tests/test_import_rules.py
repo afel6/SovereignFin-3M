@@ -1,6 +1,8 @@
 """Import rules: leaf modules stay light, engine folders reach orchestrator only via two modules."""
 
 import ast
+import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAF_ALLOWED = set(sys.stdlib_module_names) | {"pydantic", "httpx", "__future__"}
+SUBPROCESS_LIMIT_S = 120
 SHARED = {"llm", "api_contract"}
 ENGINE_FOLDERS = ["rag_engine", "rdl_engine", "atlas_kv"]
 
@@ -126,3 +129,27 @@ def test_leaf_checker_flags(source):
 def test_leaf_checker_allows(source):
     """Fails if the leaf checker flags an allowed import."""
     assert leaf_violations(source) == []
+
+
+def test_mock_server_import_pulls_in_no_real_app_or_engine():
+    """Fails if the mock pulls in the real app, LangGraph, a database driver or an engine."""
+    heavy = (
+        "langgraph, psycopg, rag_engine, rdl_engine, atlas_kv, database, qdrant_client, "
+        "fastembed, torch"
+    )
+    code = (
+        "import json, sys\n"
+        f"HEAVY = {{n.strip() for n in {heavy!r}.split(',')}}\n"
+        "import orchestrator.mock_server\n"
+        "print(json.dumps(sorted(n for n in sys.modules"
+        " if n.split('.')[0] in HEAVY or n == 'orchestrator.app')))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        timeout=SUBPROCESS_LIMIT_S,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr[-500:]
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == []

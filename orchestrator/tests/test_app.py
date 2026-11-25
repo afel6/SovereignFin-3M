@@ -23,7 +23,24 @@ from database.queries import QueryError, QueryParamsError
 from orchestrator.api_contract import AskRequest, AskResponse, Citation
 from orchestrator.app import create_app
 from orchestrator.llm import LLMError
-from orchestrator.tests.backend_fakes import SERVER_ENV_VARS, clear_env
+from orchestrator.tests.backend_fakes import (
+    CHUNK_BYTES,
+    DETAIL_CASES,
+    ECHO_CASES,
+    JSON_HEADERS,
+    JSON_INVALID_REPLY,
+    LONE_SURROGATE_BODIES,
+    MAX_BODY,
+    SERVER_ENV_VARS,
+    UI_ORIGIN,
+    UNPARSABLE_BODIES,
+    assert_too_large,
+    clear_env,
+    padded_body,
+    post_padded,
+    run_raw,
+    two_chunks,
+)
 from rag_engine.store import RetrievalError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -321,36 +338,6 @@ def test_import_pins_offline_and_tracing_off(import_report: Callable[[], dict[st
     assert report["httpx"] == logging.WARNING
 
 
-MAX_BODY = 32 * 1024
-TOO_LARGE = {"detail": "Request body too large"}
-JSON_HEADERS = {"Content-Type": "application/json"}
-UI_ORIGIN = "http://localhost:5173"
-CHUNK_BYTES = 1024
-
-
-def padded_body(size: int) -> bytes:
-    """A valid /ask body of exactly `size` bytes (the question strips to "ok")."""
-    head, tail = b'{"question": "ok', b'"}'
-    return head + b" " * (size - len(head) - len(tail)) + tail
-
-
-def two_chunks(body: bytes) -> Iterator[bytes]:
-    half = len(body) // 2
-    yield body[:half]
-    yield body[half:]
-
-
-def post_padded(client: TestClient, size: int, **kwargs: Any) -> Any:
-    headers = {**JSON_HEADERS, **kwargs.pop("headers", {})}
-    return client.post("/ask", content=padded_body(size), headers=headers, **kwargs)
-
-
-def assert_too_large(reply: Any) -> None:
-    assert reply.status_code == 413
-    assert reply.json() == TOO_LARGE
-    assert reply.headers["content-type"] == "application/json"
-
-
 def test_body_over_the_cap_is_413_by_content_length(
     app_client: TestClient, answer: Recorder
 ) -> None:
@@ -383,57 +370,20 @@ def test_chunked_body_at_the_cap_is_accepted(app_client: TestClient, answer: Rec
     assert len(answer.calls) == 1
 
 
-def raw_scope(headers: list[tuple[bytes, bytes]]) -> dict[str, Any]:
-    return {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": "/ask",
-        "raw_path": b"/ask",
-        "query_string": b"",
-        "root_path": "",
-        "headers": [(b"host", b"127.0.0.1"), (b"content-type", b"application/json"), *headers],
-        "client": ("127.0.0.1", 50000),
-        "server": ("127.0.0.1", 80),
-    }
-
-
-def run_raw(headers: list[tuple[bytes, bytes]], max_calls: int) -> tuple[int | None, int]:
-    """Run one raw request whose body is 1 KiB chunks; returns (status, receive calls)."""
-    app = create_app(checkpointer=InMemorySaver(), warm_up=False)
-    calls = 0
-    status: int | None = None
-
-    async def receive() -> dict[str, Any]:
-        nonlocal calls
-        calls += 1
-        return {
-            "type": "http.request",
-            "body": b"x" * CHUNK_BYTES,
-            "more_body": calls <= max_calls,
-        }
-
-    async def send(message: dict[str, Any]) -> None:
-        nonlocal status
-        if message["type"] == "http.response.start":
-            status = message["status"]
-
-    asyncio.run(app(raw_scope(headers), receive, send))
-    return status, calls
+def run_app_raw(headers: list[tuple[bytes, bytes]], max_calls: int) -> tuple[int | None, int]:
+    return run_raw(create_app(checkpointer=InMemorySaver(), warm_up=False), headers, max_calls)
 
 
 def test_chunked_body_is_not_read_past_the_cap() -> None:
     """Fails an app that reads the whole chunked body before answering 413."""
-    status, calls = run_raw([(b"transfer-encoding", b"chunked")], max_calls=1000)
+    status, calls = run_app_raw([(b"transfer-encoding", b"chunked")], max_calls=1000)
     assert status == 413
     assert calls == MAX_BODY // CHUNK_BYTES + 1
 
 
 def test_declared_oversize_length_never_reads_the_body() -> None:
     """Fails an app that reads the body before checking the declared Content-Length."""
-    status, calls = run_raw([(b"content-length", b"1000000000")], max_calls=1000)
+    status, calls = run_app_raw([(b"content-length", b"1000000000")], max_calls=1000)
     assert status == 413
     assert calls == 0
 
@@ -472,15 +422,7 @@ def test_largest_valid_body_is_accepted(app_client: TestClient, answer: Recorder
     assert answer.calls[0][1].question == question
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        b'{"question": "\\ud800"}',
-        b'{"question": "ok", "mode": "\\ud800"}',
-        b'{"question": "ok", "thread_id": "\\ud800"}',
-    ],
-    ids=["question", "mode", "thread_id"],
-)
+@pytest.mark.parametrize("raw", LONE_SURROGATE_BODIES)
 def test_lone_surrogate_is_422_not_500(
     raw: bytes, caplog: pytest.LogCaptureFixture, app_client: TestClient, answer: Recorder
 ) -> None:
@@ -496,16 +438,7 @@ def test_lone_surrogate_is_422_not_500(
     assert "Traceback" not in caplog.text
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        b'{"question": "ok\xff"}',
-        b'{"question": "\xc3"}',
-        b'{"question": "ok", "x": ' + b"1" * 5000 + b"}",
-        b'{"question": "ok", "x": ' + b"[" * 15000 + b"]" * 15000 + b"}",
-    ],
-    ids=["invalid-utf8", "truncated-utf8", "int-over-4300-digits", "nesting-too-deep"],
-)
+@pytest.mark.parametrize("raw", UNPARSABLE_BODIES)
 def test_unparsable_body_is_422_json_invalid(
     raw: bytes, caplog: pytest.LogCaptureFixture, app_client: TestClient, answer: Recorder
 ) -> None:
@@ -514,24 +447,13 @@ def test_unparsable_body_is_422_json_invalid(
     with caplog.at_level(logging.DEBUG):
         reply = app_client.post("/ask", content=raw, headers=JSON_HEADERS)
     assert reply.status_code == 422, (reply.status_code, reply.text)
-    assert reply.json() == {
-        "detail": [{"type": "json_invalid", "loc": ["body", 0], "msg": "JSON decode error"}]
-    }
+    assert reply.json() == JSON_INVALID_REPLY
     assert answer.calls == []
     assert all(r.exc_info is None and r.levelno < logging.ERROR for r in caplog.records)
     assert "Traceback" not in caplog.text
 
 
-@pytest.mark.parametrize(
-    ("raw", "marker"),
-    [
-        (json.dumps({"question": "q" * 2001}).encode(), "q" * 50),
-        (json.dumps({"question": "q" * 15000 + "ECHO-MARK"}).encode(), "ECHO-MARK"),
-        (json.dumps({"question": "ok", "mode": "remote"}).encode(), "remote"),
-        (b"not json", "not json"),
-    ],
-    ids=["2001-chars", "15000-chars", "mode-remote", "not-json"],
-)
+@pytest.mark.parametrize(("raw", "marker"), ECHO_CASES)
 def test_422_never_echoes_input_or_ctx(
     raw: bytes, marker: str, app_client: TestClient, answer: Recorder
 ) -> None:
@@ -546,26 +468,7 @@ def test_422_never_echoes_input_or_ctx(
     assert marker not in reply.text
 
 
-@pytest.mark.parametrize(
-    ("body", "expected"),
-    [
-        (
-            {},
-            [{"type": "missing", "loc": ["body", "question"], "msg": "Field required"}],
-        ),
-        (
-            {"question": "ok", "thread_id": "a$b"},
-            [
-                {
-                    "type": "string_pattern_mismatch",
-                    "loc": ["body", "thread_id"],
-                    "msg": "String should match pattern '^[A-Za-z0-9_-]{0,64}$'",
-                }
-            ],
-        ),
-    ],
-    ids=["missing", "thread-symbol"],
-)
+@pytest.mark.parametrize(("body", "expected"), DETAIL_CASES)
 def test_422_detail_is_the_error_list_without_input_and_ctx(
     body: dict[str, Any], expected: list[dict[str, Any]], app_client: TestClient
 ) -> None:
