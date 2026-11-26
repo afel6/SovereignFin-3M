@@ -36,3 +36,4 @@ Thumbs.db
 # Local agent tooling
 .team/
 .claude/agent-memory-local/
+**/.claude/settings.local.json
