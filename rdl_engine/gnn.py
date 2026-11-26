@@ -25,12 +25,18 @@ class GnnConfig:
 
 
 class HeteroSage(nn.Module):
-    def __init__(self, in_dims: dict[str, int], hidden: int, dropout: float) -> None:
+    def __init__(
+        self,
+        in_dims: dict[str, int],
+        hidden: int,
+        dropout: float,
+        edge_types=EDGE_TYPES,
+    ) -> None:
         super().__init__()
         self.inputs = nn.ModuleDict({k: nn.Linear(d, hidden) for k, d in in_dims.items()})
         self.convs = nn.ModuleList(
             HeteroConv(
-                {et: SAGEConv((hidden, hidden), hidden) for et in EDGE_TYPES},
+                {et: SAGEConv((hidden, hidden), hidden) for et in edge_types},
                 aggr="sum",
             )
             for _ in range(NUM_CONV_LAYERS)
@@ -74,7 +80,12 @@ def fit_gnn(
 ) -> HeteroSage:
     torch.manual_seed(seed)
     np.random.seed(seed)
-    model = HeteroSage(_in_dims(train_graph), config.hidden, config.dropout)
+    model = HeteroSage(
+        _in_dims(train_graph),
+        config.hidden,
+        config.dropout,
+        edge_types=tuple(train_graph.edge_types),
+    )
     optimizer = torch.optim.Adam(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
     n_pos = int(np.count_nonzero(train_y))
     pos_weight = torch.tensor((len(train_y) - n_pos) / max(n_pos, 1), dtype=torch.float32)

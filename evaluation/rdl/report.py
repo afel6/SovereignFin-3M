@@ -4,16 +4,22 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from evaluation.rdl.arms import B0, B1, B2
 from evaluation.rdl.leak_check import MAX_LEAK_RATIO, UNION
+from evaluation.rdl.report_arms import SETUP_ARM_LINES, arm_sections, num, table
 from rdl_engine.data import T1_TYPES
 from rdl_engine.metrics import ALERT_SHARE, CI_LEVEL
 
 if TYPE_CHECKING:
     from evaluation.rdl.run import EvalResults
 
-B0, B1, B2 = "B0 rules", "B1 GBDT", "B2 GNN"
 MODELS = (B0, B1, B2)
 NOT_CHECKED = "not checked"
+MAIN_INTRO = "Mean ± sd over the seeds (B0 rules, B0f and B0w are deterministic, sd 0)."
+LEAK_SCOPE = (
+    "It covers only the transaction id and the invoice-number format; it does not cover "
+    "features that restate an injection rule (see Features and the injection rules)."
+)
 VERDICT_SENTENCES = {
     "above zero": "The GNN adds value: the interval for the AUPRC difference lies above zero.",
     "includes zero": (
@@ -28,17 +34,12 @@ VERDICT_SENTENCES = {
 BUDGET_LABEL = f"{ALERT_SHARE:.1%}"
 
 
-def _num(value: float) -> str:
-    return f"{value:.3f}"
+_num = num
+_table = table
 
 
 def _mean_sd(pair: tuple[float, float]) -> str:
     return f"{_num(pair[0])} ± {_num(pair[1])}"
-
-
-def _table(header: list[str], rows: list[list[str]]) -> list[str]:
-    lines = ["| " + " | ".join(header) + " |", "|" + "|".join(["---"] * len(header)) + "|"]
-    return lines + ["| " + " | ".join(row) + " |" for row in rows]
 
 
 def _setup(r: EvalResults) -> list[str]:
@@ -52,6 +53,7 @@ def _setup(r: EvalResults) -> list[str]:
         "invoice date while it is unpaid. Features are computed from the data as it "
         "stood at the end of the window.",
         "- B2 gets the same features as B1.",
+        *SETUP_ARM_LINES,
         f"- Alert budget: per month the top ceil({BUDGET_LABEL} of the transactions) by score; "
         "transactions tied at the cut-off share the remaining slots equally. The recall "
         "ceiling is the share of positives an ideal ranking reaches with that budget.",
@@ -78,8 +80,8 @@ def _main_table(r: EvalResults) -> list[str]:
         f"test recall@{BUDGET_LABEL}/month",
     ]
     keys = ("val_auprc", "test_auprc", "test_roc_auc", "test_recall")
-    rows = [[m, *(_mean_sd(r.metrics[m][k]) for k in keys)] for m in MODELS]
-    lines = ["## Main results", "", "Mean ± sd over the seeds (B0 is deterministic, sd 0).", ""]
+    rows = [[m, *(_mean_sd(r.metrics[m][k]) for k in keys)] for m in (*MODELS, *r.arms)]
+    lines = ["## Main results", "", MAIN_INTRO, ""]
     lines += _table(header, rows)
     lines += [
         "",
@@ -165,6 +167,7 @@ def _leak(r: EvalResults) -> list[str]:
         "A decision tree sees only the invoice-number format and the transaction id and is "
         "scored out of fold, grouped by invoice month. A ratio of AUPRC to base rate of "
         f"{MAX_LEAK_RATIO} or less means no leak.",
+        LEAK_SCOPE,
         "",
     ]
     return lines + _table(header, rows) + [""]
@@ -185,6 +188,7 @@ def render(results: EvalResults) -> str:
         _setup(results),
         _main_table(results),
         _per_type(results),
+        *arm_sections(results),
         _comparison(results),
         _production(results),
         _leak(results),

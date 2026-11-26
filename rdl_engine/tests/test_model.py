@@ -290,3 +290,67 @@ def test_gbdt_same_seed_is_reproducible_and_keeps_input(world):
     b = predict_gbdt(fit_gbdt(features, train.y, 5), world[0]["val"].features)
     assert np.array_equal(a, b)
     pd.testing.assert_frame_equal(features, before)
+
+
+# ------------------------------------------------- columns, categorical, edge types
+
+
+def _frame(n=200):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"u": rng.random(n), "v": rng.random(n), "w": rng.random(n)})
+    return frame, (frame["u"] > 0.7).astype(int).to_numpy()
+
+
+def test_gbdt_fits_exactly_the_given_columns_without_categoricals():
+    """Fails if FEATURE_COLUMNS are still required, or a categorical is set."""
+    frame, y = _frame()
+    model = fit_gbdt(frame, y, 0, columns=["u", "v"], categorical=())
+    assert list(model.feature_names_in_) == ["u", "v"]
+    assert model.is_categorical_ is None or not model.is_categorical_.any()
+    scores = predict_gbdt(model, frame, columns=["u", "v"])
+    assert scores.shape == (len(frame),)
+    changed = frame.assign(w=frame["w"] + 5.0)
+    assert np.array_equal(scores, predict_gbdt(model, changed, columns=["u", "v"]))
+
+
+def test_gbdt_defaults_use_the_feature_and_categorical_columns(world):
+    """Fails if the defaults differ from FEATURE_COLUMNS and CATEGORICAL_COLUMNS."""
+    model = _gbdt(world)
+    assert list(model.feature_names_in_) == list(FEATURE_COLUMNS)
+    flagged = [c for c, f in zip(FEATURE_COLUMNS, model.is_categorical_, strict=True) if f]
+    assert flagged == list(CATEGORICAL_COLUMNS)
+
+
+def test_hetero_sage_builds_one_conv_per_given_edge_type():
+    """Fails if the edge types are fixed to EDGE_TYPES or the default is not EDGE_TYPES."""
+    extra = (TXN, "follows", TXN)
+    default = HeteroSage({TXN: 2}, 4, 0.0)
+    assert len(default.convs[0].convs) == len(EDGE_TYPES)
+    custom = HeteroSage({TXN: 2}, 4, 0.0, edge_types=(*EDGE_TYPES, extra))
+    assert len(custom.convs[0].convs) == len(EDGE_TYPES) + 1
+
+
+def test_built_graph_has_the_edge_types_in_order(world):
+    """Fails if build_graph adds, drops or reorders edge types."""
+    assert tuple(world[2]["train"].edge_types) == EDGE_TYPES
+
+
+def test_fit_gnn_trains_and_predicts_on_a_graph_with_an_extra_edge_type(world):
+    """Fails if the model is built from EDGE_TYPES, so the extra edges are unused or crash."""
+    splits, _, graphs = world
+    extra = (TXN, "follows", TXN)
+
+    def add_edges(graph):
+        n = graph[TXN].x.shape[0]
+        graph[extra].edge_index = torch.tensor(np.array([np.arange(n - 1), np.arange(1, n)]))
+        return graph
+
+    train, val = splits["train"], splits["val"]
+    model = fit_gnn(
+        add_edges(graphs["train"].clone()), train.target_pos, train.y,
+        add_edges(graphs["val"].clone()), val.target_pos, val.y, CONFIG, 0,
+    )  # fmt: skip
+    assert len(model.convs[0].convs) == len(EDGE_TYPES) + 1
+    scores = predict_gnn(model, add_edges(graphs["test"].clone()))
+    assert scores.shape == (len(splits["test"].snapshot.transactions),)
+    assert np.isfinite(scores).all()

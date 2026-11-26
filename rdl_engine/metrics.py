@@ -121,6 +121,77 @@ def paired_bootstrap(
     return Bootstrap(diff=float(diff), low=float(low), high=float(high))
 
 
+@dataclass(frozen=True)
+class _Ranking:
+    """Labels in descending-score order with the end position of each tied-score group."""
+
+    labels: np.ndarray
+    order: np.ndarray
+    ends: np.ndarray
+
+
+def _rank(y, scores) -> _Ranking:
+    y = np.asarray(y)
+    scores = np.asarray(scores, dtype=np.float64)
+    order = np.argsort(-scores, kind="stable")
+    sorted_scores = scores[order]
+    ends = np.append(np.flatnonzero(sorted_scores[1:] != sorted_scores[:-1]), len(y) - 1)
+    return _Ranking(labels=(y[order] > 0).astype(np.float64), order=order, ends=ends)
+
+
+def _ap_of_counts(ranking: _Ranking, counts) -> float:
+    weights = np.asarray(counts, dtype=np.float64)[ranking.order]
+    seen = np.cumsum(weights)[ranking.ends]
+    true_pos = np.cumsum(weights * ranking.labels)[ranking.ends]
+    total = true_pos[-1]
+    if total == 0:
+        return 0.0
+    precision = np.divide(true_pos, seen, out=np.zeros_like(true_pos), where=seen > 0)
+    return float(np.sum(np.diff(true_pos / total, prepend=0.0) * precision))
+
+
+def weighted_average_precision(y, scores, counts) -> float:
+    """Average precision of the sample that repeats row i `counts[i]` times."""
+    return _ap_of_counts(_rank(y, scores), counts)
+
+
+def mean_ap(y, arrays) -> float:
+    """Mean average precision over several score arrays."""
+    return float(np.mean([average_precision(y, a) for a in arrays]))
+
+
+@dataclass(frozen=True)
+class Interval:
+    point: float
+    low: float
+    high: float
+
+
+def percentile_interval(values: np.ndarray, point: float, level=CI_LEVEL) -> Interval:
+    """Percentile interval of resampled values around a point estimate."""
+    tail = (1.0 - level) / 2.0 * PERCENT
+    low, high = np.percentile(values, [tail, PERCENT - tail])
+    return Interval(point=float(point), low=float(low), high=float(high))
+
+
+def bootstrap_mean_aps(y, models, samples=BOOTSTRAP_SAMPLES, seed=0) -> np.ndarray:
+    """Per model, the mean AP over its score arrays on each shared bootstrap resample."""
+    y = np.asarray(y)
+    if not np.any(y > 0):
+        raise ValueError("The bootstrap needs at least one positive item.")
+    rankings = [[_rank(y, a) for a in arrays] for arrays in models]
+    rng = np.random.default_rng(seed)
+    out = np.empty((len(rankings), samples), dtype=np.float64)
+    for i in range(samples):
+        idx = rng.integers(0, len(y), size=len(y))
+        while not np.any(y[idx] > 0):
+            idx = rng.integers(0, len(y), size=len(y))
+        counts = np.bincount(idx, minlength=len(y))
+        for m, ranks in enumerate(rankings):
+            out[m, i] = float(np.mean([_ap_of_counts(r, counts) for r in ranks]))
+    return out
+
+
 def verdict(b: Bootstrap) -> str:
     if b.low > 0:
         return "above zero"

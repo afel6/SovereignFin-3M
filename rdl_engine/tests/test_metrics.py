@@ -8,11 +8,15 @@ from rdl_engine.metrics import (
     Bootstrap,
     alert_weights,
     average_precision,
+    bootstrap_mean_aps,
     budget_ceiling,
     budget_recall,
+    mean_ap,
     paired_bootstrap,
+    percentile_interval,
     roc_auc,
     verdict,
+    weighted_average_precision,
 )
 
 SEEDS = [0, 1, 2, 3, 4]
@@ -231,3 +235,98 @@ def test_bootstrap_redraws_resamples_without_positives():
 def test_verdict(boot, expected):
     """Fails if the rule is not low > 0, high < 0, else includes zero (strict bounds)."""
     assert verdict(boot) == expected
+
+
+# ------------------------------------------------- weighted AP and shared resamples
+
+
+def _repeat_ap(y, scores, counts):
+    return average_precision(np.repeat(y, counts), np.repeat(scores, counts))
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_weighted_ap_equals_ap_of_the_repeated_rows_with_ties_and_zeros(seed):
+    """Fails if ties are split by row order, or a zero count still counts as a row."""
+    y, scores = _random_case(seed, levels=4, n=120)
+    counts = np.random.default_rng(seed + 50).integers(0, 4, len(y))
+    assert weighted_average_precision(y, scores, counts) == pytest.approx(
+        _repeat_ap(y, scores, counts)
+    )
+
+
+def test_weighted_ap_zero_count_row_is_absent_from_the_ranking():
+    """Fails if a zero-count top-scored negative still lowers the precision of later rows."""
+    y = np.array([0, 1])
+    scores = np.array([0.9, 0.5])
+    assert weighted_average_precision(y, scores, np.array([0, 1])) == pytest.approx(1.0)
+
+
+def test_weighted_ap_is_zero_when_no_positive_has_a_count():
+    """Fails if positives with zero counts (or an empty sample) give NaN or a non-zero AP."""
+    y = np.array([1, 0, 1, 0])
+    scores = np.array([0.9, 0.8, 0.7, 0.1])
+    assert weighted_average_precision(y, scores, np.array([0, 2, 0, 1])) == 0.0
+    assert weighted_average_precision(y, scores, np.zeros(4, dtype=int)) == 0.0
+
+
+def _bootstrap_reference(y, models, samples, seed):
+    rng = np.random.default_rng(seed)
+    out = np.empty((len(models), samples))
+    for i in range(samples):
+        idx = rng.integers(0, len(y), size=len(y))
+        while not y[idx].any():
+            idx = rng.integers(0, len(y), size=len(y))
+        for m, arrays in enumerate(models):
+            out[m, i] = np.mean([average_precision(y[idx], a[idx]) for a in arrays])
+    return out
+
+
+def test_bootstrap_mean_aps_shape_and_values_follow_the_seeded_draws():
+    """Fails if resamples come from another draw order or models average the wrong arrays."""
+    y, worse, better = _bootstrap_case(seed=4, n=60)
+    models = [worse, better, worse[:1]]
+    got = bootstrap_mean_aps(y, models, samples=25, seed=3)
+    assert got.shape == (3, 25)
+    assert got == pytest.approx(_bootstrap_reference(y, models, 25, 3))
+
+
+def test_bootstrap_mean_aps_models_share_resamples_and_seed_repeats():
+    """Fails if each model draws its own resamples, or the seed is ignored."""
+    y, worse, _ = _bootstrap_case(seed=1, n=80)
+    twin = bootstrap_mean_aps(y, [worse, [s.copy() for s in worse]], samples=30, seed=5)
+    assert np.array_equal(twin[0], twin[1])
+    again = bootstrap_mean_aps(y, [worse], samples=30, seed=5)
+    other = bootstrap_mean_aps(y, [worse], samples=30, seed=6)
+    assert np.array_equal(again[0], twin[0])
+    assert not np.array_equal(again, other)
+
+
+def test_bootstrap_mean_aps_redraws_resamples_without_a_positive():
+    """Fails if an empty-positive resample is kept instead of redrawn (draw order matters)."""
+    y = np.array([1, 0, 0, 0, 0])
+    models = [[np.array([0.1, 0.2, 0.3, 0.4, 0.5])]]
+    got = bootstrap_mean_aps(y, models, samples=40, seed=2)
+    assert got == pytest.approx(_bootstrap_reference(y, models, 40, 2))
+
+
+def test_bootstrap_mean_aps_needs_a_positive():
+    """Fails if an all-negative label vector loops forever or returns an array."""
+    with pytest.raises(ValueError):
+        bootstrap_mean_aps(np.zeros(5), [[np.arange(5.0)]], samples=3)
+
+
+def test_percentile_interval_uses_2_5_and_97_5_and_passes_the_point_through():
+    """Fails if the tails are another pair, or the point is replaced by the median."""
+    values = np.random.default_rng(0).random(500)
+    interval = percentile_interval(values, 0.123)
+    low, high = np.percentile(values, [2.5, 97.5])
+    assert interval.point == 0.123
+    assert (interval.low, interval.high) == pytest.approx((low, high), rel=1e-9)
+
+
+def test_mean_ap_is_the_mean_over_the_arrays():
+    """Fails if it takes the AP of the averaged scores or only the first array."""
+    y = np.array([1, 0, 1, 0])
+    a, b = np.array([0.9, 0.8, 0.7, 0.1]), np.array([0.1, 0.9, 0.2, 0.8])
+    expected = (average_precision_score(y, a) + average_precision_score(y, b)) / 2
+    assert mean_ap(y, [a, b]) == pytest.approx(expected)

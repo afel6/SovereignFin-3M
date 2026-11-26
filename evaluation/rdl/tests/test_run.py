@@ -9,23 +9,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from evaluation.rdl import report, run
+from evaluation.rdl import arms, report, run
 from evaluation.rdl import rows as rdl_rows
 from rdl_engine import gbdt, gnn
-from rdl_engine.data import MISSING_MESSAGE, T1_TYPES, load_labels, load_tables
-from rdl_engine.dataset import build_splits
-from rdl_engine.gnn import GnnConfig
+from rdl_engine.data import MISSING_MESSAGE, T1_TYPES
 from rdl_engine.metrics import average_precision
 from rdl_engine.tests.fixture_data import DATA_SNAPSHOT, oracle, positive_ids, write_fixture
 
 MODELS = report.MODELS
-SEEDS = (0, 1)
-BOOTSTRAP = 20
 SUBPROCESS_LIMIT_SECONDS = 300  # only catches a hang; a start takes about 35 s
 POSITIVES_PER_WINDOW = 7  # spike, duplicate, weekend, new vendor and 3 split rows
-SMALL = run.EvalConfig(
-    seeds=SEEDS, gnn=GnnConfig(hidden=8, epochs=3, eval_every=1), bootstrap_samples=BOOTSTRAP
-)
 VERDICTS = {
     "above zero": "The GNN adds value",
     "includes zero": "no evidence the GNN adds value",
@@ -43,33 +36,27 @@ HEADINGS = (
 )
 
 
-@pytest.fixture(scope="module")
-def fixture(tmp_path_factory):
-    return write_fixture(tmp_path_factory.mktemp("rdl_eval"))
-
-
-@pytest.fixture(scope="module")
-def results(fixture):
-    return run.evaluate(fixture.data_dir, SMALL)
+def arms_labels():
+    return tuple(arm.label for arm in arms.ARMS)
 
 
 def test_results_hold_three_models_with_mean_and_sd(results):
     """Fails if a model is missing, a metric lacks its sd, or the rules model varies by seed."""
-    assert set(results.metrics) == set(MODELS)
+    assert set(results.metrics) == {*MODELS, *arms_labels()}
     for model, table in results.metrics.items():
         for mean, sd in table.values():
             assert 0.0 <= mean <= 1.0
             assert sd >= 0.0
-            if model == "B0 rules":
+            if model in {"B0 rules", arms.B0F, arms.B0W}:
                 assert sd == 0.0
 
 
-def test_results_verdict_choice_and_seeds(results):
+def test_results_verdict_choice_and_seeds(results, small_config):
     """Fails if the verdict is another string, production is not B1 or B2, or seeds are lost."""
     assert results.verdict in VERDICTS
     assert results.production in {"B1 GBDT", "B2 GNN"}
-    assert tuple(results.seeds) == SEEDS
-    assert results.bootstrap_samples == BOOTSTRAP
+    assert tuple(results.seeds) == small_config.seeds
+    assert results.bootstrap_samples == small_config.bootstrap_samples
     assert results.data_snapshot == DATA_SNAPSHOT
     assert results.bootstrap_low <= results.bootstrap_high
 
@@ -203,12 +190,16 @@ def production_lines(text):
     return [ln for ln in section.splitlines() if ln.strip()]
 
 
-def test_production_model_is_the_training_seed_choice(fixture, monkeypatch):
+def test_production_model_is_the_training_seed_choice(fixture, monkeypatch, small_config):
     """Fails if the model is named by the mean, the first run or not by choose at seed 0."""
     positives = positive_ids(fixture)
-    monkeypatch.setattr(gbdt, "fit_gbdt", lambda features, y, seed: seed)
     monkeypatch.setattr(
-        gbdt, "predict_gbdt", lambda model, f: oracle(f.index, positives, flip=(model != 0))
+        gbdt, "fit_gbdt", lambda features, y, seed, columns=None, categorical=None: seed
+    )
+    monkeypatch.setattr(
+        gbdt,
+        "predict_gbdt",
+        lambda model, f, columns=None: oracle(f.index, positives, flip=(model != 0)),
     )
     monkeypatch.setattr(gnn, "fit_gnn", lambda *args, **kwargs: args[-1])
 
@@ -217,7 +208,7 @@ def test_production_model_is_the_training_seed_choice(fixture, monkeypatch):
         return oracle(np.arange(1, n + 1), positives, flip=(model == 0))
 
     monkeypatch.setattr(gnn, "predict_gnn", predict_gnn)
-    config = run.EvalConfig(seeds=(1, 0, 2), gnn=SMALL.gnn, bootstrap_samples=BOOTSTRAP)
+    config = dataclasses.replace(small_config, seeds=(1, 0, 2))
     out = run.evaluate(fixture.data_dir, config)
     assert out.production == "B1 GBDT"
     assert out.production_seed == 0
@@ -287,17 +278,18 @@ def test_missing_data_dir_prints_only_the_friendly_line(tmp_path):
     assert not out.exists()
 
 
-ROWS_HEADER = "transaction_id,label,b0_rules,b1_gbdt_seed0,b1_gbdt_seed1,b2_gnn_seed0,b2_gnn_seed1"
+OLD_COLUMNS = ("b0_rules", "b1_gbdt_seed0", "b1_gbdt_seed1", "b2_gnn_seed0", "b2_gnn_seed1")
+ARM_COLUMNS = (
+    "rules_fair", "rules_weighted",
+    "gbdt_blind_seed0", "gbdt_blind_seed1", "gnn_blind_seed0", "gnn_blind_seed1",
+    "gbdt_raw_seed0", "gbdt_raw_seed1", "gnn_raw_seed0", "gnn_raw_seed1",
+    "gnn_raw_pair_seed0", "gnn_raw_pair_seed1", "gnn_raw_vendor_seed0", "gnn_raw_vendor_seed1",
+)  # fmt: skip
+ROWS_HEADER = ",".join(["transaction_id", "label", *OLD_COLUMNS, *ARM_COLUMNS])
 ROWS_UNWRITABLE = "The rows file could not be written.\n"
 GZIP_HEADER_MTIME = slice(4, 8)
 GZIP_HEADER_FLAGS = 3
 GZIP_FNAME_FLAG = 8
-
-
-@pytest.fixture(scope="module")
-def target_split(fixture):
-    tables, labels = load_tables(fixture.data_dir), load_labels(fixture.data_dir)
-    return build_splits(tables, labels)["test"]
 
 
 def read_rows(path):
@@ -327,7 +319,7 @@ def test_results_test_rows_follow_the_target_split_targets(results, target_split
 
 def test_results_test_rows_columns_are_b0_then_b1_then_b2_seeds(results):
     """Catches a wrong column name, seed order (seeds are 0, 1) or model order."""
-    columns = ("b0_rules", "b1_gbdt_seed0", "b1_gbdt_seed1", "b2_gnn_seed0", "b2_gnn_seed1")
+    columns = (*OLD_COLUMNS, *ARM_COLUMNS)
     assert tuple(results.test_rows.scores) == columns
     n = len(results.test_rows.labels)
     assert all(len(col) == n for col in results.test_rows.scores.values())

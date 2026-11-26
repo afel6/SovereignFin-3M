@@ -10,8 +10,11 @@ from pathlib import Path
 
 import numpy as np
 
+from evaluation.rdl.arms import ARMS, B0, B1, B2, COMPARISONS, Arm
+from evaluation.rdl.fair_rules import DuplicateWindow, choose_duplicate_window
+from evaluation.rdl.intervals import Intervals, compute_intervals
 from evaluation.rdl.leak_check import leak_ratios
-from evaluation.rdl.report import B0, B1, B2, render
+from evaluation.rdl.report import render
 from evaluation.rdl.rows import TestRows, build_test_rows, write_rows
 from rdl_engine import metrics
 from rdl_engine.data import (
@@ -46,6 +49,7 @@ class EvalConfig:
     seeds: tuple[int, ...] = DEFAULT_SEEDS
     gnn: GnnConfig = field(default_factory=GnnConfig)
     bootstrap_samples: int = metrics.BOOTSTRAP_SAMPLES
+    raw_gnn: GnnConfig = field(default_factory=GnnConfig)
 
     def __post_init__(self) -> None:
         if TRAINING_SEED not in self.seeds:
@@ -75,6 +79,9 @@ class EvalResults:
     runtime: dict[str, float]
     hardware: dict[str, str]
     test_rows: TestRows
+    arms: tuple[str, ...]
+    intervals: Intervals
+    duplicate_window: DuplicateWindow
 
 
 @dataclass(frozen=True)
@@ -201,18 +208,70 @@ def _production(
     return name, {B1: gbdt.val_ap, B2: gnn.val_ap}
 
 
+def _run_arm(splits: dict[str, Split], config: EvalConfig, arm: Arm) -> list[Run]:
+    train, val, test = splits["train"], splits["val"], splits["test"]
+    gnn_config = config.raw_gnn if arm.raw_gnn else config.gnn
+    seeds = config.seeds if arm.seeded else (TRAINING_SEED,)
+    return [
+        _model_run(arm.fit(train, val, TrainConfig(gnn=gnn_config, seed=seed)), test)
+        for seed in seeds
+    ]
+
+
+def _run_arms(
+    splits: dict[str, Split], config: EvalConfig
+) -> tuple[dict[str, list[Run]], dict[str, float]]:
+    """Every arm's runs by label, and the seconds of all its fits by column name."""
+    runs, seconds = {}, {}
+    for arm in ARMS:
+        runs[arm.label], seconds[arm.column] = _timed(_run_arm, splits, config, arm)
+    return runs, seconds
+
+
 def _test_rows(
-    test: Split, b0: list[Run], b1: list[Run], b2: list[Run], seeds: tuple[int, ...]
+    test: Split,
+    runs: dict[str, list[Run]],
+    seeds: tuple[int, ...],
 ) -> TestRows:
     """The test-window targets with the score every run gave them, in the split's order."""
+    extra = {}
+    for arm in ARMS:
+        arm_runs = runs[arm.label]
+        if arm.seeded:
+            extra.update(
+                {
+                    f"{arm.column}_seed{s}": r.test_scores
+                    for s, r in zip(seeds, arm_runs, strict=True)
+                }
+            )
+        else:
+            extra[arm.column] = arm_runs[0].test_scores
     return build_test_rows(
         test.snapshot.transactions["txn_id"].to_numpy()[test.target_pos],
         test.y,
-        [r.test_scores for r in b0],
-        [r.test_scores for r in b1],
-        [r.test_scores for r in b2],
+        [r.test_scores for r in runs[B0]],
+        [r.test_scores for r in runs[B1]],
+        [r.test_scores for r in runs[B2]],
         seeds,
+        extra,
     )
+
+
+def _score_arrays(runs: dict[str, list[Run]]) -> dict[str, list[np.ndarray]]:
+    return {label: [r.test_scores for r in label_runs] for label, label_runs in runs.items()}
+
+
+def _run_fields(runs: dict[str, list[Run]], test: Split) -> dict:
+    """The EvalResults fields summarising every model's runs on the test split."""
+    return {
+        "metrics": {label: _summarize(r) for label, r in runs.items()},
+        "base_rate": float(test.y.mean()),
+        "ceiling": metrics.budget_ceiling(test.y, test.months),
+        "type_recall": {label: _mean_type_recall(r) for label, r in runs.items()},
+        "type_ceiling": {
+            t: metrics.budget_ceiling(test.types[t].to_numpy(), test.months) for t in T1_TYPES
+        },
+    }
 
 
 def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> EvalResults:
@@ -224,32 +283,29 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
     b0, t_b0 = _timed(_run_b0, splits)
     b1, t_b1 = _timed(_run_b1, splits, config.seeds)
     b2, t_b2 = _timed(_run_b2, splits, config)
+    arm_runs, t_arms = _run_arms(splits, config)
+    runs = {B0: b0, B1: b1, B2: b2, **arm_runs}
     test = splits["test"]
     boot, t_boot = _timed(
         metrics.paired_bootstrap,
         test.y, [r.test_scores for r in b1], [r.test_scores for r in b2], config.bootstrap_samples,
     )  # fmt: skip
+    intervals, t_intervals = _timed(
+        compute_intervals, test, _score_arrays(runs), COMPARISONS, config.bootstrap_samples
+    )
     leak, t_leak = _timed(leak_ratios, tables.transactions, labels)
-    summary = {B0: _summarize(b0), B1: _summarize(b1), B2: _summarize(b2)}
     production, production_val = _production(b1, b2, config.seeds)
     runtime = {
-        "splits": t_splits, "b0": t_b0, "b1": t_b1, "b2": t_b2,
-        "bootstrap": t_boot, "leak_check": t_leak, "total": time.perf_counter() - start,
+        "splits": t_splits, "b0": t_b0, "b1": t_b1, "b2": t_b2, **t_arms,
+        "bootstrap": t_boot, "intervals": t_intervals, "leak_check": t_leak,
+        "total": time.perf_counter() - start,
     }  # fmt: skip
     return EvalResults(
         data_snapshot=data_snapshot,
         windows=_windows(splits),
         counts=_counts(splits),
         seeds=config.seeds,
-        metrics=summary,
-        base_rate=float(test.y.mean()),
-        ceiling=metrics.budget_ceiling(test.y, test.months),
-        type_recall={
-            name: _mean_type_recall(runs) for name, runs in ((B0, b0), (B1, b1), (B2, b2))
-        },
-        type_ceiling={
-            t: metrics.budget_ceiling(test.types[t].to_numpy(), test.months) for t in T1_TYPES
-        },
+        **_run_fields(runs, test),
         bootstrap_samples=config.bootstrap_samples,
         bootstrap_diff=boot.diff,
         bootstrap_low=boot.low,
@@ -261,7 +317,10 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
         leak=leak,
         runtime=runtime,
         hardware=_hardware(),
-        test_rows=_test_rows(test, b0, b1, b2, config.seeds),
+        test_rows=_test_rows(test, runs, config.seeds),
+        arms=tuple(arm.label for arm in ARMS),
+        intervals=intervals,
+        duplicate_window=choose_duplicate_window(splits["train"]),
     )
 
 
