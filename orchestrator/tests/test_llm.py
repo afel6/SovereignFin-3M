@@ -173,7 +173,7 @@ def test_nvidia_request_shape_for_text(script, nvidia):
     req = s.requests[0]
     assert req.url == NVIDIA_URL
     assert req.headers["authorization"] == "Bearer " + KEY
-    assert set(req.body) == {"model", "messages", "max_tokens"}
+    assert set(req.body) == {"model", "messages", "max_tokens", "temperature", "seed"}
     assert req.body["messages"] == BASE_MESSAGES
     assert req.body["max_tokens"] == 77
     assert req.body["model"] == FAST_DEFAULT
@@ -192,7 +192,7 @@ def test_nvidia_request_shape_for_json(script, nvidia):
     assert js() == Answer(answer_text="hi", score=3)
     req = s.requests[0]
     assert req.url == NVIDIA_URL
-    assert set(req.body) == {"model", "messages", "max_tokens"}
+    assert set(req.body) == {"model", "messages", "max_tokens", "temperature", "seed"}
     assert req.body["messages"][1] == {"role": "user", "content": USER}
     assert "answer_text" in req.body["messages"][0]["content"]
 
@@ -336,6 +336,24 @@ def test_ollama_host_userinfo_is_never_sent(script, local, monkeypatch, caplog):
     assert "authorization" not in s.requests[0].headers
     assert s.requests[0].url == "http://ollama.example.test:9999/v1/chat/completions"
     assert "olluser" not in caplog.text and "ollpass" not in caplog.text
+
+
+def test_json_requests_are_deterministic_including_the_resend(script, nvidia):
+    """Fails if any request, the empty-content resend included, lacks temperature 0 and the seed."""
+    s = script(ok(""), ok(VALID))
+    js()
+    assert len(s.requests) == 2
+    for req in s.requests:
+        assert req.body["temperature"] == 0
+        assert req.body["seed"] == llm.LLM_SEED
+
+
+def test_local_request_is_deterministic(script, local):
+    """Fails if the Ollama endpoint gets no fixed decoding."""
+    s = script(ok("a"))
+    text(mode="local")
+    assert s.requests[0].body["temperature"] == 0
+    assert s.requests[0].body["seed"] == llm.LLM_SEED
 
 
 def test_local_json_sets_response_format(script, local):

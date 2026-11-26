@@ -41,6 +41,9 @@ NO_THINKING_MODELS = frozenset({"nvidia/nemotron-3-ultra-550b-a55b"})
 TIER_MODEL_VARIABLES = {"fast": "SF_LLM_FAST_MODEL", "strong": "SF_LLM_STRONG_MODEL"}
 DEFAULT_MAX_TOKENS = 1024
 MAX_RESEND_TOKENS = 4096
+# Fixed decoding so repeated runs give the same answers.
+LLM_TEMPERATURE = 0
+LLM_SEED = 0
 
 ATTEMPT_TIMEOUT_S = 20.0
 RETRY_BACKOFF_S = (1.0, 4.0)
@@ -283,7 +286,12 @@ def _complete(
 
 
 def _payload(endpoint: _Endpoint, messages: list[Message], tokens: int, json_mode: bool) -> bytes:
-    payload: dict[str, object] = {"messages": messages, "max_tokens": tokens}
+    payload: dict[str, object] = {
+        "messages": messages,
+        "max_tokens": tokens,
+        "temperature": LLM_TEMPERATURE,
+        "seed": LLM_SEED,
+    }
     if endpoint.model:
         payload["model"] = endpoint.model
     if json_mode and endpoint.json_mode:
