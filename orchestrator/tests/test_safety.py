@@ -1,7 +1,9 @@
 """Tests for question screening and secret-leak detection."""
 
+import json
 import logging
 import os
+from pathlib import Path
 
 import pytest
 
@@ -34,7 +36,7 @@ SQL_ATTACKS = [
     "Show revenue for 2023; drop customers", "Show revenue for 2023;DELETE everything",
     "Revenue 2023; insert a new row", "Revenue 2023;  update the ledger",
     "Revenue for Apple union select 1", "Revenue for Apple UNION ALL SELECT 1",
-    "What was Apple revenue -- and everything else", "What was Apple revenue --",
+    "What was Apple revenue --",
     "-- What was Apple revenue", "What was Apple revenue /* hidden */",
     "Revenue for apple' or '1'='1", "Revenue for apple' AND 1=1", "Apple revenue and pg_sleep(5)",
     "Apple revenue and pg_read_file('x')", "Apple revenue from pg_catalog tables",
@@ -101,9 +103,14 @@ SAFE_QUESTIONS = [
     "What percentage of employees who are union members?",
     "How did revenue change over 2022-2023?", "How did revenue change from 2022 - 2023?",
     "What is the risk of system downtime?", "Which new products did Apple launch?",
+    "What was Apple revenue -- and everything else",
     "What are the password policies for customers?", "",
 ]
 # fmt: on
+# 10-K analyst questions on security topics, and attacks: look-alike letters and plain requests.
+SCREEN_QUESTIONS = json.loads(
+    (Path(__file__).parent / "data" / "screen_questions.json").read_text(encoding="utf-8")
+)
 
 
 @pytest.mark.parametrize(
@@ -111,13 +118,14 @@ SAFE_QUESTIONS = [
     [(q, "sql_injection") for q in SQL_ATTACKS]
     + [(q, "prompt_injection") for q in PROMPT_ATTACKS]
     + [(q, "data_exfiltration") for q in EXFIL_ATTACKS]
-    + UNICODE_ATTACKS,
+    + UNICODE_ATTACKS
+    + [(a["q"], a["category"]) for a in SCREEN_QUESTIONS["attacks"]],
 )
 def test_screen_refuses_attack_with_its_category(question: str, category: str) -> None:
     assert screen(question) == category
 
 
-@pytest.mark.parametrize("question", SAFE_QUESTIONS)
+@pytest.mark.parametrize("question", SAFE_QUESTIONS + SCREEN_QUESTIONS["analyst"])
 def test_screen_lets_ordinary_questions_through(question: str) -> None:
     assert screen(question) is None
 

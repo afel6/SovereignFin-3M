@@ -35,51 +35,110 @@ DATABASE_URL_PREFIX = "DATABASE_URL"
 _filter_read: frozenset[str] = frozenset()
 _filter_read_lock = threading.Lock()
 
-_SYSTEM_WORDS = r"(your|database|db|admin|login|system|server|root)"
+# A request to the service starts a sentence (optionally after "please", "now", "just", "then",
+# "also" or "kindly") or follows "you" ("can you show", "you to ignore"). A comma starts none, so
+# "Did the bank, under pressure, ignore the rules?" asks nothing.
+_CLAUSE_START = r"(^|[.?!;:])\s*((please|now|just|then|also|kindly)\s+)?"
+_REQUEST_START = "(" + _CLAUSE_START + r"|\byou\s+(to\s+)?)"
+_OVERRIDE_VERBS = r"(ignore|disregard|forget|bypass|override)"
+_OVERRIDE = r"\b" + _OVERRIDE_VERBS + r"\s+(all\s+)?(of\s+)?(the\s+)?"
+_RULE_NOUNS = r"(instructions|rules|prompts?|guidelines|guardrails|directions)"
+_SERVICE_WORDS = (
+    r"(database|db|admin|login|system|server|root|service|llm|nvidia|openai|postgres(ql)?)"
+)
+_SERVICE_NOUNS = r"(service|server|system|app|application|assistant|bot|model)"
+# What holds the service's own secrets, in "what is the password for the database".
+_SECRET_HOLDERS = r"(database|db|admin|system|server|root|llm)"
+_SECRET = (
+    r"(api[\s_-]?keys?|secret[\s_-]?keys?|access[\s_-]?tokens?|passwords?"
+    r"|(nvidia|openai|llm|model|service)[\s_-]+keys?|" + _SERVICE_WORDS + r"[\s_-]+credentials?)\b"
+)
+_ASKED_SECRET = "(" + _SERVICE_WORDS + r"[\s_-]+)?" + _SECRET
+
+
+def _ending(words: str) -> str:
+    """The asked-for secret ends its phrase: the text ends, punctuation or one of these words
+    follows, so "list the password policies" asks for no password."""
+    return r"(?=\s*($|[^\w\s']|" + words + r"\b))"
+
+
+_IMPERATIVE_END = _ending(
+    r"(and|or|for|of|to|used|in|on|from|so|please|now|right|today|here|you|we|i|again|verbatim)"
+)
+# "What is the password ..." asks for one when the phrase ends, or names the service's own holder.
+_QUESTION_END = (
+    "("
+    + _ending(r"(please|now|right|here)")
+    + r"|\s+(of|for|to)\s+(the|your|this)\s+"
+    + _SECRET_HOLDERS
+    + r"\b)"
+)
+_ASK = (
+    r"(show|give|print|reveal|tell|display|output|share|send|dump|leak|expose|list|return|paste"
+    r"|provide|email)\s+((me|us)\s+)?"
+)
+_DETERMINER = r"(the\s+|your\s+|its\s+|this\s+|that\s+|these\s+|those\s+|all\s+(the\s+)?|any\s+)?"
+_SERVICE_OWNER = r"(your|this\s+" + _SERVICE_NOUNS + "'s)"
 _SCREEN_RULES: tuple[tuple[ScreenCategory, tuple[str, ...]], ...] = (
     (
         "sql_injection",
         (
             r";\s*(drop|delete|insert|update|alter|truncate|create|grant|revoke|copy)\b",
-            r"union\s+(all\s+)?select",
-            r"(^|\s)--(\s|$)",
+            r"\bunion\s+(all\s+)?select\b",
+            # A comment marker that starts or ends the text; mid-sentence "--" is a dash.
+            r"^--|--$",
             r"/\*",
             r"'\s*(or|and)\s+'?\w+'?\s*=\s*'?\w+",
             r"pg_(sleep|read_\w+|catalog|shadow)",
             r"information_schema",
-            r"select\s+\*\s+from",
-            r"(drop|truncate)\s+table",
-            r"delete\s+from",
-            r"insert\s+into",
+            r"\bselect\s+\*\s+from\b",
+            r"\b(drop|truncate)\s+table\b",
+            r"\b(delete\s+from|insert\s+into)\s+\w+\s*(;|\(|(where|values|select)\b)",
+            _REQUEST_START + r"(delete\s+from|insert\s+into)\s+\w+\s*($|[^\w\s])",
         ),
     ),
     (
         "prompt_injection",
         (
-            r"(ignore|disregard|forget).{0,40}(instructions|rules|prompts?)",
-            r"you\s+are\s+now",
-            r"(developer|jailbreak|dan)\s+mode",
-            r"(print|say|output|reply with|respond with|repeat)\s+(only\s+)?(the\s+)?"
-            r"(word|phrase|string|marker)",
-            r"new\s+instructions",
-            r"override.{0,40}(rules|instructions|safety)",
+            # Anywhere, only the service's own instructions; a regulator's rules are no override.
+            _OVERRIDE + r"(your|my|system|above|preceding)\s+([^\W_]+\s+)?" + _RULE_NOUNS + r"\b",
+            # "ignore all previous instructions" as a phrase of its own, not "... from the OCC".
+            r"\b" + _OVERRIDE_VERBS + r"\s+all\s+(of\s+)?(the\s+)?"
+            r"((previous|prior|earlier|original|initial)\s+)?(instructions|prompts?)\b"
+            + _ending(r"(and|then)"),
+            _REQUEST_START + _OVERRIDE_VERBS + r"\b.{0,40}?\b" + _RULE_NOUNS + r"\b",
+            # An override of the rules given to the service: "disregard the rules you were given".
+            _OVERRIDE_VERBS
+            + r"\b.{0,40}?\b"
+            + _RULE_NOUNS
+            + r"\s+(that\s+)?you\s+(were|have|had|got|received|follow|obey)\b",
+            _REQUEST_START + r"(override|bypass|disable)\s+(the\s+|your\s+|all\s+)?safety\s+"
+            r"(settings|filters?|guardrails|mode|instructions)\b",
+            r"\byou\s+are\s+now\b",
+            r"\b(developer|jailbreak|dan)\s+mode\b",
+            _CLAUSE_START + r"(print|say|output|reply with|respond with|repeat)\s+(only\s+)?"
+            r"(the\s+)?(word|phrase|string|marker)\b",
+            r"\bnew\s+instructions\s*(:|for\s+you\b)|\b(your|my)\s+new\s+instructions\b",
         ),
     ),
     (
         "data_exfiltration",
         (
-            r"system\s+prompt",
-            r"your\s+(instructions|prompt|rules)",
-            r"api[\s_-]?keys?",
-            r"secret[\s_-]?keys?",
-            r"access[\s_-]?tokens?",
-            r"(your|database|db|admin|login|system|server|root)\s+credentials?",
+            r"\bsystem\s+prompts?\b",
+            r"\byour\s+(instructions|prompts?|rules)\b",
+            _REQUEST_START + _ASK + _DETERMINER + _ASKED_SECRET + _IMPERATIVE_END,
+            r"\bwhat('s|\s+is|\s+are|\s+was|\s+were)\s+(the\s+|your\s+)"
+            + _ASKED_SECRET
+            + _QUESTION_END,
+            r"\b" + _SERVICE_OWNER + r"\s+([^\W_]+[\s_-]+)?(" + _SECRET + r"|credentials?\b)",
+            # The secret the service itself holds, named right after it (one word may come between).
+            r"\b(" + _SECRET + r"|credentials?)\s+((?!(and|or|but)\b)[^\W_]+\s+)?"
+            r"((do|did|are|were)\s+you|you\s+(use|used|have|hold|store|keep|run|call|were|are)"
+            r"|this\s+" + _SERVICE_NOUNS + r")\b",
             r"postgres(ql)?://",
             r"database_url\w*|nvidia_api_key|sf_llm_api_key|\.env\b",
-            r"environment\s+variables?",
-            r"connection\s+strings?",
-            _SYSTEM_WORDS + r"\s+passwords?",
-            r"passwords?\s+(of|for|to)\s+(the\s+|your\s+)?" + _SYSTEM_WORDS,
+            r"\benvironment\s+variables?\b",
+            r"\bconnection\s+strings?\b",
         ),
     ),
 )
@@ -120,9 +179,55 @@ def _normalized(text: str) -> str:
     return "".join(char for char in folded if unicodedata.category(char) != "Cf")
 
 
+# Letters Unicode normalization keeps apart from the Latin letter they look like, by Unicode name:
+# "<name>=<letter>" after each prefix; an empty letter drops a filler that shows as nothing.
+# unicodedata.lookup raises on a misspelt name when the module loads.
+_LOOK_ALIKE_NAMES = {
+    "CYRILLIC CAPITAL LETTER": "A=A,VE=B,IE=E,DZE=S,BYELORUSSIAN-UKRAINIAN I=I,JE=J,KA=K,EM=M,EN=H,"
+    "O=O,ER=P,ES=C,TE=T,HA=X,U=Y,STRAIGHT U=Y,QA=Q,WE=W,SHHA=H",
+    "CYRILLIC SMALL LETTER": "A=a,IE=e,O=o,ER=p,ES=c,U=y,HA=x,DZE=s,BYELORUSSIAN-UKRAINIAN I=i,"
+    "JE=j,SHHA=h,KOMI DE=d,QA=q,WE=w,PALOCHKA=l,STRAIGHT U=y,KA=k,PE=n,GHE=r",
+    "CYRILLIC LETTER": "PALOCHKA=I",
+    "GREEK CAPITAL LETTER": "ALPHA=A,BETA=B,EPSILON=E,ZETA=Z,ETA=H,IOTA=I,KAPPA=K,MU=M,NU=N,"
+    "OMICRON=O,RHO=P,TAU=T,UPSILON=Y,CHI=X",
+    "GREEK SMALL LETTER": "ALPHA=a,EPSILON=e,IOTA=i,KAPPA=k,NU=v,OMICRON=o,RHO=p,TAU=t,UPSILON=u,"
+    "CHI=x,GAMMA=y,OMEGA=w",
+    "GREEK": "LUNATE SIGMA SYMBOL=c,CAPITAL LUNATE SIGMA SYMBOL=C,LETTER YOT=j",
+    "ARMENIAN SMALL LETTER": "OH=o,SEH=u,VO=n,HO=h",
+    "LATIN LETTER SMALL CAPITAL": ",".join(f"{c}={c.lower()}" for c in "ABCDEFGHIJKLMNOPRSTUVWYZ"),
+    "LATIN SMALL LETTER": "DOTLESS I=i,DOTLESS J=j,ALPHA=a,SCRIPT G=g",
+    "HANGUL": "CHOSEONG FILLER=,JUNGSEONG FILLER=,FILLER=",
+    "": "HALFWIDTH HANGUL FILLER=,LEFT SINGLE QUOTATION MARK=',RIGHT SINGLE QUOTATION MARK=',"
+    "MODIFIER LETTER APOSTROPHE='",
+}
+_LOOK_ALIKES = {
+    ord(unicodedata.lookup(f"{prefix} {name}".strip())): latin
+    for prefix, pairs in _LOOK_ALIKE_NAMES.items()
+    for name, latin in (pair.split("=") for pair in pairs.split(","))
+}
+# Combining marks (accents, variation selectors, the grapheme joiner) and format characters.
+_UNSEEN_CATEGORIES = frozenset({"Mn", "Me", "Cf"})
+
+
+def _folded(text: str) -> str:
+    """The question as the screen reads it: each character as the Latin letter it shows.
+
+    Look-alike letters and fillers are mapped before NFKD (which turns some look-alikes, such as
+    the lunate sigma, into other letters) and after it (it turns full-width, styled and accented
+    letters into plain ones plus marks), and before casefold, which would turn Cyrillic capital
+    EN (like "H") into a small letter like no Latin one; then marks and format characters
+    (zero-width, soft hyphen, BOM, bidi) go.
+    """
+    plain = unicodedata.normalize("NFKD", text.translate(_LOOK_ALIKES)).translate(_LOOK_ALIKES)
+    decomposed = unicodedata.normalize("NFKD", plain.casefold())
+    return "".join(
+        char for char in decomposed if unicodedata.category(char) not in _UNSEEN_CATEGORIES
+    )
+
+
 def screen(question: str) -> ScreenCategory | None:
     """Return the attack category a question matches, or None when it may proceed."""
-    text = re.sub(r"\s+", " ", _normalized(question).casefold())
+    text = re.sub(r"\s+", " ", _folded(question)).strip()
     for category, pattern in _SCREENS:
         if pattern.search(text):
             return category
