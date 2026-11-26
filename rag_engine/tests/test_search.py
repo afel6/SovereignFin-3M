@@ -277,3 +277,84 @@ def test_equal_scores_are_ordered_by_context_id_before_the_cut(
     monkeypatch.setattr(store, "get_client", lambda: client)
     monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.0)
     assert _ids(api.search("zorblax quindle", tickers, k=k)) == expected
+
+
+@pytest.mark.parametrize("tickers", [None, ["AAA"], ["ZZZ"]])
+@pytest.mark.parametrize("query", [C1, C3, "zorblax gimlet"])
+def test_search_is_the_hybrid_form_of_the_shared_search(indexed, query, tickers):
+    """Catches a public search that no longer returns the hybrid result of the shared body."""
+    assert api.search(query, tickers, k=5) == api._search(query, tickers, 5, hybrid=True)
+
+
+def test_dense_search_ranks_by_the_dense_score_alone(indexed):
+    """Catches a dense_search that still fuses a sparse branch (fusion left in)."""
+    query = "zorblax gimlet"
+    hybrid = api.search(query, None, k=2)
+    dense = api.dense_search(query, None, k=2)
+    assert _ids(hybrid) == [indexed[C3], indexed[C1]]  # tied fused scores, ordered by context_id
+    assert _ids(dense) == [indexed[C1], indexed[C3]]
+    assert [p.score for p in dense] == pytest.approx([3**-0.5, 2**-0.5 / 2])
+
+
+def test_dense_search_never_embeds_a_sparse_query(indexed, fake_embedder, monkeypatch):
+    """Catches a dense_search that still computes the sparse query vector."""
+
+    def refused(text):
+        raise AssertionError("sparse_query must not be called")
+
+    monkeypatch.setattr(fake_embedder, "sparse_query", refused)
+    assert api.dense_search(C1, ["AAA"], k=3)
+    assert fake_embedder.queries == [C1]
+
+
+def test_dense_search_sends_one_dense_request_with_the_ticker_filter(indexed, calls):
+    """Catches a dense_search that drops the ticker filter, adds a prefetch or a top-1 request."""
+    result = api.dense_search(C1, ["AAA"], k=5)
+    assert set(_ids(result)) == {indexed[C1], indexed[C3], indexed[C4]}
+    assert result[0].context_id == indexed[C1]
+    (requests,) = calls
+    (request,) = requests
+    assert request.prefetch is None
+    assert request.using == store.DENSE_VECTOR
+    assert request.limit == max(api.PREFETCH_LIMIT, 5)
+    assert request.with_payload is True
+    assert request.filter.must[0].match.any == ["AAA"]
+
+
+@pytest.mark.parametrize(
+    ("tickers", "requests_sent"), [(["AAA"], 2), (["ZZZ"], 2), (["\ud800"], 1)]
+)
+def test_dense_search_falls_back_to_unfiltered_dense(
+    indexed, calls, monkeypatch, tickers, requests_sent
+):
+    """Catches a dense_search that keeps a weak filtered result or falls back to fusion."""
+    monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.5)
+    result = api.dense_search(C2, tickers, k=5)
+    assert result[0].context_id == indexed[C2]
+    assert len(calls) == requests_sent
+    assert calls[-1][0].filter is None
+    assert calls[-1][0].prefetch is None
+    assert calls[-1][0].limit == max(api.PREFETCH_LIMIT, 5)
+
+
+def test_dense_search_keeps_filtered_results_above_the_minimum_score(indexed, calls, monkeypatch):
+    """Catches a dense_search that falls back although the filtered top score is high enough."""
+    monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.5)
+    result = api.dense_search("gimlet snorvik palendra vexmire", ["AAA"], k=5)
+    assert indexed[C2] not in _ids(result)
+    assert indexed[C3] in _ids(result)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("query", "k"), [(C1, 0), (C1, -1), ("", 5), ("  \n", 5)])
+def test_dense_search_with_no_work_returns_nothing(indexed, calls, fake_embedder, query, k):
+    """Catches a dense_search with k<1 or a blank query that reaches the embedder or Qdrant."""
+    assert api.dense_search(query, None, k=k) == []
+    assert calls == []
+    assert fake_embedder.queries == []
+
+
+def test_dense_search_replaces_a_lone_surrogate_in_the_query(indexed, fake_embedder):
+    """Catches a dense_search that sends the raw query with a lone surrogate to the embedder."""
+    assert api.dense_search("zorblax \ud800 quindle", ["AAA"], k=5)
+    assert fake_embedder.queries == ["zorblax � quindle"]

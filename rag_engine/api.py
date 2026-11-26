@@ -99,30 +99,18 @@ def _fused(models: Any, store: Any, dense: list[float], sparse: Any, depth: int,
     )
 
 
-def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
-    """Return the k passages most relevant to the query, optionally limited to tickers."""
-    if k < 1 or not query.strip():
-        return []
-    from qdrant_client import models
-
-    from rag_engine import embedding, store
-
-    text = _replace_lone_surrogates(query)
-    # A ticker Qdrant cannot hold matches no passage: it counts as an unknown ticker.
-    storable = [t for t in tickers or [] if _storable(t)]
-    emb = embedding.get_embedder()
+def _hybrid_ranked(models: Any, store: Any, client: Any, emb: Any, text: str, tickers: Any) -> Any:
+    """Fused dense and sparse search; the result of `_search` with hybrid=True."""
+    storable, k = tickers
     dense = emb.dense_query(text)
     sparse = emb.sparse_query(text)
-    client = store.get_client()
     depth = max(PREFETCH_LIMIT, k)
 
     def fused(flt: Any) -> Any:
         return _fused(models, store, dense, sparse, depth, flt)
 
     if storable:
-        flt = models.Filter(
-            must=[models.FieldCondition(key="ticker", match=models.MatchAny(any=storable))]
-        )
+        flt = _ticker_filter(models, storable)
         top_dense = models.QueryRequest(
             query=[dense], using=store.DENSE_VECTOR, filter=flt, limit=1
         )
@@ -134,6 +122,62 @@ def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Pas
             return _ranked(points, storable, k)
     responses = store.run_query(lambda: client.query_batch_points(store.COLLECTION, [fused(None)]))
     return _ranked(responses[0].points, storable, k)
+
+
+def _ticker_filter(models: Any, storable: list[str]) -> Any:
+    return models.Filter(
+        must=[models.FieldCondition(key="ticker", match=models.MatchAny(any=storable))]
+    )
+
+
+def _dense_ranked(models: Any, store: Any, client: Any, emb: Any, text: str, tickers: Any) -> Any:
+    """Dense-only search: the same filter and fallback as the hybrid search, without fusion."""
+    storable, k = tickers
+    dense = emb.dense_query(text)
+    depth = max(PREFETCH_LIMIT, k)
+
+    def run(flt: Any) -> Any:
+        request = models.QueryRequest(
+            query=[dense], using=store.DENSE_VECTOR, filter=flt, limit=depth, with_payload=True
+        )
+        responses = store.run_query(lambda: client.query_batch_points(store.COLLECTION, [request]))
+        return responses[0].points
+
+    if storable:
+        points = run(_ticker_filter(models, storable))
+        # The filtered dense top score is the first point's score.
+        if points and points[0].score >= MIN_FILTERED_DENSE_SCORE:
+            return _ranked(points, storable, k)
+    return _ranked(run(None), storable, k)
+
+
+def _search(query: str, tickers: list[str] | None, k: int, hybrid: bool) -> list[Passage]:
+    if k < 1 or not query.strip():
+        return []
+    from qdrant_client import models
+
+    from rag_engine import embedding, store
+
+    text = _replace_lone_surrogates(query)
+    # A ticker Qdrant cannot hold matches no passage: it counts as an unknown ticker.
+    storable = [t for t in tickers or [] if _storable(t)]
+    emb = embedding.get_embedder()
+    client = store.get_client()
+    ranked = _hybrid_ranked if hybrid else _dense_ranked
+    return ranked(models, store, client, emb, text, (storable, k))
+
+
+def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
+    """Return the k passages most relevant to the query, optionally limited to tickers."""
+    return _search(query, tickers, k, hybrid=True)
+
+
+def dense_search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
+    """Dense-only search for the retrieval ablation in the evaluation.
+
+    The question-answering service uses search().
+    """
+    return _search(query, tickers, k, hybrid=False)
 
 
 def require_values(frame: Any, columns: Sequence[str]) -> None:
