@@ -207,7 +207,7 @@ System only (the baseline has no database access):
 - Tests run offline: a stub LLM, fake engines and mocked HTTP; PostgreSQL and real-data tests carry their own markers
 - **CI** (GitHub Actions):
   - lint-unit (every pull request and push to main): secret scan, path-guard self-test, the gate
-  - verify (same triggers): `python verify.py` on plain Python 3.11 and 3.13, on Ubuntu and Windows: recomputes the headline numbers from the committed per-row files
+  - verify (same triggers): `python verify.py` recomputes the headline numbers, Python 3.11 and 3.13, Ubuntu and Windows
   - integration (same triggers): rebuilds a test PostgreSQL database and runs the integration tests
   - path-guard (pull requests to main): a contributor's changes must stay inside their task's allowed paths
 - **Security by design**: keys only in a local `.env`; read-only database role at query time; named, parameterised SQL; request body cap; loopback-only server; plain-text rendering of every server string; CI rejects committed key patterns
