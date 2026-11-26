@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from evaluation.retrieval import metrics
-from rag_engine import api
+from rag_engine import api, store
 from rag_engine.store import RetrievalError
 
 REPORT_TEMPLATE = "evaluation/retrieval/results_{split}.md"
@@ -18,7 +18,8 @@ K_VALUES = (1, 5, 10)
 MRR_K = 10
 SEARCH_K = 10
 NOT_AVAILABLE = "n/a"
-SETTING_ON = "ticker filter on"
+SETTING_ORACLE = "dataset ticker (oracle filter, upper bound)"
+SETTING_ON = "ticker filter on (mentions_company rows)"
 SETTING_OFF = "ticker filter off (mentions_company rows)"
 SPLITS_MISSING = (
     "The split file is missing: run `uv run python -m evaluation.splits --cleaned "
@@ -50,21 +51,28 @@ def relevant_sets(cleaned: pd.DataFrame) -> dict[str, set[str]]:
     return {str(group): set(ids) for group, ids in grouped.items()}
 
 
-def score_setting(
-    name: str, rows: pd.DataFrame, relevant: dict[str, set[str]], use_filter: bool
-) -> SettingScore:
-    """Search every row's question (filtered by its ticker when use_filter) and average."""
-    totals = [0.0] * (len(K_VALUES) + 1)
+def row_scores(
+    rows: pd.DataFrame, relevant: dict[str, set[str]], use_filter: bool
+) -> list[tuple[float, ...]]:
+    """Search each row's question (filtered by its ticker when use_filter); one tuple per row."""
+    result = []
     for row in rows.itertuples(index=False):
         found = api.search(str(row.question), [str(row.ticker)] if use_filter else None, k=SEARCH_K)
         ranked = [passage.context_id for passage in found]
         wanted = relevant[str(row.qgroup_id)]
         scores = [metrics.recall_at_k(ranked, wanted, k) for k in K_VALUES]
         scores.append(metrics.mrr_at_k(ranked, wanted, MRR_K))
-        totals = [t + s for t, s in zip(totals, scores, strict=True)]
-    if len(rows) == 0:
+        result.append(tuple(scores))
+    return result
+
+
+def average(name: str, scores: list[tuple[float, ...]]) -> SettingScore:
+    """Mean of each metric over the per-row scores."""
+    if not scores:
         return SettingScore(name, 0, ())
-    return SettingScore(name, len(rows), tuple(t / len(rows) for t in totals))
+    return SettingScore(
+        name, len(scores), tuple(sum(col) / len(scores) for col in zip(*scores, strict=True))
+    )
 
 
 def render_table(scores: list[SettingScore]) -> str:
@@ -74,6 +82,26 @@ def render_table(scores: list[SettingScore]) -> str:
         cells = [f"{m:.3f}" for m in score.means] or [NOT_AVAILABLE] * (len(K_VALUES) + 1)
         lines.append("| " + " | ".join([score.name, str(score.queries), *cells]) + " |")
     return "\n".join(lines)
+
+
+def report_notes(split: str) -> list[str]:
+    """Text below the table: how to read the rows, and for the test split how it was run."""
+    notes = [
+        "The first row uses the dataset's ticker for every question, which the system cannot "
+        "know for questions that do not name the company, so it is an upper bound. The second "
+        "and third rows compare the ticker filter on and off on the same questions.",
+        "",
+    ]
+    if split == "test":
+        notes += [
+            "Equal fused scores are ordered by context id (the whole fused candidate list is "
+            "fetched, sorted, then cut to k), so equal scores never change places between runs. "
+            "No setting was chosen on the test split (settings were tuned on the dev split). "
+            f"Qdrant calls ran with the default {store.QUERY_TIMEOUT_S} s limit per call and "
+            "no retry.",
+            "",
+        ]
+    return notes
 
 
 def render_report(split: str, table: str) -> str:
@@ -92,6 +120,7 @@ def render_report(split: str, table: str) -> str:
             "",
             table,
             "",
+            *report_notes(split),
         ]
     )
 
@@ -123,15 +152,19 @@ def read_queries(args: argparse.Namespace) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def evaluate(args: argparse.Namespace) -> list[SettingScore]:
-    """Run both settings on the chosen split."""
+    """Score the oracle-filter, same-rows filter-on and filter-off settings on the chosen split."""
     if not args.skip_build:
         api.build_index(Path(args.cleaned))
     cleaned, queries = read_queries(args)
-    mentions = queries[queries["mentions_company"].fillna(False).astype(bool)]
+    mentioned = queries["mentions_company"].fillna(False).astype(bool).tolist()
     relevant = relevant_sets(cleaned)
+    filtered = row_scores(queries, relevant, True)
+    unfiltered = row_scores(queries[mentioned], relevant, False)
+    on_mentions = [s for s, m in zip(filtered, mentioned, strict=True) if m]
     return [
-        score_setting(SETTING_ON, queries, relevant, True),
-        score_setting(SETTING_OFF, mentions, relevant, False),
+        average(SETTING_ORACLE, filtered),
+        average(SETTING_ON, on_mentions),
+        average(SETTING_OFF, unfiltered),
     ]
 
 

@@ -19,6 +19,11 @@ from rag_engine import api, store
 HEADER = "| Setting | Queries | Recall@1 | Recall@5 | Recall@10 | MRR@10 |"
 RETRIEVAL_ERROR = store.QDRANT_DOWN
 SPLITS_MISSING_PREFIX = "The split file is missing"
+ORACLE = "dataset ticker (oracle filter, upper bound)"
+ON = "ticker filter on (mentions_company rows)"
+OFF = "ticker filter off (mentions_company rows)"
+EXPLANATION = "uses the dataset's ticker for every question"
+TEST_NOTE = "No setting was chosen on the test split"
 
 # (row_id, ticker, qgroup, context_id, mentions_company, split)
 ROWS = [
@@ -141,10 +146,13 @@ def test_dev_run_writes_report_with_hand_computed_means(tmp_path, fakes, capsys)
     assert text.splitlines()[0] == "# Retrieval evaluation: dev split"
     # filter on, 4 dev queries. Recall@1 (1+0+0+0.5)/4, Recall@5 (1+1+0+0.5)/4, Recall@10 1,
     # MRR (1+1/5+1/7+1)/4; the g5 query has two relevant ids (c5 dev, c6 test).
-    on = "| ticker filter on | 4 | 0.375 | 0.625 | 1.000 | 0.586 |"
+    oracle = f"| {ORACLE} | 4 | 0.375 | 0.625 | 1.000 | 0.586 |"
+    # same 3 mentions rows with the filter on: Recall@1 (1+0+0.5)/3, Recall@5 (1+0+0.5)/3,
+    # Recall@10 1, MRR (1+1/7+1)/3.
+    on = f"| {ON} | 3 | 0.500 | 0.500 | 1.000 | 0.714 |"
     # filter off, 3 mentions rows. Recall@1 (0+1+0)/3, Recall@5 (1+1+0.5)/3, MRR (1/2+1+1/2)/3.
-    off = "| ticker filter off (mentions_company rows) | 3 | 0.333 | 0.833 | 1.000 | 0.667 |"
-    expected = [HEADER, "|---|---|---|---|---|---|", on, off]
+    off = f"| {OFF} | 3 | 0.333 | 0.833 | 1.000 | 0.667 |"
+    expected = [HEADER, "|---|---|---|---|---|---|", oracle, on, off]
     assert table_lines(text) == expected
     assert table_lines(capsys.readouterr().out) == expected
 
@@ -165,10 +173,33 @@ def test_test_split_run_uses_test_rows_only(tmp_path, fakes):
     text = out.read_text(encoding="utf-8")
     assert text.splitlines()[0] == "# Retrieval evaluation: test split"
     # r4 ranks c4 first; r6 has relevant {c5, c6} (c5 is dev) and ranks c6 first: recall 0.5.
-    on = "| ticker filter on | 2 | 0.750 | 0.750 | 0.750 | 1.000 |"
-    off = "| ticker filter off (mentions_company rows) | 2 | 0.500 | 0.750 | 0.750 | 0.750 |"
-    assert table_lines(text)[2:] == [on, off]
+    on = "| {} | 2 | 0.750 | 0.750 | 0.750 | 1.000 |"
+    off = f"| {OFF} | 2 | 0.500 | 0.750 | 0.750 | 0.750 |"
+    assert table_lines(text)[2:] == [on.format(ORACLE), on.format(ON), off]
     assert {s[0] for s in fakes.searches} == {question("r4"), question("r6")}
+
+
+def test_dev_report_explains_the_oracle_row_and_has_no_test_note(tmp_path, fakes):
+    """Catches a report without the explanation, or the test-split note on the dev split."""
+    _, out = run(tmp_path, "--skip-build")
+    text = out.read_text(encoding="utf-8")
+    assert EXPLANATION in text
+    assert "upper bound" in text.split(EXPLANATION)[1]
+    assert TEST_NOTE not in text
+    assert "ordered by context id" not in text
+
+
+def test_test_report_carries_the_note_with_the_query_limit_from_the_constant(
+    tmp_path, fakes, monkeypatch
+):
+    """Catches a missing note, a typed 5 s limit, or a note that omits the tie order."""
+    monkeypatch.setattr(store, "QUERY_TIMEOUT_S", 7)
+    _, out = run(tmp_path, "--skip-build", "--split", "test")
+    text = out.read_text(encoding="utf-8")
+    assert EXPLANATION in text
+    assert TEST_NOTE in text
+    assert "ordered by context id" in text
+    assert "default 7 s limit per call and no retry" in text
 
 
 def test_skip_build_does_not_build(tmp_path, fakes):
@@ -190,8 +221,9 @@ def test_setting_without_queries_shows_n_a(tmp_path, fakes):
     code, out = run(tmp_path, "--skip-build", rows=rows)
     assert code == 0
     text = out.read_text(encoding="utf-8")
-    assert "| ticker filter off (mentions_company rows) | 0 | n/a | n/a | n/a | n/a |" in text
-    assert "| ticker filter on | 1 | 0.000 | 1.000 | 1.000 | 0.200 |" in text
+    assert f"| {OFF} | 0 | n/a | n/a | n/a | n/a |" in text
+    assert f"| {ON} | 0 | n/a | n/a | n/a | n/a |" in text
+    assert f"| {ORACLE} | 1 | 0.000 | 1.000 | 1.000 | 0.200 |" in text
 
 
 def test_answer_column_is_never_read(tmp_path, fakes, monkeypatch):
@@ -242,7 +274,7 @@ def test_int_qgroup_ids_are_scored_like_text_ids(tmp_path, fakes):
     code, out = run(tmp_path, "--skip-build", int_groups=True)
     assert code == 0
     assert table_lines(out.read_text(encoding="utf-8"))[2] == (
-        "| ticker filter on | 4 | 0.375 | 0.625 | 1.000 | 0.586 |"
+        f"| {ORACLE} | 4 | 0.375 | 0.625 | 1.000 | 0.586 |"
     )
 
 
