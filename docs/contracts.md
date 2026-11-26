@@ -4,6 +4,9 @@ These are the fixed interfaces of SovereignFin-3M: data files, Python APIs, the 
 database tables and the environment variables. All code in this repository builds to them exactly.
 To propose a change, open an issue; the maintainer updates this file.
 
+A contract marked "Contributor deliverable, not yet merged" specifies a module that a task in
+`docs/tasks/` delivers; until that pull request merges, its package holds only `__init__.py`.
+
 Each contract is a fenced block tagged `contract <id>`, where `<id>` is also the anchor of the
 heading above it (for example `docs/contracts.md#raw-input`). Task briefs in `docs/tasks/` copy
 whole blocks from this file, and `docs/tests/test_contract_excerpts.py` checks that every copy
@@ -104,6 +107,9 @@ The package must not import data_pipeline.contract (checked on the syntax tree) 
 network calls.
 ```
 
+Contributor deliverable, not yet merged (task M2): `data_pipeline/clean/` holds only `__init__.py`,
+so the validator's `--cmd "python -m data_pipeline.clean"` has nothing to run until then.
+
 ### Validator checks
 
 ```contract validator-checks
@@ -156,6 +162,9 @@ def build_index(cleaned_parquet: Path) -> int
 Alternative implementations (rag_engine/contrib/rag_search.py) implement the same search and
 build_index signatures and return rag_engine.api.Passage.
 ```
+
+Contributor deliverable, not yet merged (task M3): `rag_engine/contrib/rag_search.py`. The
+`rag_engine/api.py` module above is in the repository.
 
 ### RDL engine API
 
@@ -253,6 +262,10 @@ chart title, field names and cells, and the detail of an error reply. Clients sh
 never as HTML or Markdown, and never make a link in them clickable.
 answer may contain line breaks ("\n"), for example a blank line and a heading line before the
 stored anomaly hits; clients keep them.
+An answer that quotes named-query rows states the period they cover. For a query with no dates
+(company_overview, anomaly_summary) that is "across all years", even when the question names a year.
+An answer that cites knowledge-graph facts may end with "These are only the closest matches the
+knowledge graph returned, so the list may be incomplete."
 ```
 
 ### Chart spec
@@ -281,6 +294,7 @@ Not configured -> 503 with exactly one of these bodies:
   local:                     {"detail": "Local mode is not configured on this machine."}
   cloud, nvidia:             {"detail": "Cloud mode is not configured: set NVIDIA_API_KEY."}
   cloud, openai_compatible:  {"detail": "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."}
+  cloud, unknown provider:   {"detail": "Cloud mode is not configured: set SF_LLM_PROVIDER to nvidia, openai_compatible or stub."}
 LLM rate limit reached -> 503 {"detail": "LLM unavailable"} and the header Retry-After: 20
 Any other LLM error -> 503 {"detail": "LLM unavailable"}
 Qdrant down, or the retrieval index or models missing -> 503 {"detail": "Qdrant unavailable"}
@@ -302,7 +316,8 @@ LLM: 20 s per attempt; at most 2 retries (3 attempts) on 429, 5xx or timeout, wi
      1 s, then 4 s.
 Qdrant: 5 s.  Postgres: statement timeout 5 s.
 /ask is capped at 90 s in total; past that the server returns 503 {"detail": "LLM unavailable"}.
-Worst case is about 3 LLM calls x 3 attempts x 20 s.
+At most 2 LLM calls per question (plan, then answer). A call may add one JSON repair request,
+and a request whose reply is empty is sent once more; the 90 s cap bounds the total.
 Target: /ask p95 at most 15 s on the reference laptop, excluding 429 backoff.
 ```
 
@@ -444,6 +459,8 @@ def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 5
   - return the SQL to run; otherwise raise UnsafeSQLError(reason)
 ```
 
+Contributor deliverable, not yet merged (task M4): `database/charts/sql_guard.py`.
+
 ### Chart conversion
 
 ```contract chart-conversion
@@ -456,6 +473,8 @@ A numeric column has an integer or float dtype, or the object dtype with every n
 Decimal, int or float and never a bool. A bool column is never numeric and never a y field.
 With chart_type None, a list or dict cell anywhere in the frame gives "table".
 ```
+
+Contributor deliverable, not yet merged (task M4): `database/charts/sql_to_chart.py`.
 
 ## 6. Environment variables
 

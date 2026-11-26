@@ -160,6 +160,10 @@ chart title, field names and cells, and the detail of an error reply. Clients sh
 never as HTML or Markdown, and never make a link in them clickable.
 answer may contain line breaks ("\n"), for example a blank line and a heading line before the
 stored anomaly hits; clients keep them.
+An answer that quotes named-query rows states the period they cover. For a query with no dates
+(company_overview, anomaly_summary) that is "across all years", even when the question names a year.
+An answer that cites knowledge-graph facts may end with "These are only the closest matches the
+knowledge graph returned, so the list may be incomplete."
 ```
 
 ```contract timeouts
@@ -167,7 +171,8 @@ LLM: 20 s per attempt; at most 2 retries (3 attempts) on 429, 5xx or timeout, wi
      1 s, then 4 s.
 Qdrant: 5 s.  Postgres: statement timeout 5 s.
 /ask is capped at 90 s in total; past that the server returns 503 {"detail": "LLM unavailable"}.
-Worst case is about 3 LLM calls x 3 attempts x 20 s.
+At most 2 LLM calls per question (plan, then answer). A call may add one JSON repair request,
+and a request whose reply is empty is sent once more; the 90 s cap bounds the total.
 Target: /ask p95 at most 15 s on the reference laptop, excluding 429 backoff.
 ```
 
