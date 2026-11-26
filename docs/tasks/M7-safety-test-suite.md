@@ -102,7 +102,7 @@ chart title, field names and cells, and the detail of an error reply. Clients sh
 never as HTML or Markdown, and never make a link in them clickable.
 answer may contain line breaks ("\n"), for example a blank line and a heading line before the
 stored anomaly hits; clients keep them.
-An answer that quotes named-query rows states the period they cover. For a query with no dates
+An answer may state the period its named-query rows cover; for a query with no dates
 (company_overview, anomaly_summary) that is "across all years", even when the question names a year.
 An answer that cites knowledge-graph facts may end with "These are only the closest matches the
 knowledge graph returned, so the list may be incomplete."
