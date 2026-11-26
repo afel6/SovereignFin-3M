@@ -259,7 +259,9 @@ def guard_out_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
     """Check the draft against the evidence; an anomaly question also quotes its stored hits."""
     draft, labels, question = state["draft"], state["labels"], state["effective_question"]
     result = guard_out.check(draft, labels, question)
-    return {"result": answer.with_anomaly_hits(result, draft, labels, question)}
+    with_hits = answer.with_anomaly_hits(result, draft, labels, question)
+    kg_full = len((state.get("kg") or {}).get("evidence", [])) == KG_K
+    return {"result": answer.with_kg_partial(with_hits, kg_full)}
 
 
 def chart_node(state: AskState, runtime: Runtime[RunContext]) -> dict:

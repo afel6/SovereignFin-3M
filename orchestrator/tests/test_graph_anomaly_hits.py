@@ -198,3 +198,22 @@ def test_uncited_draft_ending_never_joins_the_hit_section(
     assert ids(response) == [PASSAGE_ID, *SHOWN_IDS]
     assert response.answer == "Intuit describes its risks [1]." + _hit_section()
     assert messages.W_PRUNED in response.warnings
+
+
+def test_open_image_link_in_the_draft_never_reaches_the_hit_section(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Catches a cut of the raw draft: its open image link swallows the start of the hit section
+    and the pruned claim comes back under the hit's citation."""
+    draft = draft_json(
+        "Intuit lists risks [E1]. Intuit lost 1234.50 to fraud ![x](https://x.example/[E1]"
+    )
+    response = run(memory_graphs, stub_llm, fake_engines, RED_FLAGS, RAG_ANOMALY_KG, draft)
+    first = f"{anomaly_text(INTUIT_HITS[0]).removesuffix('.')} [2]."
+    assert response.outcome == "answered"
+    assert response.answer.startswith("Intuit lists risks [1].")
+    assert answer.ANOMALY_LEAD in response.answer
+    assert first in response.answer
+    assert "lost" not in response.answer
+    assert "fraud" not in response.answer
+    assert ids(response) == [PASSAGE_ID, *SHOWN_IDS]

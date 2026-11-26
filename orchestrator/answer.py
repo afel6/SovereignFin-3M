@@ -21,6 +21,11 @@ FIRST_SOURCE = "anomaly"
 DATABASE_SOURCES = frozenset({"sql", "anomaly"})
 SECTION_BREAK = "\n\n"
 HEADING_BREAK = "\n"
+KG_PARTIAL = (
+    "These are only the closest matches the knowledge graph returned, "
+    "so the list may be incomplete."
+)
+MIN_KG_FACTS_FOR_PARTIAL = 2
 _EMPTY_SUFFIX = ":empty"
 
 Section = Sequence[tuple[str, Evidence]]
@@ -143,3 +148,15 @@ def with_anomaly_hits(
     database = {label: item for label, item in labels.items() if item["source"] in DATABASE_SOURCES}
     fallback = guard_out.check(template(database), database, question)
     return {**fallback, "warnings": [*result["warnings"], *fallback["warnings"]]}
+
+
+def with_kg_partial(result: Result, kg_full: bool) -> Result:
+    """Add the sentence that a knowledge-graph list may be incomplete.
+
+    It is added to an answered result citing at least MIN_KG_FACTS_FOR_PARTIAL facts when the
+    knowledge-graph lookup returned its full count, so more facts may exist; others stay as is.
+    """
+    facts = [c for c in result["citations"] if c["source"] == "kg"]
+    if not kg_full or result["outcome"] != "answered" or len(facts) < MIN_KG_FACTS_FOR_PARTIAL:
+        return result
+    return {**result, "answer": result["answer"] + SECTION_BREAK + KG_PARTIAL}

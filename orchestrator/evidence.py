@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from database.queries import QUERY_PARAMS
 from orchestrator.state import Evidence
 
 if TYPE_CHECKING:
@@ -24,6 +25,8 @@ MAX_ANOMALY_ITEMS = 10
 WINDOW_CHARS = 500
 KG_ID_HEX_CHARS = 16
 KG_FIELD_SEPARATOR = "\x1f"
+ALL_YEARS = "across all years"
+_DATE_PARAMS = frozenset({"start_date", "end_date"})
 _SCOPE_SUFFIXES = (":header", ":empty")
 
 
@@ -108,13 +111,19 @@ def keep_tickers(passages: Sequence[Passage], tickers: Sequence[str]) -> tuple[l
     return kept, len(kept) != len(passages)
 
 
+def _scope_text(name: str, params: Mapping[str, object]) -> str:
+    """The period a query covers: every year when it takes no date parameters."""
+    declared = QUERY_PARAMS.get(name, frozenset())
+    if not declared & _DATE_PARAMS:
+        return ALL_YEARS
+    return f"invoices {params.get('start_date') or 'any'} to {params.get('end_date') or 'any'}"
+
+
 def sql_header_text(
     name: str, ticker: str | None, params: Mapping[str, object], n_rows: int
 ) -> str:
     """Describe a named query's scope so the answer can state what the rows cover."""
-    start = params.get("start_date") or "any"
-    end = params.get("end_date") or "any"
-    text = f"{name} for {ticker or 'all companies'}, invoices {start} to {end}: {n_rows} rows"
+    text = f"{name} for {ticker or 'all companies'}, {_scope_text(name, params)}: {n_rows} rows"
     if name == "late_payments":
         text += f"; late means paid more than {params.get('min_days_late')} days after the due date"
     elif name == "anomaly_summary":

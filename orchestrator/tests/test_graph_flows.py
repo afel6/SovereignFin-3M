@@ -10,8 +10,8 @@ import atlas_kv.api
 import orchestrator.llm
 import orchestrator.safety
 from database import queries
-from orchestrator import graph, messages, routing
-from orchestrator.answer import REST_IN_CHART
+from orchestrator import graph, messages, nodes, routing
+from orchestrator.answer import KG_PARTIAL, REST_IN_CHART, SECTION_BREAK
 from orchestrator.api_contract import AskRequest
 from orchestrator.llm import LLMError
 from orchestrator.tests.conftest import (
@@ -655,3 +655,70 @@ def test_hits_survive_the_prompt_cap_with_three_tickers_of_sql_rows(
     ]
     assert [c.id for c in response.citations] == expected
     assert response.answer.endswith(" " + REST_IN_CHART)
+
+
+def test_anomaly_summary_header_says_it_covers_all_years(memory_graphs, stub_llm, fake_engines):
+    """Catches a header that claims a period for a count the query makes over every year."""
+    stub_llm(
+        [
+            plan_json(
+                routes=["sql", "anomaly"], companies=["Microsoft"], sql_query="anomaly_summary"
+            ),
+        ]
+    )
+    summary = {"ticker": "MSFT", "flagged_count": 37, "model_version": "gnn-v1"}
+    hit = TESLA_HITS[0].model_copy(
+        update={"ticker": "MSFT", "invoice_date": date(2022, 5, 4), "transaction_id": "70001"}
+    )
+    fake_engines.returns.update({"run_named": [summary], "top_anomalies": [hit]})
+    response = ask(memory_graphs, "Any red flags in Microsoft invoices for 2022?")
+    header = next(c for c in response.citations if c.id.endswith(":header"))
+    assert header.id == "anomaly_summary:MSFT:header"
+    assert "across all years" in header.text
+    assert "across all years" in response.answer
+
+
+SEGMENTS = ["Services", "iPhone", "Mac", "iPad", "Wearables", "Cloud", "Retail", "Music"]
+KG_FULL = nodes.KG_K
+TWO_FACTS = "Apple has segments Services [E2] and iPhone [E3]."
+ONE_FACT = "Apple has a Services segment [E2]."
+
+
+def kg_facts(count):
+    """Distinct segment facts of Apple, source kg."""
+    return [
+        atlas_kv.api.Fact(
+            head="Apple Inc.", relation="has_segment", tail=tail, source="kg", score=0.9
+        )
+        for tail in SEGMENTS[:count]
+    ]
+
+
+def ask_kg(memory_graphs, stub_llm, fake_engines, count, draft):
+    """Run a rag+kg question whose lookup returns count facts; the passage is E1, facts E2.."""
+    fake_engines.returns.update({"lookup": kg_facts(count), "search": [APPLE_PASSAGE]})
+    stub_llm([plan_json(routes=["kg"], companies=["Apple"]), draft])
+    return ask(memory_graphs, CANNED["rag"].question)
+
+
+@pytest.mark.parametrize(
+    ("count", "draft", "partial"),
+    [
+        (KG_FULL, draft_json(TWO_FACTS), True),
+        (KG_FULL - 1, draft_json(TWO_FACTS), False),
+        (KG_FULL, draft_json(ONE_FACT), False),
+        (KG_FULL, draft_json("", "not_found"), False),
+    ],
+    ids=["full_fetch_two_facts", "short_fetch", "one_fact_cited", "not_found"],
+)
+def test_full_kg_fetch_with_two_cited_facts_says_the_list_may_be_incomplete(
+    count, draft, partial, memory_graphs, stub_llm, fake_engines
+):
+    """Catches a sentence added on a short fetch, for one cited fact or to a not_found reply,
+    or one missing from a full fetch that cites two facts."""
+    response = ask_kg(memory_graphs, stub_llm, fake_engines, count, draft)
+    assert response.answer.endswith(SECTION_BREAK + KG_PARTIAL) == partial
+    assert (KG_PARTIAL in response.answer) == partial
+    if partial:
+        assert response.outcome == "answered"
+        assert [c.source for c in response.citations] == ["kg", "kg"]

@@ -1,11 +1,13 @@
 """guard_out.check and guard_out.seal: the last gate between a draft answer and the reply."""
 
+from datetime import date
+
 import pytest
 
 from orchestrator import evidence as ev
 from orchestrator import guard_out, messages, safety
 from orchestrator.state import DraftDict, Evidence, Result
-from orchestrator.tests.conftest import APPLE_PASSAGE
+from orchestrator.tests.conftest import APPLE_PASSAGE, TESLA_HITS
 
 QUESTION = "What were Apple's net sales in 2023?"
 APPLE_TEXT = APPLE_PASSAGE.text
@@ -527,3 +529,41 @@ def test_amount_in_declared_scale_table_is_answered() -> None:
     """A table cell in millions backs the amount written in millions."""
     out = run("Apple's R&D expense was $29,915 million in 2023 [E1].", labels_long(RD))
     assert out["outcome"] == "answered"
+
+
+OPEN_LINK_DRAFT = (
+    "Intuit lists risks [E1]. Intuit lost 1234.50 to fraud ![x](https://x.example/[E1]"
+)
+
+
+def labels_passage_and_hit() -> dict[str, Evidence]:
+    """E1 is an Intuit passage, E2 an anomaly hit of transaction 88001 for 1234.50."""
+    hit = TESLA_HITS[0].model_copy(
+        update={
+            "transaction_id": "88001",
+            "ticker": "INTU",
+            "vendor_name": "Acme",
+            "amount": 1234.50,
+            "invoice_date": date(2023, 3, 1),
+        }
+    )
+    passage = APPLE_PASSAGE.model_copy(update={"ticker": "INTU"})
+    return ev.label([*ev.passages_evidence([passage]), *ev.anomaly_evidence([hit], "INTU", [])])
+
+
+def test_through_last_citation_cuts_the_view_the_check_reads() -> None:
+    """Catches a cut of the raw text: its open image link would stay in the returned text."""
+    cut = guard_out.through_last_citation(OPEN_LINK_DRAFT, labels_passage_and_hit())
+    assert "![" not in cut
+    assert "x.example" not in cut
+    assert cut.endswith("]")
+
+
+def test_appended_section_survives_a_cut_draft_with_an_open_link() -> None:
+    """Catches an appended section whose first sentences a leftover open link would swallow."""
+    labels = labels_passage_and_hit()
+    cut = guard_out.through_last_citation(OPEN_LINK_DRAFT, labels)
+    section = f"{labels['E2']['text'].removesuffix('.')} [E2]."
+    out = guard_out.check(answered(cut + "\n\n" + section), labels, QUESTION)
+    assert out["outcome"] == "answered"
+    assert section.replace("[E2]", "[2]") in out["answer"]

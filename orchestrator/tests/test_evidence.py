@@ -141,13 +141,13 @@ HEADER_CASES = [
     ("late_payments", "AAPL", LATE_PARAMS, 2,
      "late_payments for AAPL, invoices 2023-01-01 to 2023-12-31: 2 rows" + LATE_RULE),
     ("anomaly_summary", "AAPL", {**DATES, "min_score": 0.7}, 3,
-     "anomaly_summary for AAPL, invoices 2023-01-01 to 2023-12-31: 3 rows" + FLAG_RULE),
+     "anomaly_summary for AAPL, across all years: 3 rows" + FLAG_RULE),
     ("vendor_payments", None, {}, 0,
      "vendor_payments for all companies, invoices any to any: 0 rows"),
     ("top_transactions", "TSLA", {"start_date": None, "end_date": "2023-06-30"}, 5,
      "top_transactions for TSLA, invoices any to 2023-06-30: 5 rows"),
     ("company_overview", "MSFT", {"start_date": "2022-01-01"}, 1,
-     "company_overview for MSFT, invoices 2022-01-01 to any: 1 rows"),
+     "company_overview for MSFT, across all years: 1 rows"),
 ]
 # fmt: on
 

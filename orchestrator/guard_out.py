@@ -161,9 +161,16 @@ def _citation(label: str, evidence: Evidence, segments: Sequence[str]) -> Citati
     }
 
 
+def _checked_view(text: str, labels: Mapping[str, Evidence]) -> str:
+    """The text as the check reads it: groups split, links stripped, unknown labels removed."""
+    grouped = _GROUP_LIST.sub(_split_groups, text)
+    cited_texts = [labels[label]["text"] for label in _cited_labels(grouped, labels)]
+    return _drop_unknown(safety.strip_links(grouped, cited_texts), labels)
+
+
 def through_last_citation(text: str, labels: Mapping[str, Evidence]) -> str:
-    """The text up to its last citation of a known label; the uncited text after it is dropped."""
-    known = _drop_unknown(_GROUP_LIST.sub(_split_groups, text), labels)
+    """The checked view up to its last known citation; the uncited text after it is dropped."""
+    known = _checked_view(text, labels)
     ends = [match.end() for match in _CITED_GROUP.finditer(known)]
     return known[: ends[-1]] if ends else ""
 
@@ -180,9 +187,7 @@ def check(draft: DraftDict, labels: Mapping[str, Evidence], question: str) -> Re
     answer = draft["answer"]
     if safety.leaks_secret(answer):
         return _result("refused", messages.REFUSED, [], [])
-    grouped = _GROUP_LIST.sub(_split_groups, answer)
-    cited_texts = [labels[label]["text"] for label in _cited_labels(grouped, labels)]
-    text = _drop_unknown(safety.strip_links(grouped, cited_texts), labels)
+    text = _checked_view(answer, labels)
     if not _cited_labels(text, labels):
         return _not_found([messages.W_UNVERIFIED])
     kept, pruned = _prune(text, labels, question)
