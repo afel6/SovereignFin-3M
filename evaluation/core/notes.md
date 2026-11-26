@@ -7,9 +7,10 @@ baseline), 390 model calls, 0 errors, 0 HTTP 429 replies, so no row had to be as
   evaluation/core/*.py. runs.csv, the results files and the charts are left out of that check, so writing a row never
   marks the next one dirty; a git lookup that fails records `unknown`. All 270 rows read 688a60a with no `-dirty`.
   `git status` listed three tracked files (two under rag_engine) as modified with an empty `git diff` (line endings
-  only); the check reads them as clean. Commits after 688a60a change only these results files and notes. The rows of
+  only); the check reads them as clean, and the commit that records these rows changes no file the check covers. The rows of
   the earlier run (2026-11-25 at eb397e8, most of them stamped `unknown`, and 15 anomaly rows asked again at bb9c20d)
-  were replaced and remain in the git history of runs.csv. Commit ids name commits of the development history.
+  were replaced and remain in the git history of runs.csv. Commit ids name commits of the development history,
+  which are not on GitHub.
 - **Scope.** The 120 10-K questions are test-split rows whose question names the company (1,782 of the 5,564 test
   rows), one per question group. 80 have a numeric gold (one non-year number in an answer of at most 20 words) and 40
   a text gold, by design: numeric match is a rate over the 80, and "F1 all" mixes both kinds in that 2:1 ratio.
