@@ -8,6 +8,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from atlas_kv import api, build, index
+from evaluation.kg import questions
 
 pytestmark = pytest.mark.needs_data
 
@@ -65,3 +66,21 @@ def test_supplier_question_returns_supplier_facts(served):
     """Fails if suppliers of Apple do not fill the top 5 for a supplier question."""
     facts = api.lookup("Who are the suppliers of Apple Inc.?", ["AAPL"], k=5)
     assert [f.relation for f in facts] == ["supplied_by"] * 5
+
+
+def test_buys_from_question_returns_only_supplied_by_facts(served):
+    """Fails if the vendor-share facts, nearer by vector, crowd out the supplier facts."""
+    facts = api.lookup("Name a vendor that Intuit Inc. buys from", ["INTU"])
+    assert facts
+    assert {f.relation for f in facts} == {"supplied_by"}
+
+
+def test_every_kg_evaluation_question_gets_facts_of_its_relation(served):
+    """Fails if any evaluation question gets no fact or a fact of another relation."""
+    triples = questions.load_triples(index.KG_DIR / index.TRIPLES_FILE)
+    failures = []
+    for q in questions.build_questions(triples):
+        facts = api.lookup(q.question, [q.ticker] if q.ticker else None, 8)
+        if not facts or any(f.relation != q.relation for f in facts):
+            failures.append((q.id, sorted({f.relation for f in facts})))
+    assert failures == []

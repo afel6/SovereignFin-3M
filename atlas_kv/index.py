@@ -197,12 +197,21 @@ def _candidate_rows(index: KGIndex, tickers: list[str] | None) -> np.ndarray:
     return np.sort(np.concatenate(parts)) if parts else np.empty(0, dtype=np.intp)
 
 
-def search(index: KGIndex, query: str, tickers: list[str] | None, k: int) -> list[Fact]:
+def search(
+    index: KGIndex,
+    query: str,
+    tickers: list[str] | None,
+    k: int,
+    relations: frozenset[str] = frozenset(),
+) -> list[Fact]:
     """Return the k facts whose triples are closest to the query by cosine similarity.
 
-    With tickers, only triples of those tickers are candidates. Equal scores keep file order.
+    With tickers, only triples of those tickers are candidates; with relations, only triples of
+    those relations. Equal scores keep file order.
     """
     rows = _candidate_rows(index, tickers)
+    if relations:
+        rows = rows[[index.relations[r] in relations for r in rows]]
     if rows.size == 0:
         return []
     vector = np.asarray(embedder().dense_query(_replace_lone_surrogates(query)), dtype=np.float32)

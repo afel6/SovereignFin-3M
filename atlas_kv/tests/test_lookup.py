@@ -1,13 +1,18 @@
 """Tests for atlas_kv.api.lookup and atlas_kv.index (knowledge-graph fact lookup)."""
 
+import csv
 import math
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from atlas_kv import api, index
 from atlas_kv.tests.build_fakes import row, write_kg
+from evaluation.kg.questions import TEMPLATES
+
+TICKERS_CSV = Path(__file__).resolve().parents[2] / "data_pipeline" / "reference" / "tickers.csv"
 
 # --- k and blank queries ---------------------------------------------------------------
 
@@ -133,6 +138,82 @@ def test_filter_without_match_is_empty_and_skips_embedder(two_tickers):
     """Fails if no match falls back to all rows or still calls the embedder."""
     assert api.lookup("q", ["ZZZ"]) == []
     assert two_tickers.texts == []
+
+
+# --- asked relation --------------------------------------------------------------------
+
+
+def test_buys_from_question_returns_supplied_by_not_the_nearer_shared_vendor(kg):
+    """Fails if a shares_vendor_with row that is nearer by vector outranks the asked relation."""
+    kg_dir, _ = kg
+    write_kg(
+        kg_dir,
+        [row(relation="shares_vendor_with", tail="Peer"), row(tail="Vendor X")],
+        [[1.0, 0.0], [0.0, 1.0]],
+    )
+    facts = api.lookup("Name a vendor that Acme buys from", ["ACM"])
+    assert [(f.relation, f.tail) for f in facts] == [("supplied_by", "Vendor X")]
+
+
+def test_asked_relation_without_rows_is_empty_and_skips_embedder(kg):
+    """Fails if a relation with no row falls back to other relations or calls the embedder."""
+    kg_dir, fake = kg
+    write_kg(kg_dir, [row()], [[1.0, 0.0]])
+    assert api.lookup("Who are the competitors of Acme?") == []
+    assert fake.texts == []
+
+
+def test_two_asked_relations_keep_both_kinds(kg):
+    """Fails if only one of the relations a question asks about is kept."""
+    kg_dir, _ = kg
+    rows = [
+        row(relation="operates_in_sector", tail="Industrials"),
+        row(tail="Vendor X"),
+        row(relation="shares_vendor_with", tail="Peer"),
+    ]
+    write_kg(kg_dir, rows, [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    facts = api.lookup("Which sector is Acme in and who supplies it?")
+    assert sorted(f.relation for f in facts) == ["operates_in_sector", "supplied_by"]
+
+
+def _template_mismatches():
+    with TICKERS_CSV.open(encoding="utf-8", newline="") as handle:
+        records = list(csv.DictReader(handle))
+    names = {r["company_name"] for r in records}
+    names |= {a for r in records for a in r["aliases"].split("|") if a}
+    return [
+        (relation, text)
+        for relation, templates in TEMPLATES.items()
+        for template in templates
+        for text in (template.format(name=n) for n in sorted(names))
+        if api.asked_relations(text) != {relation}
+    ]
+
+
+def test_every_evaluation_question_asks_its_own_relation():
+    """Fails if a template, with any company name or alias, asks another relation or none."""
+    assert _template_mismatches() == []
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("Name a vendor that Intuit Inc. buys from", {"supplied_by"}),
+        ("Which vendors supply Intuit?", {"supplied_by"}),
+        ("Who supplies Intuit Inc.?", {"supplied_by"}),
+        ("Which companies share vendors with Intuit Inc.?", {"shares_vendor_with"}),
+        ("Which companies have common suppliers with Intuit Inc.?", {"shares_vendor_with"}),
+        ("What industry is Intuit Inc. in?", {"operates_in_sector"}),
+        ("Which suppliers does Intuit Inc. usually pay after the due date?", {"pays_late_to"}),
+        ("Which vendors does Intuit Inc. pay late?", {"pays_late_to"}),
+        ("Who are Apple’s competitors?", {"competes_with"}),
+        ("What were Apple's total net sales in 2023?", set()),
+        ("Did Apple buy back shares in 2023?", set()),
+    ],
+)
+def test_asked_relations_paraphrases(query, expected):
+    """Fails if a wording of the question maps to another relation set (or none)."""
+    assert api.asked_relations(query) == frozenset(expected)
 
 
 # --- query text ------------------------------------------------------------------------
