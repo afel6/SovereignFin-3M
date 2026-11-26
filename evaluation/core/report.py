@@ -218,14 +218,15 @@ def summarize(scored: Sequence[Scored]) -> list[GroupSummary]:
 
 
 def bootstrap_numeric(scored: Sequence[Scored]) -> metrics.Bootstrap:
-    """Paired bootstrap of numeric match (system minus baseline) on 10-K numeric rows."""
+    """Paired bootstrap of numeric match (system minus baseline) on 10-K numeric rows.
+
+    Every question with a system row and a baseline row is a pair; an errored ask is a miss,
+    as in the match rates."""
     by_key = {(r.id, r.arm): r for r in scored if r.kind == "tenk" and r.numeric_match is not None}
     ids = sorted(
         i
         for i in {k[0] for k in by_key}
-        if (i, ARM_SYSTEM) in by_key
-        and (i, ARM_BASELINE) in by_key
-        and "error" not in (by_key[(i, ARM_SYSTEM)].outcome, by_key[(i, ARM_BASELINE)].outcome)
+        if (i, ARM_SYSTEM) in by_key and (i, ARM_BASELINE) in by_key
     )
     return metrics.paired_bootstrap(
         [bool(by_key[(i, ARM_SYSTEM)].numeric_match) for i in ids],

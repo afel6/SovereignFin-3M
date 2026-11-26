@@ -44,6 +44,9 @@ TEST_SPLIT = "test"
 MISSING_COLUMNS = "The input table lacks the columns: {columns}."
 TOO_FEW_ROWS = "Only {have} {pool} questions are available; {need} are needed."
 QUESTIONS_MISSING = "The questions file was not found. Run the sample command first."
+QUESTIONS_NOT_UTF8 = (
+    "The questions file is not UTF-8 text; rebuild it with `python -m evaluation.core sample`."
+)
 QUESTIONS_BAD_HEADER = "The questions file has an unexpected header."
 QUESTIONS_BAD_ROW = "The questions file has a bad row at line {line}."
 
@@ -189,6 +192,13 @@ def read_questions(path: Path) -> list[Question]:
     path = Path(path)
     if not path.is_file():
         raise ValueError(QUESTIONS_MISSING)
+    try:
+        return _read_rows(path)
+    except UnicodeDecodeError as error:
+        raise ValueError(QUESTIONS_NOT_UTF8) from error
+
+
+def _read_rows(path: Path) -> list[Question]:
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.reader(handle)
         header = next(reader, None)

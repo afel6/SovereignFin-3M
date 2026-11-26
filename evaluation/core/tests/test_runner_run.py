@@ -3,6 +3,7 @@
 import csv
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -139,10 +140,14 @@ def bench(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Bench:
         b.calls.append(("code_version",))
         return "v1"
 
+    def now() -> datetime:
+        return datetime(2026, 11, 26, 10, 15, 0, 999999, tzinfo=UTC)
+
     def attempt(endpoint, body):
         return (b.statuses.popleft() if b.statuses else 200), b""
 
     monkeypatch.setattr(runner, "code_version", version)
+    monkeypatch.setattr(runner, "_utc_now", now)
     monkeypatch.setattr(runner, "_sleep", b.clock.sleep)
     monkeypatch.setattr(runner, "_monotonic", lambda: b.clock.mono)
     monkeypatch.setattr(runner, "_perf_counter", lambda: b.clock.perf)
@@ -174,11 +179,10 @@ def test_run_counts_skipped_pairs_and_asks_only_the_rest(bench) -> None:
     assert [(c[1], c[3]) for c in bench.asks()] == [("baseline", "text-tenk-2")]
 
 
-def test_run_warms_up_once_reads_the_version_once_and_builds_graphs_once(bench) -> None:
-    """Fails if the warm-up, version or graph build repeats or is taken from the wrong arguments."""
+def test_run_warms_up_once_and_builds_graphs_once(bench) -> None:
+    """Fails if the warm-up or graph build repeats or is taken from the wrong arguments."""
     runner.run([q(1), q(2)], bench.path, arms=("system",))
     assert bench.names().count("search") == 1
-    assert bench.names().count("code_version") == 1
     assert bench.names().count("build") == 1
     assert bench.names().index("search") < bench.names().index("ask")
     search = next(c for c in bench.calls if c[0] == "search")
@@ -233,8 +237,34 @@ def test_run_writes_every_column_of_a_row(bench) -> None:
         "llm_attempts": "0",
         "rate_limited_attempts": "0",
         "llm": "fast|strong",
+        "started_at": "2026-11-26T10:15:00Z",
         "code_version": "v1",
     }
+
+
+def test_run_looks_up_the_start_time_and_version_once_per_row_before_its_ask(
+    bench, monkeypatch
+) -> None:
+    """Fails if the version or time is taken once per run, or inside the timed ask."""
+    versions = iter(["aaa1111", "bbb2222-dirty"])
+    starts = iter(datetime(2026, 11, 26, 10, 15, s, 500000, tzinfo=UTC) for s in (1, 2))
+
+    def version() -> str:
+        bench.calls.append(("code_version",))
+        return next(versions)
+
+    monkeypatch.setattr(runner, "code_version", version)
+    monkeypatch.setattr(runner, "_utc_now", lambda: next(starts))
+    runner.run([q(1), q(2)], bench.path, arms=("system",))
+    first, second = runner.read_runs(bench.path)
+    assert (first["started_at"], first["code_version"]) == ("2026-11-26T10:15:01Z", "aaa1111")
+    assert (second["started_at"], second["code_version"]) == (
+        "2026-11-26T10:15:02Z",
+        "bbb2222-dirty",
+    )
+    assert [n for n in bench.names() if n in ("code_version", "ask")] == [
+        "code_version", "ask", "code_version", "ask",
+    ]  # fmt: skip
 
 
 def test_run_labels_a_run_stub_by_default(bench) -> None:

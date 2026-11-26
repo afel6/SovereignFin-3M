@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import rag_engine.api as rag_api
@@ -29,6 +30,7 @@ RUN_COLUMNS = (
     "llm_attempts",
     "rate_limited_attempts",
     "llm",
+    "started_at",
     "code_version",
 )
 ARMS = ("system", "baseline")
@@ -43,14 +45,24 @@ LIST_SEPARATOR = ";"
 # 10 s on a busy machine and the run then recorded "unknown".
 GIT_TIMEOUT_S = 60
 UNKNOWN_VERSION = "unknown"
+DIRTY_SUFFIX = "-dirty"
+# Code that decides what a benchmark row measured; the benchmark's own files (runs.csv, results,
+# charts) are left out, so appending a row never marks the next one dirty.
+PRODUCT_PATHS = ("orchestrator", "rag_engine", "atlas_kv", "rdl_engine", "evaluation/core/*.py")
+STARTED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MS_PER_S = 1000
 RUNS_BAD_HEADER = "The runs file has unexpected columns; move it aside or use another folder."
+RUNS_NOT_UTF8 = "The runs file is not UTF-8 text; move it aside or use another --out-dir."
 RATE_LIMIT_STORM = "The model service keeps refusing requests; try again later."
 
 _sleep = time.sleep
 _monotonic = time.monotonic
 _perf_counter = time.perf_counter
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class Pacer:
@@ -138,20 +150,30 @@ def llm_hooks(pacer: Pacer) -> Iterator[_Recorder]:
         llm._attempt, llm._sleep = original_attempt, original_sleep
 
 
-def code_version() -> str:
-    """The short git commit of the repository, or "unknown"."""
+def _git(root: Path, *args: str) -> str:
+    """The output of one git command run in root; a failure or timeout raises."""
+    done = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=GIT_TIMEOUT_S,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def code_version(root: Path = REPO_ROOT) -> str:
+    """The short git commit of root, with "-dirty" when product code differs; else "unknown"."""
     try:
-        done = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT_S,
-            check=True,
-        )
+        sha = _git(root, "rev-parse", "--short", "HEAD")
+        changed = _git(root, "diff", "--name-only", "HEAD", "--", *PRODUCT_PATHS)
+        added = _git(root, "ls-files", "--others", "--exclude-standard", "--", *PRODUCT_PATHS)
     except (OSError, subprocess.SubprocessError):
         return UNKNOWN_VERSION
-    return done.stdout.strip() or UNKNOWN_VERSION
+    if not sha:
+        return UNKNOWN_VERSION
+    return sha + DIRTY_SUFFIX if changed or added else sha
 
 
 def llm_label(dry_run: bool) -> str:
@@ -167,8 +189,11 @@ def read_runs(path: Path) -> list[dict[str, str]]:
     """The rows of the run log; a truncated last line is skipped."""
     if not path.exists() or path.stat().st_size == 0:
         return []
-    with path.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.reader(handle))
+    try:
+        with path.open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.reader(handle))
+    except UnicodeDecodeError as error:
+        raise ValueError(RUNS_NOT_UTF8) from error
     if tuple(rows[0]) != RUN_COLUMNS:
         raise ValueError(RUNS_BAD_HEADER)
     return [
@@ -244,7 +269,7 @@ def _row(
     result: arms.ArmResult,
     stats: CallStats,
     elapsed: float,
-    meta: tuple[str, str],
+    meta: tuple[str, str, str],
 ) -> dict[str, str]:
     """One run-log row; latency leaves out the harness's own pacing waits."""
     return {
@@ -262,7 +287,8 @@ def _row(
         "llm_attempts": str(stats.attempts),
         "rate_limited_attempts": str(stats.rate_limited),
         "llm": meta[0],
-        "code_version": meta[1],
+        "started_at": meta[1],
+        "code_version": meta[2],
     }
 
 
@@ -282,11 +308,12 @@ def run(
         return RunCounts(0, skipped, 0)
     graphs = graph.build_graphs(None) if any(a == "system" for _, a in todo) else None
     rag_api.search(WARM_UP_QUERY, None, 1)
-    meta = (llm_label, code_version())
     errors = storm = 0
     with llm_hooks(Pacer(delay_s, _monotonic, _sleep)) as recorder:
         for question, arm in todo:
             recorder.reset()
+            version = code_version()
+            meta = (llm_label, _utc_now().strftime(STARTED_AT_FORMAT), version)
             started = _perf_counter()
             result = _ask(arm, graphs, question)
             elapsed = _perf_counter() - started

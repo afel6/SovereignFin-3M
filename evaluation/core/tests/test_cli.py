@@ -473,7 +473,7 @@ def test_report_command_writes_only_the_report(qfile, tmp_path, capsys, db_calls
         "id": "tenk-1", "kind": "tenk", "arm": "system", "outcome": "answered", "error": "",
         "answer": "5", "cited_ids": "c1", "route": "", "warnings": "", "latency_ms": "1000",
         "backoff_429_ms": "0", "llm_attempts": "1", "rate_limited_attempts": "0",
-        "llm": "fm|sm", "code_version": "abc1234",
+        "llm": "fm|sm", "started_at": "", "code_version": "abc1234",
     }  # fmt: skip
     with (out / "runs.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=runner.RUN_COLUMNS, lineterminator="\n")
@@ -585,3 +585,34 @@ def test_sample_missing_input_names_the_file_only(tmp_path, capsys, sample_env):
     assert "nope.parquet" in line
     assert "hidden-dir" not in line
     assert not (tmp_path / "q.csv").exists()
+
+
+# --- files that are not UTF-8 text ----------------------------------------------------------
+
+
+def test_report_on_a_runs_file_that_is_not_utf8_prints_one_friendly_line(
+    qfile, tmp_path, capsys, db_calls
+):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "runs.csv").write_bytes(b"\xff\xfe id,kind\n")
+    code = cli.main(["report", "--questions", str(qfile), "--out-dir", str(out)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == runner.RUNS_NOT_UTF8 + "\n"
+    assert "codec" not in captured.err
+    assert captured.out == ""
+
+
+def test_dry_run_on_a_latin1_questions_file_prints_one_friendly_line(
+    tmp_path, capsys, offline_engines, db_calls
+):
+    bad = tmp_path / "questions.csv"
+    bad.write_bytes("id,question\ncaf\xe9,x\n".encode("latin-1"))
+    out = tmp_path / "out"
+    code = cli.main(["run", "--dry-run", "--questions", str(bad), "--out-dir", str(out)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == qmod.QUESTIONS_NOT_UTF8 + "\n"
+    assert "codec" not in captured.err
+    assert captured.out == ""

@@ -21,7 +21,7 @@ def test_constants_follow_the_spec() -> None:
     assert runner.RUN_COLUMNS == (
         "id", "kind", "arm", "outcome", "error", "answer", "cited_ids", "route", "warnings",
         "latency_ms", "backoff_429_ms", "llm_attempts", "rate_limited_attempts", "llm",
-        "code_version",
+        "started_at", "code_version",
     )  # fmt: skip
     assert runner.ARMS == ("system", "baseline")
     assert runner.RETRY_ERRORS == frozenset({"rate_limited", "timeout"})
@@ -240,7 +240,7 @@ def fake_git(monkeypatch, *, stdout="abc1234\n", returncode=0, raises=None) -> l
         if returncode and kwargs.get("check"):
             raise subprocess.CalledProcessError(returncode, args)
         text = kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding")
-        out = stdout if text else stdout.encode()
+        out = (stdout if args[1] == "rev-parse" else "") if text else stdout.encode()
         return subprocess.CompletedProcess(args, returncode, stdout=out, stderr=out[:0])
 
     monkeypatch.setattr(subprocess, "run", fake)
@@ -255,6 +255,105 @@ def test_code_version_reads_the_short_head_in_the_repository_root(monkeypatch) -
     assert list(args) == ["git", "rev-parse", "--short", "HEAD"]
     assert Path(kwargs["cwd"]).resolve() == REPO_ROOT
     assert kwargs["timeout"] == 60
+    assert all(Path(kw["cwd"]).resolve() == REPO_ROOT and kw["timeout"] == 60 for _, kw in seen)
+
+
+def git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A one-commit repository holding orchestrator/a.py and docs/n.txt."""
+    root = tmp_path / "repo"
+    (root / "orchestrator").mkdir(parents=True)
+    (root / "docs").mkdir()
+    (root / "orchestrator" / "a.py").write_bytes(b"x = 1\n")
+    (root / "docs" / "n.txt").write_bytes(b"note\n")
+    git(root, "init", "-q")
+    git(root, "config", "user.email", "t@example.invalid")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "core.autocrlf", "true")
+    git(root, "add", ".")
+    git(root, "commit", "-q", "-m", "first")
+    return root
+
+
+def head(root: Path) -> str:
+    done = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def test_code_version_of_a_clean_repository_is_the_short_sha(repo) -> None:
+    """Fails if a clean tree reads dirty or the sha is not the short HEAD."""
+    assert runner.code_version(repo) == head(repo)
+    assert "-" not in runner.code_version(repo)
+
+
+def test_code_version_marks_a_tracked_edit_under_a_product_path_dirty(repo) -> None:
+    """Fails if a tracked edit in a product folder is not marked."""
+    (repo / "orchestrator" / "a.py").write_bytes(b"x = 2\n")
+    assert runner.code_version(repo) == f"{head(repo)}-dirty"
+
+
+def test_code_version_marks_an_untracked_file_under_a_product_path_dirty(repo) -> None:
+    """Fails if only the tracked diff is checked."""
+    (repo / "orchestrator" / "new.py").write_bytes(b"y = 1\n")
+    assert runner.code_version(repo) == f"{head(repo)}-dirty"
+
+
+def test_code_version_ignores_edits_outside_the_product_paths(repo) -> None:
+    """Fails if any change in the repository marks the version dirty."""
+    (repo / "docs" / "n.txt").write_bytes(b"other\n")
+    (repo / "docs" / "new.txt").write_bytes(b"new\n")
+    assert runner.code_version(repo) == head(repo)
+
+
+def test_code_version_reads_a_line_ending_only_change_clean(repo) -> None:
+    """Fails if the dirty check uses git status, which lists a CRLF-only rewrite as modified."""
+    (repo / "orchestrator" / "a.py").write_bytes(b"x = 1\r\n")
+    assert runner.code_version(repo) == head(repo)
+
+
+def test_code_version_is_unknown_when_only_the_dirty_check_fails(monkeypatch, repo) -> None:
+    """Fails if an unreadable diff is read as a clean tree."""
+    real = subprocess.run
+
+    def run(args, **kwargs):
+        if args[1] == "diff":
+            raise subprocess.TimeoutExpired(args, 1)
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert runner.code_version(repo) == "unknown"
+
+
+def test_code_version_ignores_the_benchmark_files_it_writes(repo) -> None:
+    """Fails if appending a row to a tracked runs.csv marks the next row dirty."""
+    core = repo / "evaluation" / "core"
+    core.mkdir(parents=True)
+    (core / "runner.py").write_bytes(b"x = 1\n")
+    (core / "runs.csv").write_bytes(b"id\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "benchmark")
+    (core / "runs.csv").write_bytes(b"id\nq1\n")
+    (core / "results.md").write_bytes(b"# results\n")
+    assert runner.code_version(repo) == head(repo)
+    (core / "runner.py").write_bytes(b"x = 2\n")
+    assert runner.code_version(repo) == f"{head(repo)}-dirty"
+
+
+def test_code_version_of_a_folder_that_is_not_a_repository_is_unknown(tmp_path) -> None:
+    """Fails if a non-repository gives a sha or raises."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert runner.code_version(plain) == "unknown"
 
 
 def test_code_version_still_reads_a_head_that_git_reports_slowly_under_load(monkeypatch) -> None:
@@ -264,7 +363,8 @@ def test_code_version_still_reads_a_head_that_git_reports_slowly_under_load(monk
     def slow(args, **kwargs):
         if kwargs["timeout"] < slow_git_s:
             raise subprocess.TimeoutExpired(args, kwargs["timeout"])
-        return subprocess.CompletedProcess(args, 0, stdout="abc1234\n", stderr="")
+        out = "abc1234\n" if args[1] == "rev-parse" else ""
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
 
     monkeypatch.setattr(subprocess, "run", slow)
     assert runner.code_version() == "abc1234"

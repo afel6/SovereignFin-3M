@@ -63,6 +63,7 @@ def make_row(
         "llm_attempts": "1",
         "rate_limited_attempts": "0",
         "llm": llm,
+        "started_at": "",
         "code_version": version,
     }
 
@@ -216,7 +217,7 @@ def test_latency_excluding_429_subtracts_the_backoff(tmp_path):
 # --- bootstrap --------------------------------------------------------------------------
 
 
-def test_bootstrap_numeric_uses_only_complete_tenk_numeric_pairs():
+def test_bootstrap_numeric_counts_an_errored_ask_as_a_miss_in_every_tenk_numeric_pair():
     qs = {
         "t1": make_q("t1", gold_number=1.0),
         "t2": make_q("t2", gold_number=1.0),
@@ -243,8 +244,9 @@ def test_bootstrap_numeric_uses_only_complete_tenk_numeric_pairs():
     ]
     scored = [report.score(qs[r["id"]], r) for r in rows]
     result = report.bootstrap_numeric(scored)
-    assert result.n == 2
-    assert result.diff == pytest.approx(0.5)
+    # pairs t1, t2, t5, t6: system 1,1,1,0 (t6 errored) and baseline 1,0,0,1 (t2 errored)
+    assert result.n == 4
+    assert result.diff == pytest.approx(0.75 - 0.5)
 
 
 def test_bootstrap_numeric_without_pairs_is_empty():

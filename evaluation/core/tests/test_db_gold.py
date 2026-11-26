@@ -1,14 +1,26 @@
 """Tests for the gold answers built from the database (offline builders plus one live check)."""
 
+import os
 import random
-import re
 
 import psycopg
 import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
+from data_pipeline.synth.generator import generate
+from data_pipeline.synth.output import write_outputs
+from database import rebuild
 from evaluation.core import db_gold, questions
 
 TAG = "model-v3@20260101"
+GOLD_DATABASE = "sovereignfin_core_gold_test"
+GOLD_CONNECT_TIMEOUT_S = 10
+SEEDED_COMPANIES = 2
+SEED_MODEL = "gold-test-model"
+SEED_SNAPSHOT = 7
+TOP_SCORE = 0.9
+LOW_SCORE = 0.4
 
 
 def make_facts(ticker="ACME", name="Acme Corp", **over):
@@ -447,18 +459,73 @@ def test_snapshot_tag_database_error():
 
 # --- live database -----------------------------------------------------------
 
+_SEEDED_TICKERS_SQL = """
+SELECT c.ticker FROM companies c
+WHERE (SELECT COUNT(*) FROM transactions t WHERE t.company_id = c.company_id) >= 2
+ORDER BY c.ticker LIMIT %s
+"""
+_COMPANY_TXNS_SQL = """
+SELECT t.txn_id FROM transactions t JOIN companies c ON c.company_id = t.company_id
+WHERE c.ticker = %s ORDER BY t.txn_id LIMIT 2
+"""
+_INSERT_SCORE_SQL = """
+INSERT INTO anomaly_scores (txn_id, model_version, score, reasons, data_snapshot)
+VALUES (%s, %s, %s, %s, %s)
+"""
+
+
+def _seed_scores(owner_url):
+    """Score two transactions of each of the first companies; return {ticker: top txn id}."""
+    top = {}
+    with psycopg.connect(owner_url, autocommit=True) as conn:
+        tickers = [r[0] for r in conn.execute(_SEEDED_TICKERS_SQL, (SEEDED_COMPANIES,))]
+        for ticker in tickers:
+            first, second = (r[0] for r in conn.execute(_COMPANY_TXNS_SQL, (ticker,)))
+            for txn_id, score in ((first, TOP_SCORE), (second, LOW_SCORE)):
+                conn.execute(
+                    _INSERT_SCORE_SQL, (txn_id, SEED_MODEL, score, ["seeded"], SEED_SNAPSHOT)
+                )
+            top[ticker] = str(first)
+    return top
+
+
+@pytest.fixture(scope="module")
+def gold_db(tmp_path_factory):
+    """A throwaway database of synthetic data with seeded anomaly scores; yields its reader URL."""
+    missing = [n for n in rebuild.REQUIRED_ENV if not os.environ.get(n)]
+    assert not missing, f"Set {', '.join(missing)} to run the PostgreSQL integration tests."
+    env = {name: os.environ[name] for name in rebuild.REQUIRED_ENV}
+    admin = env["DATABASE_URL_ADMIN"]
+    data_dir = tmp_path_factory.mktemp("core_gold_synth")
+    write_outputs(generate(), data_dir)
+    try:
+        assert rebuild.main(["--database", GOLD_DATABASE, "--data-dir", str(data_dir)]) == 0
+        base = {"dbname": GOLD_DATABASE, "connect_timeout": GOLD_CONNECT_TIMEOUT_S}
+        owner = make_conninfo(admin, user="sf_owner", password=env["SF_OWNER_PASSWORD"], **base)
+        reader = make_conninfo(admin, user="sf_reader", password=env["SF_READER_PASSWORD"], **base)
+        yield {"reader": reader, "top": _seed_scores(owner)}
+    finally:
+        with psycopg.connect(admin, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                    sql.Identifier(GOLD_DATABASE)
+                )
+            )
+
 
 @pytest.mark.integration
-def test_fetch_facts_agree_with_named_queries():
+def test_fetch_facts_agree_with_named_queries(gold_db, monkeypatch):
     import rdl_engine.api
     from database import queries
 
+    monkeypatch.setenv("DATABASE_URL", gold_db["reader"])
     conn = db_gold.connect()
     try:
-        companies = db_gold.fetch_companies(conn)[:2]
-        assert len(companies) == 2
+        companies = [c for c in db_gold.fetch_companies(conn) if c[0] in gold_db["top"]]
+        assert len(companies) == SEEDED_COMPANIES
         for ticker, name in companies:
             facts = db_gold.fetch_facts(conn, ticker, name)
+            assert facts.top_anomaly_ids == (gold_db["top"][ticker],)
             overview = queries.run_named("company_overview", {"ticker": ticker})[0]
             top = queries.run_named(
                 "top_transactions",
@@ -482,6 +549,6 @@ def test_fetch_facts_agree_with_named_queries():
             top_scored = rdl_engine.api.top_anomalies(ticker, 1)
             if top_scored:
                 assert str(top_scored[0].transaction_id) in facts.top_anomaly_ids
-        assert re.fullmatch(r".+@\d+", db_gold.snapshot_tag(conn))
+        assert db_gold.snapshot_tag(conn) == f"{SEED_MODEL}@{SEED_SNAPSHOT}"
     finally:
         conn.close()
