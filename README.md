@@ -11,6 +11,43 @@ and returns a cited answer with an optional chart.
 
 The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on this machine; the question and the evidence retrieved for it are sent to the LLM provider. The API's `local` mode (an Ollama model on this machine) is a future option: until it is configured, a `local` request gets 503 "Local mode is not configured on this machine."
 
+## For graders
+
+Run these from the repository root of a fresh clone. Steps 1 to 3 need no API key, no Docker and no GPU.
+
+1. **Check the headline numbers.** Any Python 3.11 or newer; standard library only, so no install, no network and no keys; about 1 s:
+
+   ```bash
+   python verify.py          # recomputes the 31 headline claims from committed per-row files, PASS/FAIL per claim, exit 0 only if all pass
+   python verify.py --list   # the claims table: claim, expected value, source file
+   ```
+
+   It recomputes point estimates and counts; confidence intervals, standard deviations and p-values stay with the report code.
+
+2. **Run the offline test suite.** It needs Python 3.13 (uv downloads it when it is missing) and installs every dependency group from the lock file, PyTorch CPU wheels included. The tests take about 6 minutes on a quiet machine after the install. The LLM is stubbed, so no key, Docker or database is needed; tests that need PostgreSQL or downloaded data are marked and left out by default.
+
+   ```bash
+   pip install uv                  # or any other way to install uv
+   uv sync --all-groups --locked
+   uv run pytest
+   ```
+
+3. **Browse recorded answers.** Open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser; it needs no server. It replays answers recorded from the live system: the benchmark and knowledge-graph answers at commit 688a60a and a few full replies at an earlier commit (commits of the development history, which are not on GitHub). It does not call the API.
+
+4. **The live system** is optional and needs Docker and a free NVIDIA build API key: see [Run it from scratch](#run-it-from-scratch).
+
+Headline claims (the reports with confidence intervals and caveats are linked under [Results](#results)):
+
+| Claim | Result file | Recomputed by |
+|---|---|---|
+| Retrieval, 10-K test split: Recall@5 0.911 with the ticker filter, 0.868 without it, on the 1782 questions that name the company; 0.934 on all 5564 questions with the dataset's own ticker (an upper bound) | [rows_test.csv](evaluation/retrieval/rows_test.csv) | `python verify.py` |
+| Anomaly detection, test AUPRC: GBDT 0.999, GNN 0.974, rules 0.168 | [rows_test.csv.gz](evaluation/rdl/rows_test.csv.gz) | `python verify.py` |
+| Knowledge graph on vs off: gold value in the evidence 57/93 vs 9/93; in live answers 15/20 vs 4/20, and 11/14 vs 0/14 without pays_late_to | [outcomes.jsonl](evaluation/kg/outcomes.jsonl) | `python verify.py` |
+| Benchmark, 10-K numeric match (n=80): system 0.925, plain dense RAG 0.887 | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
+| Benchmark, 10-K citation correct (n=120): system 0.900, plain dense RAG 0.825 | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
+| Benchmark, database questions (system): SQL citation correct 15/15, anomaly 15/15 (in-sample) | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
+| Benchmark, latency: 10-K p50 / p95 system 3586 / 6377 ms, plain dense RAG 1823 / 3879 ms; p95 over all 150 system questions 6.3 s | [runs.csv](evaluation/core/runs.csv) | `python verify.py` |
+
 ## Repository layout
 
 | Folder | Contents |
@@ -158,3 +195,7 @@ Measured on the real data with the free hosted LLM. The benchmark and knowledge-
 - [AGENTS.md](AGENTS.md): repository rules for coding agents
 - [docs/contracts.md](docs/contracts.md): the fixed contracts
 - [docs/tasks/](docs/tasks/): task briefs
+
+## License
+
+The project's own code and documentation are under the [MIT License](LICENSE). It does not cover the third-party material the project uses, which keeps its own terms (details in [Acknowledgements and data](#acknowledgements-and-data)): the 10-K question/answer dataset, whose text some tracked files keep, declares no license; AtlasKV is under the MIT license; the Llama model that the Colab notebook downloads comes under the Llama 3.2 Community License.

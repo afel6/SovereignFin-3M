@@ -207,12 +207,13 @@ System only (the baseline has no database access):
 - Tests run offline: a stub LLM, fake engines and mocked HTTP; PostgreSQL and real-data tests carry their own markers
 - **CI** (GitHub Actions):
   - lint-unit (every pull request and push to main): secret scan, path-guard self-test, the gate
+  - verify (same triggers): `python verify.py` on plain Python 3.11 and 3.13, on Ubuntu and Windows: recomputes the headline numbers from the committed per-row files
   - integration (same triggers): rebuilds a test PostgreSQL database and runs the integration tests
   - path-guard (pull requests to main): a contributor's changes must stay inside their task's allowed paths
 - **Security by design**: keys only in a local `.env`; read-only database role at query time; named, parameterised SQL; request body cap; loopback-only server; plain-text rendering of every server string; CI rejects committed key patterns
 
 <!-- source: not in a committed file: `uv run --no-sync python scripts/gate.py` on 2026-11-26 at commit 688a60a (a commit of the development history, which is not on GitHub) printed "3816 passed" and "Total coverage: 97.36%". -->
-<!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, integration; on pull_request and push to main); .github/workflows/path-guard.yml (on pull_request to main) -->
+<!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, verify, integration; on pull_request and push to main; verify runs `python verify.py` on ubuntu-latest and windows-latest with Python 3.11 and 3.13); .github/workflows/path-guard.yml (on pull_request to main) -->
 
 ---
 
