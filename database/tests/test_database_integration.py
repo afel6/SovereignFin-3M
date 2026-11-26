@@ -52,6 +52,7 @@ COLUMNS = {
         "total_amount",
         "avg_days_to_pay",
         "last_paid_on",
+        "total_rows",
     ],
     "late_payments": [
         "ticker",
@@ -61,6 +62,7 @@ COLUMNS = {
         "avg_days_late",
         "max_days_late",
         "late_amount",
+        "total_rows",
     ],
     "top_transactions": [
         "txn_id",
@@ -73,6 +75,7 @@ COLUMNS = {
         "vendor_id",
         "vendor_name",
         "payment_method",
+        "total_rows",
     ],
     "anomaly_summary": [
         "model_version",
@@ -84,6 +87,11 @@ COLUMNS = {
         "last_scored_at",
     ],
 }
+INTU = "INTU"
+WINDOW_2023 = {"start_date": "2023-01-01", "end_date": "2023-12-31"}
+INTU_LATE_VENDORS_2023 = 40
+ANSWER_LIMIT = 10
+EMPTY_WINDOW_START = "2030-01-01"
 UPSERT = """
 INSERT INTO anomaly_scores (txn_id, model_version, score, reasons, data_snapshot)
 VALUES (%(txn)s, %(model)s, %(score)s, %(reasons)s, %(snap)s)
@@ -373,6 +381,81 @@ def test_top_transactions_are_the_largest_in_order(built, reader_url):
     assert [r["amount"] for r in rows] == amounts[:TOP_N]
     assert list(rows[0]) == COLUMNS["top_transactions"]
     assert isinstance(rows[0]["invoice_date"], date)
+
+
+def _csv_filtered(built, ticker=None, start=None, end=None):
+    rows = _txn_rows(built, ticker)
+    if start:
+        rows = [r for r in rows if r["invoice_date"] >= start]
+    if end:
+        rows = [r for r in rows if r["invoice_date"] <= end]
+    return rows
+
+
+def _csv_late(built, min_days, **filters):
+    rows = _csv_filtered(built, **filters)
+    return [r for r in rows if r["paid_on"] and _days(r["paid_on"], r["due_date"]) > min_days]
+
+
+def _csv_total(built, name, ticker=None, start=None, end=None):
+    if name == "late_payments":
+        late = _csv_late(built, LATE_THRESHOLD, ticker=ticker, start=start, end=end)
+        return len({(r["company_id"], r["vendor_id"]) for r in late})
+    rows = _csv_filtered(built, ticker, start, end)
+    if name == "vendor_payments":
+        return len({r["vendor_id"] for r in rows})
+    return len(rows)
+
+
+def _intu_late(limit):
+    return _run(
+        "late_payments",
+        ticker=INTU,
+        **WINDOW_2023,
+        min_days_late=LATE_THRESHOLD,
+        limit=limit,
+    )
+
+
+def test_total_rows_counts_groups_before_the_limit(built, reader_url):
+    window = {"start": WINDOW_2023["start_date"], "end": WINDOW_2023["end_date"]}
+    late = _csv_late(built, LATE_THRESHOLD, ticker=INTU, **window)
+    groups = {(r["company_id"], r["vendor_id"]) for r in late}
+    assert len(groups) == INTU_LATE_VENDORS_2023
+    assert len(late) != INTU_LATE_VENDORS_2023
+    rows = _intu_late(ANSWER_LIMIT)
+    assert len(rows) == ANSWER_LIMIT
+    assert {r["total_rows"] for r in rows} == {INTU_LATE_VENDORS_2023}
+
+
+def test_total_rows_equals_row_count_when_under_the_limit(built, reader_url):
+    rows = _intu_late(queries.MAX_LIMIT)
+    assert len(rows) == INTU_LATE_VENDORS_2023
+    assert {r["total_rows"] for r in rows} == {len(rows)}
+
+
+TRUNCATED_CASES = {
+    "vendor_payments": {"ticker": "AAPL"},
+    "late_payments": {"ticker": None, "min_days_late": LATE_THRESHOLD},
+    "top_transactions": {"ticker": None},
+}
+
+
+@pytest.mark.parametrize("name", sorted(TRUNCATED_CASES))
+def test_total_rows_is_the_pre_limit_count_when_truncated(built, reader_url, name):
+    params = {"start_date": None, "end_date": None, **TRUNCATED_CASES[name]}
+    total = _csv_total(built, name, ticker=params["ticker"])
+    assert total > TOP_N
+    rows = _run(name, **params, limit=TOP_N)
+    assert len(rows) == TOP_N
+    assert {r["total_rows"] for r in rows} == {total}
+
+
+def test_real_company_without_matching_rows_gives_no_rows(built, reader_url):
+    dated = {"ticker": "AAPL", "start_date": EMPTY_WINDOW_START, "end_date": None}
+    assert _run("vendor_payments", **dated, limit=5) == []
+    assert _run("top_transactions", **dated, limit=5) == []
+    assert _run("late_payments", **dated, min_days_late=0, limit=5) == []
 
 
 def test_ticker_none_spans_companies(built, reader_url):

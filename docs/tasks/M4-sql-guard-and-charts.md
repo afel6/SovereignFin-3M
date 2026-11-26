@@ -104,6 +104,9 @@ ChartSpec (orchestrator/api_contract.py; import it from there, never redefine it
 database/queries/*.sql: named, parameterized queries (psycopg %(name)s placeholders):
   company_overview, vendor_payments, late_payments, top_transactions, anomaly_summary
 They run only by name, under sf_reader, with statement_timeout 5 s.
+vendor_payments, late_payments and top_transactions return at most `limit` rows; each row ends
+with total_rows, the number of matching rows before the limit (vendors, (company, vendor)
+groups and transactions respectively). No matching rows -> an empty list.
 Application SQL safety = the read-only role + named queries only. The SQL guard below is an
 extra layer; the application does not depend on it.
 ```

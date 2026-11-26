@@ -92,3 +92,31 @@ def test_init_sql_has_no_password_and_no_write_grant_to_reader():
 )
 def test_generator_columns_equal_copy_columns(table, columns):
     assert list(rebuild.CSV_TABLES[table]) == columns
+
+
+LIMITED = {"vendor_payments", "late_payments", "top_transactions"}
+TOTAL_ROWS_WINDOW = "COUNT(*) OVER () AS total_rows"
+LIMIT_TAIL = "LIMIT %(limit)s::int"
+
+
+def _code(name: str) -> str:
+    return _squash(COMMENT.sub("", _query_text(name))).strip()
+
+
+def test_exactly_the_limited_queries_have_a_limit():
+    found = {n for n in EXPECTED_NAMES if re.search(r"\bLIMIT\b", _code(n), re.IGNORECASE)}
+    assert found == LIMITED
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED_NAMES))
+def test_total_rows_window_count_only_on_limited_queries(name):
+    assert (TOTAL_ROWS_WINDOW in _code(name)) == (name in LIMITED)
+
+
+@pytest.mark.parametrize("name", sorted(LIMITED))
+def test_total_rows_is_last_column_of_the_single_select(name):
+    code = _code(name)
+    assert len(re.findall(r"\bSELECT\b", code, re.IGNORECASE)) == 1
+    select_list = re.split(r"\sFROM\s", code, maxsplit=1, flags=re.IGNORECASE)[0]
+    assert select_list.endswith("AS total_rows")
+    assert code.endswith(LIMIT_TAIL)
