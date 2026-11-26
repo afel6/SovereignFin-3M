@@ -7,7 +7,7 @@ Repository rules for coding agents. Read this file before any change.
 ### Project
 
 SovereignFin-3M is a local-first financial question-answering engine (university project).
-A FastAPI endpoint (`/ask`) runs a LangGraph supervisor that routes a question to retrieval over SEC 10-K question/answer snippets (Qdrant), named read-only SQL over a synthetic ERP database (PostgreSQL), anomaly scores from a graph neural network, and knowledge-graph fact retrieval, then returns a cited answer with an optional chart.
+A FastAPI endpoint (`/ask`) runs a LangGraph supervisor that routes a question to retrieval over SEC 10-K question/answer snippets (Qdrant), named read-only SQL over a synthetic ERP database (PostgreSQL), stored anomaly scores from a gradient-boosted tree model (a graph neural network was evaluated and scored lower), and knowledge-graph fact retrieval, then returns a cited answer with an optional chart.
 The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default); everything else runs locally.
 
 ### Setup and commands

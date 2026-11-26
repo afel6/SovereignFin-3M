@@ -35,7 +35,7 @@ cp .env.example .env   # fill in passwords; NVIDIA_API_KEY only for live LLM cal
 docker compose up -d   # Docker Desktop must be running
 uv run uvicorn orchestrator.mock_server:app --port 8000   # mock server: canned answers matching the HTTP contract
 uv run --env-file .env python -m orchestrator             # or the real server on 127.0.0.1:8000 (after "Run it from scratch")
-uv run python scripts/gate.py                             # lock check, ruff, pytest with coverage (about 17 minutes on a laptop)
+uv run python scripts/gate.py                             # lock check, ruff, pytest with coverage (about 6 minutes on a quiet machine, longer under load)
 ```
 
 ## Run it from scratch
@@ -85,11 +85,11 @@ uv run python -m atlas_kv build               # knowledge graph into data/kg/ (o
 ### 5. API and dashboard
 
 ```bash
-uv run --env-file .env python -m orchestrator                              # API on 127.0.0.1:8000
-uv run streamlit run frontend/fallback/app.py --server.address 127.0.0.1   # dashboard, in a second terminal
+uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000
+uv run streamlit run frontend/fallback/app.py   # dashboard, in a second terminal
 ```
 
-Open `http://127.0.0.1:8501`. The page calls the API at `http://127.0.0.1:8000`; set `SF_API_BASE` to use another address. It shows every answer, citation and error as plain text. The HTTP API is specified in [docs/contracts.md](docs/contracts.md).
+Start the dashboard from the repository root: Streamlit reads the project's `.streamlit/config.toml` from the folder it starts in, and that file makes it listen on 127.0.0.1 only and send no usage statistics. Open `http://127.0.0.1:8501`. The page calls the API at `http://127.0.0.1:8000`; set `SF_API_BASE` to use another address. It shows every answer, citation and error as plain text. The HTTP API is specified in [docs/contracts.md](docs/contracts.md).
 
 ### 6. Evaluations
 
@@ -98,7 +98,7 @@ Each of these writes its report over the committed one, so `git diff` shows any 
 ```bash
 uv run python -m evaluation.retrieval --split test --skip-build   # recall on the test split, with the index from step 4
 uv run python -m evaluation.rdl.run                               # GBDT vs GNN on the anomaly task (about 6.5 minutes)
-uv run --env-file .env python -m evaluation.kg --live 4           # KG on vs off; --live N adds N questions to the real LLM
+uv run --env-file .env python -m evaluation.kg --live 20          # KG on vs off; --live 20 asks 20 questions end to end with the real LLM (about 70 calls), as in the committed results
 ```
 
 The benchmark compares the system with a plain dense-retrieval baseline. A fresh database has a new snapshot, so its database questions are drawn again; give that run a folder of its own so the committed results stay as they are:
@@ -117,19 +117,38 @@ This step is run by hand by the maintainer on Google Colab (T4 GPU); neither the
 
 ## Results
 
-Measured on the real data with the free hosted LLM. The linked files hold the full tables and their caveats; [docs/presentation/core/slides.md](docs/presentation/core/slides.md) presents them.
+Measured on the real data with the free hosted LLM. The benchmark and knowledge-graph rows come from runs on one commit (688a60a, a commit of the development history, which is not on GitHub). The linked files hold the full tables and their caveats; [docs/presentation/core/slides.md](docs/presentation/core/slides.md) presents them.
 
 | Area | Result | Source |
 |---|---|---|
-| Retrieval, 10-K test split | Recall@5 0.934 with the ticker filter (5564 questions), 0.868 without it (1782 questions) | [results_test.md](evaluation/retrieval/results_test.md) |
+| Retrieval, 10-K test split | Recall@5 on the 1782 questions that name the company: 0.911 with the ticker filter, 0.868 without it. 0.934 on all 5564 questions uses the dataset's own ticker, which the system cannot know when a question does not name the company: an upper bound | [results_test.md](evaluation/retrieval/results_test.md) |
 | Anomaly detection, test AUPRC | GBDT 0.999 ± 0.001, GNN 0.974 ± 0.004, rules 0.168. GNN minus GBDT -0.025, 95% CI [-0.038, -0.013]: the GNN is worse, so the stored scores come from the GBDT. 68% of the stored scores are in-sample | [rdl/results.md](evaluation/rdl/results.md) |
-| Knowledge graph on vs off | Gold value in the evidence 57/93 vs 9/93; in live answers 14/20 vs 4/20. The facts come from the ERP data, so KG off can hardly reach them: this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
-| Benchmark, 10-K numeric match (n=80) | System 0.900, plain dense RAG 0.887: +0.013, 95% CI -0.075 to +0.100, within noise | [core/results.md](evaluation/core/results.md) |
-| Benchmark, 10-K citation correct (n=120) | System 0.875, plain dense RAG 0.817 | [core/results.md](evaluation/core/results.md) |
-| Benchmark, database questions (system) | SQL citation correct 15/15; anomaly 15/15 (10/15 before red-flag questions were answered from the anomaly scores) | [core/results.md](evaluation/core/results.md) |
-| Benchmark, 10-K latency p50 / p95 | System 6039 / 10361 ms (two model calls), plain dense RAG 3266 / 6221 ms (one call) | [core/results.md](evaluation/core/results.md) |
+| Knowledge graph on vs off | Gold value in the evidence 57/93 vs 9/93. In live answers 15/20 vs 4/20, and 11/14 vs 0/14 without pays_late_to, which is never routed to the KG. The facts come from the ERP data, so KG off can hardly reach them: this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
+| Benchmark, 10-K numeric match (n=80) | System 0.925, plain dense RAG 0.887: +0.038, 95% CI -0.038 to +0.125, the same within noise | [core/results.md](evaluation/core/results.md) |
+| Benchmark, 10-K citation correct (n=120) | System 0.900, plain dense RAG 0.825: +0.075, 95% CI 0.000 to +0.150, exact McNemar p = 0.09: higher on this sample, not significant | [core/results.md](evaluation/core/results.md) |
+| Benchmark, database questions (system) | SQL citation correct 15/15. Anomaly 15/15, measured on the same 15 questions whose 5 misses in an earlier run led to the routing change: in-sample, not a held-out score | [core/results.md](evaluation/core/results.md) |
+| Benchmark, latency | 10-K p50 / p95: system 3586 / 6377 ms (two model calls), plain dense RAG 1823 / 3879 ms (one call). p95 over all 150 system questions 6.3 s, target 15 s. Latency depends on the free model service: between two runs it fell about 40% in both arms, the baseline included, whose code had not changed | [core/results.md](evaluation/core/results.md) |
 
-The ERP data is synthetic, the benchmark sample is small, and one free LLM provider answers every question.
+### Known limitations
+
+- **Synthetic ERP data.** The companies' vendors, invoices and payments come from a seeded generator, which also injects the anomalies; the anomaly results say nothing about real records.
+- **GBDT, not GNN.** The graph neural network scored lower than the gradient-boosted trees, so the stored anomaly scores come from the GBDT.
+- **Partly in-sample anomaly scores.** The model is fitted on the train window and then scores every transaction, so 68% of the stored scores are in-sample; only the test window is fully held out.
+- **The KG comparison shows reachability.** KG off can hardly reach the ERP facts the questions ask about, so the comparison shows that the KG route makes them reachable, not that retrieval got better. The live sample has 20 questions; it illustrates, it does not measure.
+- **Small benchmark.** 120 10-K questions, 80 of them numeric, and 15 of each database kind; the system-baseline differences are within noise or not significant, and the anomaly 15/15 is in-sample.
+- **AtlasKV not yet run.** The Colab notebook is ready; there is no AtlasKV result yet.
+- **One free LLM provider.** Every question goes to the NVIDIA build API's free tier, and its latency varies from run to run. The `local` mode (an Ollama model on this machine) is a future option.
+- **Local-only demo.** The API and the dashboard listen on 127.0.0.1; nothing is deployed.
+- **"Across all years" shows only on template answers.** A question answered from the database alone gets a template answer that states the period of each query, "across all years" for a query with no dates (company_overview, anomaly_summary), even when the question names a year. When the model writes the answer from mixed evidence, it may leave that out.
+- **KG lists can be partial.** The fact lookup returns the 8 closest facts, so a list such as a company's suppliers can be incomplete. An answer that cites at least 2 of them when the lookup returned all 8 ends by saying the list may be incomplete; it gives no total.
+- **The dev retrieval table does not reproduce to the third decimal.** A re-run with the same code, data, models and index moved some dev-split values in the third decimal, and the cause is not found; the test-split table reproduced byte for byte on its last re-run.
+
+## Acknowledgements and data
+
+- **10-K question/answer dataset**: [virattt/financial-qa-10K](https://huggingface.co/datasets/virattt/financial-qa-10K) on Hugging Face, question/answer pairs over passages of SEC 10-K filings. `python -m data_pipeline.download` fetches the file `data/train-00000-of-00001.parquet` at revision `30e48b49ef40389cce6488b0bddef7d6f00f4c7a` and checks its SHA-256. Its source declares no license. The repository does not include the dataset file; it keeps only the text the evaluations need: the questions and gold answers of the sampled test questions (`evaluation/core/questions.csv` and `results.csv`), the answers the system and the baseline gave, and the passage excerpts cited in `evaluation/kg/outcomes.jsonl`.
+- **AtlasKV**: [HKUST-KnowComp/AtlasKV](https://github.com/HKUST-KnowComp/AtlasKV), MIT license. The Colab notebook clones it at commit `61e3abc` and patches it for the knowledge-graph study; it also downloads `unsloth/Llama-3.2-1B-Instruct`, which comes under the Llama 3.2 Community License.
+- **Models**: the embedding models `BAAI/bge-small-en-v1.5` (dense) and `Qdrant/bm25` (sparse), and the NVIDIA build API models `nvidia/nemotron-3.5-bolt-e4b` (plan) and `nvidia/nemotron-3-ultra-550b-a55b` (answer).
+- **Libraries**: LangGraph, FastAPI, Uvicorn, pydantic, httpx, qdrant-client, FastEmbed, psycopg, sqlglot, pandas, PyArrow, NumPy, scikit-learn, PyTorch, PyTorch Geometric, Streamlit, Matplotlib, Faker, pytest and Ruff, and the PostgreSQL and Qdrant servers, each under its own license.
 
 ## Contributing
 
