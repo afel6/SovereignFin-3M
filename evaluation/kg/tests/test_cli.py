@@ -14,6 +14,7 @@ from atlas_kv.tests.build_fakes import seal_kg
 from evaluation.kg import __main__ as cli
 from evaluation.kg import harness
 from evaluation.kg.tests.kg_fakes import HELD
+from orchestrator import llm
 
 VECTOR_DIM = 4
 OUTCOMES_UNWRITABLE = (
@@ -225,6 +226,53 @@ def test_each_outcome_is_written_as_soon_as_it_is_asked(tmp_path, monkeypatch) -
     args = ["--kg-dir", str(tmp_path), "--out", str(tmp_path / "out.md"), "--outcomes", str(path)]
     assert cli.main(args) == 0
     assert seen == [1]
+
+
+def _count_asks(monkeypatch) -> list[str]:
+    """Replace every route to an LLM ask with a counter; the run must not reach it."""
+    asked: list[str] = []
+
+    def retrieval(graphs, questions, on_outcome=None):
+        asked.append("retrieval")
+        return []
+
+    monkeypatch.setattr(harness, "run_retrieval", retrieval)
+    monkeypatch.setattr(harness, "run_live", lambda *a, **k: asked.append("live") or ([], 0))
+    return asked
+
+
+def _refused_run(tmp_path, monkeypatch, capsys, flags):
+    """Run with the outcomes file already holding b'old\n'; return (code, stderr)."""
+    write_triples(tmp_path)
+    asked = _count_asks(monkeypatch)
+    path, out = tmp_path / "o.jsonl", tmp_path / "out.md"
+    path.write_bytes(b"old\n")
+    args = ["--kg-dir", str(tmp_path), "--out", str(out), "--outcomes", str(path), *flags]
+    code = cli.main(args)
+    assert path.read_bytes() == b"old\n"
+    assert not out.exists()
+    assert asked == []
+    return code, capsys.readouterr().err
+
+
+def test_live_without_a_key_stops_before_anything_is_written_or_asked(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Fails if the key is checked after the outcomes file is opened or after the retrieval pass."""
+    monkeypatch.delenv("SF_LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    code, err = _refused_run(tmp_path, monkeypatch, capsys, ["--live", "1"])
+    assert code == 1
+    assert err == llm.NVIDIA_NOT_CONFIGURED + "\n"
+
+
+@pytest.mark.parametrize("pace", ["-1", "nan", "inf"])
+def test_pace_must_be_finite_and_not_negative(tmp_path, monkeypatch, capsys, pace) -> None:
+    """Fails if a negative, nan or infinite --pace is accepted (a bare `< 0` check lets nan and
+    inf through) or is rejected after something was written or asked."""
+    code, err = _refused_run(tmp_path, monkeypatch, capsys, [f"--pace={pace}"])
+    assert code == 1
+    assert err == "--pace must be a finite number, 0 or more.\n"
 
 
 def test_unwritable_outcomes_path_is_one_stderr_line_and_no_report(

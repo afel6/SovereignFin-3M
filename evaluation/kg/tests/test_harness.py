@@ -250,13 +250,14 @@ def test_errored_asks_make_the_retrieval_verdict_not_valid(engines) -> None:
 def test_ask_takes_citations_answer_excerpt_and_kg_relations_from_the_reply(
     engines, monkeypatch
 ) -> None:
-    """Fails if citations are dropped, the answer is not cut to 200 chars, or kg ids are lost."""
+    """Fails if citations or their texts are dropped, the answer is cut, or the kg relations and
+    fact texts are lost."""
 
     def canned(graphs, request, deadline):
         atlas_kv.api.lookup("q", None, nodes.KG_K)
         cites = [
-            Citation(id=i, source=s, ticker=None, text="t")
-            for i, s in (("kg:1", "kg"), ("rag:2", "rag"))
+            Citation(id=i, source=s, ticker=None, text=t)
+            for i, s, t in (("kg:1", "kg", "first text"), ("rag:2", "rag", "second text"))
         ]
         return AskResponse(
             answer="a" * 300,
@@ -272,9 +273,11 @@ def test_ask_takes_citations_answer_excerpt_and_kg_relations_from_the_reply(
     monkeypatch.setattr(graph, "answer", canned)
     got = harness.ask(graph.build_graphs(None), question(), "kg_on")
     assert got.citations == ("kg:1", "rag:2")
-    assert got.answer == "a" * 200
+    assert got.citation_texts == ("first text", "second text")
+    assert got.answer == "a" * 300
     assert got.attempts == 1
     assert got.kg_relations == ("operates_in_sector",)
+    assert got.kg_facts == (f"Apple Inc. operates_in_sector {SECTOR}",)
 
 
 def test_ask_retries_one_qdrant_timeout(engines, monkeypatch) -> None:

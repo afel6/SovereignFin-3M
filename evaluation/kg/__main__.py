@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import math
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -25,6 +26,7 @@ OUTCOMES_UNWRITABLE = (
     "The outcomes file cannot be written: choose an --outcomes file in a writable folder."
 )
 TRIPLES_UNREADABLE = "The knowledge graph file cannot be read: build it again."
+BAD_PACE = "--pace must be a finite number, 0 or more."
 FILE_FAILED = "A file could not be read or written: {reason}."
 
 
@@ -90,6 +92,14 @@ def _open_outcomes(path: Path) -> Iterator[Callable[[str], Callable[[harness.Out
         raise ValueError(OUTCOMES_UNWRITABLE) from error
 
 
+def _check_options(args: argparse.Namespace) -> None:
+    """Refuse a bad option or a missing LLM key before anything is written or asked."""
+    if not (math.isfinite(args.pace) and args.pace >= 0):
+        raise ValueError(BAD_PACE)
+    if args.live > 0:
+        llm.ensure_configured("cloud")
+
+
 def _run(args: argparse.Namespace, kg_dir: Path) -> tuple[list, list, int, dict]:
     index.get_index(kg_dir)
     asked = _load(args, kg_dir)
@@ -101,7 +111,6 @@ def _run(args: argparse.Namespace, kg_dir: Path) -> tuple[list, list, int, dict]
         control = harness.nonsense_control(asked)
         picked = harness.sample(asked, args.live) if args.live > 0 else []
         if picked:
-            llm.ensure_configured("cloud")
             live, used = harness.run_live(
                 graphs, picked, args.pace, args.max_calls, on_outcome=writer("live")
             )
@@ -146,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     saved_dir = index.KG_DIR
     index.KG_DIR = kg_dir
     try:
+        _check_options(args)
         retrieval, live, used, meta = _run(args, kg_dir)
         _write_report(args.out, report.render(retrieval, live, used, meta))
     except (ValueError, RetrievalError, QueryError, llm.LLMError, NotImplementedError) as error:

@@ -22,6 +22,7 @@ LIVE_HEADER = (
     "| Relation | n | Answered on | Answered off | Answer hit on | Answer hit off "
     "| Errors on | Errors off |"
 )
+ANSWER_EXCERPT_CHARS = 200  # answer characters the report reads; the outcomes file keeps all
 QUOTE_CHARS = 120  # answer characters quoted per answered-without-gold line
 ROUTING_ONLY = "supplied_by"  # any lookup for the company finds one of its suppliers
 ROUTING_ONLY_LABEL = f"{ROUTING_ONLY} (routing only)"
@@ -156,10 +157,11 @@ def _unanswered_gold(live: list[Outcome]) -> list[str]:
     def ids(config: str) -> str:
         return ", ".join(r.question_id for r in missed if r.config == config) or "none"
 
-    quotes = [
-        f"- {r.question_id} ({r.config}): {' '.join(r.answer.split())[:QUOTE_CHARS]}"
-        for r in missed
-    ]
+    def quote(r: Outcome) -> str:
+        words = " ".join(r.answer[:ANSWER_EXCERPT_CHARS].split())
+        return f"- {r.question_id} ({r.config}): {words[:QUOTE_CHARS]}"
+
+    quotes = [quote(r) for r in missed]
     return [f"Answered without a gold value: kg_on {ids(ON)}; kg_off {ids(OFF)}.", *quotes]
 
 
@@ -236,7 +238,11 @@ def render(
 
 
 def outcome_line(level: str, outcome: Outcome) -> str:
-    """One JSON object describing one ask, without a trailing newline."""
+    """One JSON object describing one ask, without a trailing newline.
+
+    `citations` holds the cited ids and `citation_texts` their texts in the same order;
+    `kg_facts` holds the 'head relation tail' text of every fact the lookup returned.
+    """
     return json.dumps(
         {
             "level": level,
@@ -251,6 +257,8 @@ def outcome_line(level: str, outcome: Outcome) -> str:
             "attempts": outcome.attempts,
             "citations": list(outcome.citations),
             "kg_relations": list(outcome.kg_relations),
+            "kg_facts": list(outcome.kg_facts),
+            "citation_texts": list(outcome.citation_texts),
             "answer": outcome.answer,
         },
         ensure_ascii=False,

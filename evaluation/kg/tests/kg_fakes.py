@@ -21,6 +21,8 @@ OUTCOME_KEYS = [
     "attempts",
     "citations",
     "kg_relations",
+    "kg_facts",
+    "citation_texts",
     "answer",
 ]
 

@@ -24,7 +24,6 @@ from rdl_engine import api as rdl_api
 CONFIGS = ("kg_on", "kg_off")
 DEADLINE_S = 88.0
 CALLS_PER_QUESTION = 4  # two LLM calls per ask, two configs
-ANSWER_EXCERPT_CHARS = 200
 MAX_ATTEMPTS = 2
 NONSENSE_QUERY = "hello"
 BUDGET_SPENT = "The LLM call budget for this run is spent."
@@ -61,6 +60,8 @@ class Outcome:
     answer: str = ""
     kg_relations: tuple[str, ...] = ()
     attempts: int = 1
+    kg_facts: tuple[str, ...] = ()
+    citation_texts: tuple[str, ...] = ()
 
 
 @dataclass
@@ -69,6 +70,7 @@ class Evidence:
 
     texts: list[str] = field(default_factory=list)
     kg_relations: list[str] = field(default_factory=list)
+    kg_facts: list[str] = field(default_factory=list)
 
 
 class Counter:
@@ -125,6 +127,7 @@ def _fact_text(fact: kg_api.Fact) -> str:
 def _sinks(evidence: Evidence) -> tuple[tuple[object, str, Callable[[object], None]], ...]:
     def facts(found: list[kg_api.Fact]) -> None:
         evidence.texts.extend(_fact_text(f) for f in found)
+        evidence.kg_facts.extend(_fact_text(f) for f in found)
         evidence.kg_relations.extend(f.relation for f in found)
 
     return (
@@ -161,28 +164,40 @@ def call_budget(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> Iterator[Counter]:
-    """Count LLM attempts, refuse past `max_calls`, and space attempts `pace_s` apart."""
+    """Count LLM attempts, refuse past `max_calls`, and space attempts `pace_s` apart.
+
+    The count and the refusal sit at the HTTP exchange; the wait sits around the whole attempt, so
+    it never runs inside the attempt's time limit.
+    """
     counter = Counter()
-    lock = threading.Lock()
+    count_lock = threading.Lock()
+    attempt_lock = threading.Lock()
     last_end: float | None = None
 
-    def make(exchange: Callable) -> Callable:
+    def count(exchange: Callable) -> Callable:
         def wrapped(*args: object, **kwargs: object) -> object:
-            nonlocal last_end
-            with lock:  # one attempt at a time, paced from the end of the last one
+            with count_lock:
                 if counter.used >= max_calls:
                     raise llm.LLMError("http", BUDGET_SPENT)
+                counter.used += 1
+            return exchange(*args, **kwargs)
+
+        return wrapped
+
+    def pace(attempt: Callable) -> Callable:
+        def wrapped(*args: object, **kwargs: object) -> object:
+            nonlocal last_end
+            with attempt_lock:  # one attempt at a time, paced from the end of the last one
                 if last_end is not None and (elapsed := clock() - last_end) < pace_s:
                     sleep(pace_s - elapsed)
-                counter.used += 1
                 try:
-                    return exchange(*args, **kwargs)
+                    return attempt(*args, **kwargs)
                 finally:
                     last_end = clock()
 
         return wrapped
 
-    with _patched(llm, "_exchange", make):
+    with _patched(llm, "_exchange", count), _patched(llm, "_attempt", pace):
         yield counter
 
 
@@ -201,6 +216,7 @@ def _failure(
         name,
         kg_relations=tuple(evidence.kg_relations),
         attempts=attempts,
+        kg_facts=tuple(evidence.kg_facts),
     )
 
 
@@ -252,9 +268,11 @@ def ask(
         answered and gold_found(question.gold, response.answer),
         None,
         tuple(c.id for c in response.citations),
-        response.answer[:ANSWER_EXCERPT_CHARS],
+        response.answer,
         tuple(evidence.kg_relations),
         attempts,
+        tuple(evidence.kg_facts),
+        tuple(c.text for c in response.citations),
     )
 
 

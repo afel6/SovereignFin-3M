@@ -35,6 +35,8 @@ def outcome(
     citations=(),
     kg_relations=(),
     answer_text="",
+    citation_texts=(),
+    kg_facts=(),
 ):
     return Outcome(
         qid,
@@ -49,6 +51,8 @@ def outcome(
         answer=answer_text,
         kg_relations=kg_relations,
         attempts=attempts,
+        citation_texts=citation_texts,
+        kg_facts=kg_facts,
     )
 
 
@@ -259,6 +263,16 @@ def test_answers_without_a_gold_value_are_quoted_on_one_line_each() -> None:
     ]
 
 
+def test_stored_answer_is_whole_and_the_rendered_excerpt_is_cut_at_200_characters() -> None:
+    """Fails if outcome_line cuts the answer, or render quotes more than the first 200 characters
+    (the words after them would then show in the report)."""
+    answer = "A" + " " * 198 + "B" * 50
+    row = outcome("supplied_by", "kg_on", qid="a:X:0", answer_text=answer)
+    assert json.loads(outcome_line("live", row))["answer"] == answer
+    quoted = [ln for ln in render([], [row], 0, {}).splitlines() if ln.startswith("- a:X:0")]
+    assert quoted == ["- a:X:0 (kg_on): A B"]
+
+
 def test_test_split_states_its_scope_and_the_routing_and_late_payer_notes() -> None:
     """Fails if the test-split report omits the scope paragraph or either note."""
     text = render([], [], 0, {"split": "test"})
@@ -294,6 +308,8 @@ def test_outcome_line_is_one_json_object_with_fixed_key_order() -> None:
         attempts=2,
         citations=("d1", "d2"),
         kg_relations=("supplied_by",),
+        citation_texts=("text one", "text two"),
+        kg_facts=("Acme supplied_by Beta",),
         answer_text="Müller\nsecond line",
     )
     line = outcome_line("live", row)
@@ -306,5 +322,7 @@ def test_outcome_line_is_one_json_object_with_fixed_key_order() -> None:
     assert got["route"] == ["rag", "kg"]
     assert got["citations"] == ["d1", "d2"]
     assert got["kg_relations"] == ["supplied_by"]
+    assert got["kg_facts"] == ["Acme supplied_by Beta"]
+    assert got["citation_texts"] == ["text one", "text two"]
     assert got["answer"] == "Müller\nsecond line"
     assert got["attempts"] == 2
