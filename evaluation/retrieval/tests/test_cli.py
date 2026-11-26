@@ -1,11 +1,13 @@
 """Command-line behaviour of the retrieval evaluation, with search and indexing replaced."""
 
+import dataclasses
 from pathlib import Path
 
 import pandas
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from evaluation.retrieval.rows import RankRow, relevant_ranks, write_rows
 
 from data_pipeline.contract.reference import CLEANED_SCHEMA
 from evaluation.retrieval.__main__ import (
@@ -322,3 +324,168 @@ def test_splits_without_split_column_reports_unreadable_data(tmp_path, fakes, ca
     code = main(["--cleaned", str(cleaned), "--splits", str(splits), "--skip-build"])
     assert code == 1
     assert capsys.readouterr().err.splitlines() == [DATA_UNREADABLE]
+
+
+ROWS_HEADER = "row_id,split,mode,relevant,ranks"
+ROWS_UNWRITABLE = "The rows file cannot be written: choose a --rows file in a writable folder."
+# Hand-derived from RANKINGS and ROWS: 1-based positions of each distinct relevant id.
+DEV_ROW_LINES = [
+    "r1,dev,oracle,1,1",
+    "r2,dev,oracle,1,5",
+    "r3,dev,oracle,1,7",
+    "r5,dev,oracle,2,1;7",
+    "r1,dev,on,1,1",
+    "r3,dev,on,1,7",
+    "r5,dev,on,2,1;7",
+    "r1,dev,off,1,2",
+    "r3,dev,off,1,1",
+    "r5,dev,off,2,2;6",
+]
+TEST_ROW_LINES = [
+    "r4,test,oracle,1,1",
+    "r6,test,oracle,2,1",
+    "r4,test,on,1,1",
+    "r6,test,on,2,1",
+    "r4,test,off,1,1",
+    "r6,test,off,2,2",
+]
+
+
+def lf_join(lines):
+    return "".join(f"{line}{chr(10)}" for line in lines)
+
+
+def rows_text(path):
+    return path.read_bytes().decode("utf-8")
+
+
+def test_relevant_ranks_takes_first_occurrence_of_each_distinct_relevant_id():
+    """Catches ranks of every occurrence, 0-based ranks, and a missing id being invented."""
+    assert relevant_ranks(["a", "b", "a", "c"], {"a", "c", "z"}) == (1, 4)
+
+
+def test_relevant_ranks_is_empty_when_no_relevant_id_is_listed():
+    """Catches a placeholder rank or an error for a miss."""
+    assert relevant_ranks(["x", "y"], {"a"}) == ()
+
+
+def test_relevant_ranks_sorts_ascending_and_ranks_past_ten_in_a_long_list():
+    """Catches ranks in relevant-set order, or cutting the list it is given at 10."""
+    ranked = [f"x{i}" for i in range(1, 11)] + ["b", "a"]
+    assert relevant_ranks(ranked, {"a", "b"}) == (11, 12)
+    assert relevant_ranks(["b", "q", "a"], ["a", "b"]) == (1, 3)
+
+
+def test_write_rows_writes_header_lf_and_semicolon_joined_ranks(tmp_path):
+    """Catches a wrong header, CRLF, comma-joined ranks, or "()" for an empty tuple."""
+    path = tmp_path / "rows.csv"
+    rows = [RankRow("a", "oracle", 2, (1, 4)), RankRow("b", "on", 1, ())]
+    write_rows(path, "test", rows)
+    expected = [ROWS_HEADER, "a,test,oracle,2,1;4", "b,test,on,1,"]
+    assert path.read_bytes() == lf_join(expected).encode("utf-8")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        rows[0].relevant = 3
+
+
+def test_rows_file_has_exact_rows_for_the_dev_split(tmp_path, fakes):
+    """Catches wrong columns, row count, mode order, 0-based or all-occurrence ranks."""
+    path = tmp_path / "rows.csv"
+    code, _ = run(tmp_path, "--skip-build", "--rows", str(path))
+    assert code == 0
+    assert rows_text(path) == lf_join([ROWS_HEADER, *DEV_ROW_LINES])
+
+
+def test_rows_file_for_the_test_split_names_the_split_and_counts_relevant_ids(tmp_path, fakes):
+    """Catches a hard-coded split name and a relevant count limited to the split."""
+    path = tmp_path / "rows.csv"
+    run(tmp_path, "--skip-build", "--split", "test", "--rows", str(path))
+    assert rows_text(path) == lf_join([ROWS_HEADER, *TEST_ROW_LINES])
+
+
+def test_rows_row_count_is_split_length_plus_twice_the_mentions_rows(tmp_path, fakes):
+    """Catches missing off rows or on rows, and mentions_company=False rows in on/off."""
+    path = tmp_path / "rows.csv"
+    run(tmp_path, "--skip-build", "--rows", str(path))
+    lines = rows_text(path).splitlines()[1:]
+    assert len(lines) == 4 + 2 * 3
+    assert "r2,dev,on,1,5" not in lines
+    assert not any(line.startswith("r2,dev,off") for line in lines)
+
+
+def test_rows_with_no_hit_have_empty_ranks_and_repeats_count_once(tmp_path, fakes, monkeypatch):
+    """Catches a placeholder for a miss and the position of a repeated id counted again."""
+    monkeypatch.setitem(RANKINGS, (question("r2"), ("AAA",)), ["x1", "x2"])
+    monkeypatch.setitem(RANKINGS, (question("r5"), ("AAA",)), ["c5", "c5", "c6"])
+    path = tmp_path / "rows.csv"
+    run(tmp_path, "--skip-build", "--rows", str(path))
+    lines = rows_text(path).splitlines()
+    assert "r2,dev,oracle,1," in lines
+    assert "r5,dev,oracle,2,1;3" in lines
+
+
+def mean_cells(lines, mode):
+    """Recall@1, 5, 10 and MRR@10 as the spec's S1.5 gives them, from rows of one mode."""
+    parsed = [line.split(",") for line in lines if line.split(",")[2] == mode]
+    sums = [0.0, 0.0, 0.0, 0.0]
+    for _, _, _, relevant, ranks in parsed:
+        found = [int(r) for r in ranks.split(";") if r]
+        for i, k in enumerate((1, 5, 10)):
+            sums[i] += sum(r <= k for r in found) / int(relevant)
+        sums[3] += 1 / min(found) if found else 0.0
+    return [f"{total / len(parsed):.3f}" for total in sums]
+
+
+@pytest.mark.parametrize("split", ["dev", "test"])
+def test_means_of_rows_equal_the_printed_table_cells(tmp_path, fakes, capsys, split):
+    """Catches rows whose ranks disagree with the table (wrong mode, wrong relevant count)."""
+    path = tmp_path / "rows.csv"
+    run(tmp_path, "--skip-build", "--split", split, "--rows", str(path))
+    table = table_lines(capsys.readouterr().out)[2:]
+    lines = rows_text(path).splitlines()[1:]
+    for table_line, mode in zip(table, ("oracle", "on", "off"), strict=True):
+        cells = [c.strip() for c in table_line.strip("|").split("|")]
+        assert cells[2:] == mean_cells(lines, mode)
+
+
+def test_on_rows_equal_their_oracle_rows_ranks(tmp_path, fakes):
+    """Catches on rows built from the unfiltered search."""
+    path = tmp_path / "rows.csv"
+    run(tmp_path, "--skip-build", "--rows", str(path))
+    lines = [line.split(",") for line in rows_text(path).splitlines()[1:]]
+    oracle = {c[0]: c[3:] for c in lines if c[2] == "oracle"}
+    on = [c for c in lines if c[2] == "on"]
+    assert on
+    assert all(oracle[c[0]] == c[3:] for c in on)
+
+
+def test_rows_option_leaves_report_and_printed_table_unchanged(tmp_path, fakes, capsys):
+    """Catches a changed report or table with --rows, and a stray file without it."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    code, plain_out = run(plain, "--skip-build")
+    plain_printed = capsys.readouterr().out
+    assert sorted(p.name for p in plain.iterdir()) == ["cleaned.parquet", "out.md", "splits.csv"]
+    with_rows = tmp_path / "with"
+    with_rows.mkdir()
+    rows_path = with_rows / "rows.csv"
+    code2, rows_out = run(with_rows, "--skip-build", "--rows", str(rows_path))
+    assert code == code2 == 0
+    assert rows_out.read_bytes() == plain_out.read_bytes()
+    assert capsys.readouterr().out == plain_printed
+
+
+def test_rows_path_in_missing_folders_creates_them(tmp_path, fakes):
+    """Catches a failure when the parent folders of --rows do not exist."""
+    path = tmp_path / "deep" / "er" / "rows.csv"
+    code, _ = run(tmp_path, "--skip-build", "--rows", str(path))
+    assert code == 0
+    assert path.is_file()
+
+
+def test_rows_path_that_is_a_folder_prints_one_line_and_returns_1(tmp_path, fakes, capsys):
+    """Catches a traceback or another message when the rows file cannot be written."""
+    code, _ = run(tmp_path, "--skip-build", "--rows", str(tmp_path))
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.splitlines() == [ROWS_UNWRITABLE]
+    assert "Traceback" not in err

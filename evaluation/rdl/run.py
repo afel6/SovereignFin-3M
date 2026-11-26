@@ -12,6 +12,7 @@ import numpy as np
 
 from evaluation.rdl.leak_check import leak_ratios
 from evaluation.rdl.report import B0, B1, B2, render
+from evaluation.rdl.rows import TestRows, build_test_rows, write_rows
 from rdl_engine import metrics
 from rdl_engine.data import (
     DATA_DIR,
@@ -30,6 +31,7 @@ from rdl_engine.train import GNN, FittedModel, TrainConfig, choose, fit_b1, fit_
 DEFAULT_SEEDS = (0, 1, 2, 3, 4)
 DEFAULT_OUT = Path(__file__).resolve().parent / "results.md"
 OPEN_START = "start of data"
+ROWS_ERROR = "The rows file could not be written."
 OUTPUT_ERROR = "The results file could not be written."
 OUTPUT_MISSING_FOLDER = "The output folder does not exist."
 OUTPUT_IS_FOLDER = "The output path is a folder."
@@ -72,6 +74,7 @@ class EvalResults:
     leak: dict[str, tuple[float, float] | None]
     runtime: dict[str, float]
     hardware: dict[str, str]
+    test_rows: TestRows
 
 
 @dataclass(frozen=True)
@@ -246,6 +249,14 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
         leak=leak,
         runtime=runtime,
         hardware=_hardware(),
+        test_rows=build_test_rows(
+            test.snapshot.transactions["txn_id"].to_numpy()[test.target_pos],
+            test.y,
+            [r.test_scores for r in b0],
+            [r.test_scores for r in b1],
+            [r.test_scores for r in b2],
+            config.seeds,
+        ),
     )
 
 
@@ -265,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="evaluation.rdl.run", description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--rows", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         results = evaluate(args.data_dir, EvalConfig())
@@ -276,6 +288,12 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(_output_message(exc, args.out))
         return 1
+    if args.rows is not None:
+        try:
+            write_rows(args.rows, results.test_rows)
+        except OSError:
+            print(ROWS_ERROR)
+            return 1
     print(f"Evaluation written to {args.out.name}; production model {results.production}.")
     return 0
 
