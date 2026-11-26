@@ -33,6 +33,27 @@ jobs:
       - name: Gate (uv sync --locked --all-groups, ruff check, ruff format --check, pytest --cov)
         run: python scripts/gate.py
 
+  verify:
+    # The grader check: verify.py uses the standard library only, so it runs on a plain
+    # interpreter with no uv and no install, the way a grader runs it.
+    name: verify (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Recompute the headline results from the committed per-row files
+        run: python verify.py
+
   integration:
     name: integration
     runs-on: ubuntu-latest

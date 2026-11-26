@@ -103,9 +103,10 @@ markers = [
     "needs_data: needs downloaded data or models; run with `pytest -m needs_data`",
 ]
 
-# Coverage counts the core packages, the fallback UI and the chart (database/charts/) and
-# dashboard (frontend/) contributor folders. The gate script runs `pytest --cov`, which applies
-# fail_under; a plain `pytest` run (for example on one contributor folder) measures nothing.
+# Coverage counts the core packages, the fallback UI, the chart (database/charts/) and
+# dashboard (frontend/) contributor folders and the root verify.py. The gate script runs
+# `pytest --cov`, which applies fail_under; a plain `pytest` run (for example on one
+# contributor folder) measures nothing.
 [tool.coverage.run]
 source = [
     "data_pipeline",
@@ -116,6 +117,7 @@ source = [
     "orchestrator",
     "evaluation",
     "frontend",
+    "verify",
 ]
 omit = [
     "*/tests/*",
