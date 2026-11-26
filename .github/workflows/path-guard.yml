@@ -30,7 +30,8 @@ jobs:
           LEAD="afel6"
           # GitHub logins are case-insensitive: keys below are lowercase and so is the author.
           # One line per contributor. Prefixes MUST end with "/". `exclude` names
-          # maintainer-owned folders inside an allowed prefix; they stay blocked.
+          # maintainer-owned folders inside an allowed prefix; they stay blocked in any letter case.
+          # `allow` matches case-sensitively, so a case variant of an allowed prefix is blocked.
           author="${AUTHOR,,}"
           exclude=""
           case "$author" in
@@ -52,11 +53,12 @@ jobs:
           bad=0
           while IFS= read -r f; do
             [ -n "$f" ] || continue
-            case "$f" in
+            lf="${f,,}"                            # deny checks fold case: Windows/macOS checkouts do
+            case "$lf" in
               .github/*|.claude/*|.cursor/*|.gemini/*) reason=protected ;;
               */.claude/*|*/.cursor/*|*/.gemini/*) reason=protected ;;   # nested agent config
-              *) case "${f##*/}" in
-                   CODEOWNERS|AGENTS.md|AGENTS.override.md|CLAUDE.md|CLAUDE.local.md|GEMINI.md|.cursorrules) reason=protected ;;
+              *) case "${lf##*/}" in
+                   codeowners|agents.md|agents.override.md|claude.md|claude.local.md|gemini.md|.cursorrules) reason=protected ;;
                    *) reason=outside ;;
                  esac ;;
             esac
@@ -64,8 +66,8 @@ jobs:
               for p in $allow; do
                 case "$f" in "$p"*) reason=ok ;; esac
               done
-              for p in $exclude; do
-                case "$f" in "$p"*) reason=excluded ;; esac
+              for p in ${exclude,,}; do
+                case "$lf" in "$p"*) reason=excluded ;; esac
               done
             fi
             if [ "$reason" != ok ]; then

@@ -76,4 +76,14 @@ run_case m8-presentation-core   1 "$m8" 1 docs/presentation/core/slides.md
 run_case m8-core-lookalike      0 "$m8" 1 docs/presentation/core.md
 run_case lead-fallback          0 "$lead" 1 frontend/fallback/app.py
 run_case lead-presentation-core 0 "$lead" 1 docs/presentation/core/slides.md
+# Windows and macOS checkouts fold case: a case variant of a blocked path is the same file there.
+run_case m6-fallback-casefold   1 "$m6" 1 frontend/Fallback/app.py
+run_case m6-fallback-upper      1 "$m6" 1 frontend/FALLBACK/app.py
+run_case m8-core-casefold       1 "$m8" 1 docs/presentation/Core/slides.md
+run_case nested-claude-md-case  1 "$m6" 1 frontend/claude.md
+run_case nested-agents-md-case  1 "$m6" 1 frontend/agents.md
+run_case nested-claude-dir-case 1 "$m6" 1 frontend/.Claude/settings.json
+run_case m6-mixed-case-own      0 "$m6" 1 frontend/components/MyChart.py
+run_case m6-fallback-old-case   0 "$m6" 1 frontend/Fallback_old/app.py
+run_case allow-prefix-case      1 "$m6" 1 Frontend/app.py
 exit $fails
