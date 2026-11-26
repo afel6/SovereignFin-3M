@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 
@@ -54,9 +54,23 @@ def _after_synthesize(state: AskState) -> str:
     return "finish" if state.get("result") else "guard_out"
 
 
-def _builder() -> StateGraph:
+def _steps(guard: str, retrieval: str) -> dict:
+    """The step table for the given switches; a value outside the allowed ones is an error."""
+    if guard not in ("on", "off"):
+        raise ValueError("guard must be 'on' or 'off'")
+    if retrieval not in ("hybrid", "dense"):
+        raise ValueError("retrieval must be 'hybrid' or 'dense'")
+    steps = dict(_STEPS)
+    if retrieval == "dense":
+        steps["rag"] = nodes.rag_dense_node
+    if guard == "off":
+        steps["guard_out"] = nodes.guard_out_off_node
+    return steps
+
+
+def _builder(steps: dict) -> StateGraph:
     builder = StateGraph(AskState, context_schema=RunContext)
-    for name, step in _STEPS.items():
+    for name, step in steps.items():
         builder.add_node(name, step)
     builder.add_edge(START, "guard_in")
     builder.add_conditional_edges("guard_in", _after_guard_in, ["plan", "finish"])
@@ -70,9 +84,18 @@ def _builder() -> StateGraph:
     return builder
 
 
-def build_graphs(checkpointer: BaseCheckpointSaver | None) -> Graphs:
-    """Compile the question-answering graph for one-shot runs and for per-thread runs."""
-    builder = _builder()
+def build_graphs(
+    checkpointer: BaseCheckpointSaver | None,
+    *,
+    guard: Literal["on", "off"] = "on",
+    retrieval: Literal["hybrid", "dense"] = "hybrid",
+) -> Graphs:
+    """Compile the question-answering graph for one-shot runs and for per-thread runs.
+
+    The `guard` and `retrieval` switches are for the evaluation; the service builds with the
+    defaults (answer guard on, hybrid retrieval).
+    """
+    builder = _builder(_steps(guard, retrieval))
     stateless = builder.compile()
     persistent = stateless if checkpointer is None else builder.compile(checkpointer=checkpointer)
     return Graphs(stateless=stateless, persistent=persistent)

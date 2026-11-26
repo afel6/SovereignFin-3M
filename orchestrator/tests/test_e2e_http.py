@@ -3,6 +3,7 @@
 import pytest
 
 from orchestrator.api_contract import AskResponse
+from orchestrator.routing import ANOMALY_TIE_FETCH
 from orchestrator.tests.conftest import CANNED
 
 MAX_CITATION_CHARS = 500
@@ -30,7 +31,7 @@ def _check_flow_specifics(name, body, fake_engines):
     else:
         assert body.chart is not None
         assert body.chart.chart_type == "table"
-        assert _calls(fake_engines, "top_anomalies") == [(("TSLA", 10), {})]
+        assert _calls(fake_engines, "top_anomalies") == [(("TSLA", ANOMALY_TIE_FETCH), {})]
 
 
 @pytest.mark.parametrize("name", ["rag", "sql", "anomaly"])

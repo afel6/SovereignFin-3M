@@ -6,7 +6,7 @@ A checked answer to a question the anomaly rule matches always quotes stored ano
 the evidence holds some.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from orchestrator import guard_out, routing
 from orchestrator.chart import SOURCE_ORDER
@@ -26,7 +26,7 @@ KG_PARTIAL = (
     "so the list may be incomplete."
 )
 MIN_KG_FACTS_FOR_PARTIAL = 2
-_EMPTY_SUFFIX = ":empty"
+_HEADER_SUFFIX = ":header"
 
 Section = Sequence[tuple[str, Evidence]]
 
@@ -63,7 +63,11 @@ def _charted_source(sections: Sequence[Section]) -> str | None:
 
 
 def _is_hit(item: Evidence) -> bool:
-    return item["source"] == "anomaly" and not item["id"].endswith(_EMPTY_SUFFIX)
+    return item["source"] == "anomaly" and not is_scope_item(item["id"])
+
+
+def _is_tie_line(item: Evidence) -> bool:
+    return item["source"] == "anomaly" and item["id"].endswith(_HEADER_SUFFIX)
 
 
 def _lead(section: Section) -> list[str]:
@@ -120,14 +124,20 @@ def _with_section(draft: DraftDict, labels: Mapping[str, Evidence]) -> DraftDict
 
     Uncited draft text after the last citation is left out, so it is never checked against a hit.
     """
-    quoted, _ = _quote(_hits(labels))
+    own = [(label, item) for label, item in labels.items() if _is_tie_line(item) or _is_hit(item)]
+    quoted, _ = _quote(own)
     cited = guard_out.through_last_citation(draft["answer"], labels)
     section = ANOMALY_LEAD + HEADING_BREAK + " ".join(quoted)
     return {"outcome": "answered", "answer": cited + SECTION_BREAK + section}
 
 
 def with_anomaly_hits(
-    result: Result, draft: DraftDict, labels: Mapping[str, Evidence], question: str
+    result: Result,
+    draft: DraftDict,
+    labels: Mapping[str, Evidence],
+    question: str,
+    *,
+    check: Callable[[DraftDict, Mapping[str, Evidence], str], Result] = guard_out.check,
 ) -> Result:
     """Make a checked answer to an anomaly question quote the stored hits it was given.
 
@@ -142,11 +152,11 @@ def with_anomaly_hits(
     if _cites_any(result, hit_ids) or not routing.ANOMALY_RULE.search(question.casefold()):
         return result
     if result["outcome"] == "answered":
-        appended = guard_out.check(_with_section(draft, labels), labels, question)
+        appended = check(_with_section(draft, labels), labels, question)
         if appended["outcome"] == "answered" and _cites_any(appended, hit_ids):
             return {**appended, "warnings": [*result["warnings"], *appended["warnings"]]}
     database = {label: item for label, item in labels.items() if item["source"] in DATABASE_SOURCES}
-    fallback = guard_out.check(template(database), database, question)
+    fallback = check(template(database), database, question)
     return {**fallback, "warnings": [*result["warnings"], *fallback["warnings"]]}
 
 

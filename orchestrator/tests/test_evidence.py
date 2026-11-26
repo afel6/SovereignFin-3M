@@ -54,12 +54,26 @@ def test_fmt_value(value, expected):
     assert ev.fmt_value(value) == expected
 
 
-def test_fmt_amount_and_score_fixed_decimals():
-    """float_not_decimal_str: amounts keep 2 decimals and scores keep 3."""
+def test_fmt_amount_fixed_decimals():
+    """float_not_decimal_str: amounts keep 2 decimals."""
     assert ev.fmt_amount(125000.0) == "125000.00"
     assert ev.fmt_amount(9950.5) == "9950.50"
-    assert ev.fmt_score(0.981) == "0.981"
-    assert ev.fmt_score(0.9) == "0.900"
+
+
+@pytest.mark.parametrize(
+    ("score", "expected"),
+    [
+        (0.99975413, "0.99975413"),
+        (0.981, "0.981"),
+        (0.9, "0.9"),
+        (0.5, "0.5"),
+        (1.0, "1"),
+        (NAN, "nan"),
+    ],
+)
+def test_fmt_score_keeps_the_digits_that_tell_scores_apart(score, expected):
+    """Fails if scores print with 3 decimals ("1.000" for 0.99975413) or keep trailing zeros."""
+    assert ev.fmt_score(score) == expected
 
 
 @pytest.mark.parametrize(
@@ -183,8 +197,42 @@ def test_sql_row_id(name, ticker, row, expected):
     assert ev.sql_row_id(name, ticker, row) == expected
 
 
+LATE_HEADER = "late_payments for INTU, invoices 2023-01-01 to 2023-12-31: "
+
+
+@pytest.mark.parametrize(
+    ("n_rows", "total", "count"),
+    [
+        (10, 40, "showing 10 of 40 rows"),
+        (10, 10, "10 rows"),
+        (10, None, "10 rows"),
+        (10, 3, "10 rows"),
+    ],
+    ids=["truncated", "equal", "none", "smaller"],
+)
+def test_sql_header_text_total_rows(n_rows, total, count):
+    """Fails if the total is shown when it is not larger than the rows, or when it is None."""
+    got = ev.sql_header_text("late_payments", "INTU", LATE_PARAMS, n_rows, total)
+    assert got == LATE_HEADER + count + LATE_RULE
+
+
+def test_without_total_drops_the_key_and_returns_the_total():
+    """Fails if the rows are mutated, the key stays, or an empty list gives a number."""
+    rows = [{"a": 1, "total_rows": 40}, {"a": 2, "total_rows": 40}]
+    assert ev.without_total(rows) == ([{"a": 1}, {"a": 2}], 40)
+    assert rows[0] == {"a": 1, "total_rows": 40}
+    assert ev.without_total([{"a": 1}]) == ([{"a": 1}], None)
+    assert ev.without_total([]) == ([], None)
+
+
+def test_sql_evidence_total_reaches_the_header_only():
+    """Fails if the total is left out of the header text."""
+    out = ev.sql_evidence("late_payments", "INTU", LATE_PARAMS, LATE_ROWS, 40)
+    assert out[0]["text"] == LATE_HEADER + "showing 2 of 40 rows" + LATE_RULE
+
+
 def test_sql_evidence_header_then_rows():
-    """The header comes first, then one item per row with col=value text."""
+    """The header comes first, then one item per row with readable label value text."""
     out = ev.sql_evidence("late_payments", "AAPL", LATE_PARAMS, LATE_ROWS)
     header = HEADER_CASES[0][4]
     assert out[0] == {
@@ -198,8 +246,8 @@ def test_sql_evidence_header_then_rows():
         "id": "late_payments:AAPL:17",
         "source": "sql",
         "ticker": "AAPL",
-        "text": "ticker=AAPL; vendor_id=17; vendor_name=Northwind Logistics; late_count=4; "
-        "avg_days_late=21.50; max_days_late=30; late_amount=48210.75",
+        "text": "Ticker AAPL; vendor id 17; vendor name Northwind Logistics; late count 4; "
+        "average days late 21.50; maximum days late 30; late amount 48210.75",
     }
 
 
@@ -219,7 +267,7 @@ def test_sql_evidence_row_values_use_fmt_value():
     """None and bool render as none/true in a row's text."""
     row = {"txn_id": "T1", "memo": None, "flag": True, "day": date(2023, 1, 2)}
     out = ev.sql_evidence("top_transactions", "AAPL", {}, [row])
-    assert out[1]["text"] == "txn_id=T1; memo=none; flag=true; day=2023-01-02"
+    assert out[1]["text"] == "Transaction id T1; memo none; flag true; day 2023-01-02"
 
 
 def test_sql_evidence_caps_rows_at_20():
@@ -238,7 +286,7 @@ def test_sql_evidence_row_text_capped_at_300():
     row = {"ticker": "AAPL", "vendor_id": 1, "vendor_name": "x" * 1000}
     out = ev.sql_evidence("vendor_payments", "AAPL", {}, [row])
     assert len(out[1]["text"]) == 300
-    assert out[1]["text"].startswith("ticker=AAPL; vendor_id=1; vendor_name=xxx")
+    assert out[1]["text"].startswith("Ticker AAPL; vendor id 1; vendor name xxx")
 
 
 def test_sql_evidence_no_rows_gives_one_empty_item():
@@ -253,6 +301,15 @@ def test_sql_evidence_no_rows_gives_one_empty_item():
             "2023-12-31: 0 rows; late means paid more than 15 days after the due date",
         }
     ]
+
+
+def test_sql_evidence_row_text_example():
+    """Fails if labels are not split on underscores or abbreviations are not spelled out."""
+    row = {"ticker": "AAPL", "vendor_id": 7, "avg_days_late": 22.98, "min_amount": 1, "txn_id": "T"}
+    out = ev.sql_evidence("vendor_payments", "AAPL", {}, [row])
+    assert out[1]["text"] == (
+        "Ticker AAPL; vendor id 7; average days late 22.98; minimum amount 1; transaction id T"
+    )
 
 
 def test_anomaly_text_exact_format():
@@ -277,9 +334,63 @@ def test_anomaly_text_reasons(reasons, tail):
     assert ev.anomaly_text(hit).endswith("Reasons: " + tail)
 
 
+def test_anomaly_text_weekend_reason_names_the_payment_date():
+    """Fails if the weekend reason omits the payment date, or other reasons get one."""
+    paid = TESLA_HITS[1].model_copy(update={"paid_on": date(2022, 3, 20)})
+    assert ev.anomaly_text(paid).endswith("Reasons: Paid on a weekend (paid on 2022-03-20).")
+    assert ev.anomaly_text(TESLA_HITS[1]).endswith("Reasons: Paid on a weekend.")
+    other = TESLA_HITS[0].model_copy(update={"paid_on": date(2022, 3, 20)})
+    assert "paid on 2022" not in ev.anomaly_text(other)
+
+
+TIE = ev.Ties(count=15, score=0.99975413, exact=True)
+TIE_TEXT = "15 transactions of TSLA share the top anomaly score 0.99975413"
+
+
+@pytest.mark.parametrize(
+    ("ties", "period", "text"),
+    [
+        (TIE, (None, None), TIE_TEXT + "; showing 2 by transaction id."),
+        (
+            TIE,
+            ("2023-01-01", "2023-12-31"),
+            "15 transactions of TSLA with invoices 2023-01-01 to 2023-12-31 share the top "
+            "anomaly score 0.99975413; showing 2 by transaction id.",
+        ),
+        (
+            ev.Ties(count=2, score=0.5, exact=True),
+            (None, "2023-06-30"),
+            "2 transactions of TSLA with invoices any to 2023-06-30 share the top anomaly "
+            "score 0.5.",
+        ),
+        (
+            ev.Ties(count=15, score=0.99975413, exact=False),
+            (None, None),
+            "At least " + TIE_TEXT + "; showing 2 by transaction id.",
+        ),
+    ],
+    ids=["no_period", "period", "all_shown", "at_least"],
+)
+def test_anomaly_evidence_tie_item_first(ties, period, text):
+    """Fails if the tie line is missing, not first, not a scope id, or loses period/at-least."""
+    out = ev.anomaly_evidence(TESLA_HITS, "TSLA", period, ties)
+    assert [e["id"] for e in out] == ["anomaly:TSLA:header", "90211", "90388"]
+    assert out[0]["source"] == "anomaly"
+    assert out[0]["ticker"] == "TSLA"
+    assert out[0]["text"] == text
+    assert ev.is_scope_item(out[0]["id"])
+
+
+def test_anomaly_evidence_tie_line_names_all_companies():
+    """Fails if a no-ticker tie line is not written for all companies."""
+    out = ev.anomaly_evidence(TESLA_HITS, None, (None, None), TIE)
+    assert out[0]["id"] == "anomaly:all:header"
+    assert out[0]["text"].startswith("15 transactions of all companies share")
+
+
 def test_anomaly_evidence_items():
     """Each hit becomes an anomaly item keyed by its transaction id."""
-    out = ev.anomaly_evidence(TESLA_HITS, "TSLA", [2023])
+    out = ev.anomaly_evidence(TESLA_HITS, "TSLA", ("2023-01-01", "2023-12-31"))
     got = [(e["id"], e["source"], e["ticker"]) for e in out]
     assert got == [("90211", "anomaly", "TSLA"), ("90388", "anomaly", "TSLA")]
     assert out[0]["text"] == ev.anomaly_text(TESLA_HITS[0])
@@ -288,7 +399,7 @@ def test_anomaly_evidence_items():
 def test_anomaly_evidence_caps_at_10_hits():
     """no_anomaly_cap: only the first 10 of 12 hits are kept."""
     hits = [TESLA_HITS[0].model_copy(update={"transaction_id": str(i)}) for i in range(12)]
-    out = ev.anomaly_evidence(hits, "TSLA", [])
+    out = ev.anomaly_evidence(hits, "TSLA", (None, None))
     assert [e["id"] for e in out] == [str(i) for i in range(10)]
 
 
@@ -297,15 +408,17 @@ NONE_FOR = "No stored anomaly scores for "
 
 # fmt: off
 @pytest.mark.parametrize(("ticker", "years", "item_id", "text"), [
-    ("TSLA", [], "anomaly:TSLA:empty", NONE_FOR + "TSLA."),
-    ("TSLA", [2022, 2023], "anomaly:TSLA:empty", NONE_FOR + "TSLA with invoices in 2022, 2023."),
-    (None, [], "anomaly:all:empty", NONE_FOR + "all companies."),
-    (None, [2023], "anomaly:all:empty", NONE_FOR + "all companies with invoices in 2023."),
+    ("TSLA", (None, None), "anomaly:TSLA:empty", NONE_FOR + "TSLA."),
+    ("TSLA", ("2022-01-01", "2023-12-31"), "anomaly:TSLA:empty",
+     NONE_FOR + "TSLA with invoices 2022-01-01 to 2023-12-31."),
+    (None, (None, None), "anomaly:all:empty", NONE_FOR + "all companies."),
+    (None, ("2023-01-01", None), "anomaly:all:empty",
+     NONE_FOR + "all companies with invoices 2023-01-01 to any."),
 ])
 # fmt: on
 def test_anomaly_evidence_no_hits(ticker, years, item_id, text):
-    """With no hits one empty item says so, with the years when given."""
-    out = ev.anomaly_evidence([], ticker, years)
+    """With no hits one empty item says so, with the period when a bound is set."""
+    out = ev.anomaly_evidence([], ticker, years, TIE)
     assert len(out) == 1
     assert out[0]["id"] == item_id
     assert out[0]["text"] == text

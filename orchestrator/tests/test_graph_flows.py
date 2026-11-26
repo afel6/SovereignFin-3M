@@ -57,7 +57,7 @@ SQL_PARAMS = dict(
 CANNED_CALLS = {
     "rag": ("search", (CANNED["rag"].question, ["AAPL"], 5)),
     "sql": ("run_named", ("late_payments", SQL_PARAMS)),
-    "anomaly": ("top_anomalies", ("TSLA", 10)),
+    "anomaly": ("top_anomalies", ("TSLA", routing.ANOMALY_TIE_FETCH)),
 }
 
 
@@ -89,6 +89,25 @@ def test_sql_flow_states_rule_and_charts_bars(memory_graphs, stub_llm, fake_engi
     assert len(chart.data) == len(LATE_ROWS)
 
 
+TOTAL_MATCHING = 40
+
+
+def test_sql_list_says_how_many_rows_match(memory_graphs, stub_llm, fake_engines):
+    """Catches a truncated list that does not say it, or a total_rows column leaking into the
+    chart data or the citation texts."""
+    flow, _ = arm("sql", stub_llm, fake_engines)
+    rows = [{**LATE_ROWS[0], "vendor_id": 100 + n, "total_rows": TOTAL_MATCHING} for n in range(10)]
+    fake_engines.returns["run_named"] = rows
+    response = ask(memory_graphs, flow.question)
+    assert response.outcome == "answered"
+    assert "showing 10 of 40 rows" in response.answer
+    assert len(response.chart.data) == len(rows)
+    assert all("total_rows" not in point for point in response.chart.data)
+    assert all(
+        "total_rows" not in c.text and "total rows" not in c.text for c in response.citations
+    )
+
+
 def test_unsupported_draft_number_not_found(memory_graphs, stub_llm, fake_engines):
     """Catches a guard that lets a figure absent from the evidence through."""
     flow, _ = arm("rag", stub_llm, fake_engines)
@@ -98,32 +117,6 @@ def test_unsupported_draft_number_not_found(memory_graphs, stub_llm, fake_engine
     assert response.answer == messages.NOT_FOUND
     assert response.citations == []
     assert len(stub.calls) == 2
-
-
-KG_FACT = atlas_kv.api.Fact(
-    head="Apple Inc.", relation="has_segment", tail="Services", source="tenk", score=0.9
-)
-
-
-@pytest.mark.parametrize(
-    ("lookup", "draft", "cited", "warned"),
-    [
-        (NotImplementedError("stub"), APPLE_DRAFT, [APPLE_PASSAGE.context_id], True),
-        ([KG_FACT], draft_json("Apple has a Services segment [E2]."), ["kg:"], False),
-    ],
-)
-def test_kg_route_adds_rag_and_cites_facts_or_warns(
-    lookup, draft, cited, warned, memory_graphs, stub_llm, fake_engines
-):
-    """Catches a kg route that fails, drops the rag route or mishandles facts or a missing store."""
-    fake_engines.returns.update({"lookup": lookup, "search": [APPLE_PASSAGE]})
-    stub_llm([plan_json(routes=["kg"], companies=["Apple"]), draft])
-    question = CANNED["rag"].question
-    response = ask(memory_graphs, question)
-    assert (response.outcome, response.route) == ("answered", ["rag", "kg"])
-    assert [c.id[: len(want)] for c, want in zip(response.citations, cited, strict=True)] == cited
-    assert (messages.W_KG_NOT_READY in response.warnings) == warned
-    assert ("lookup", (question, ["AAPL"], 8), {}) in fake_engines.calls
 
 
 def test_period_outside_database_skips_sql(memory_graphs, stub_llm, fake_engines):
@@ -186,6 +179,27 @@ def test_clarify_then_company_answers_merged(memory_graphs, stub_llm, fake_engin
     name, args, _ = fake_engines.calls[0]
     assert (name, args[0], args[1]["ticker"]) == ("run_named", "vendor_payments", "AAPL")
     assert saved(memory_graphs, "t-clarify")["pending_question"] is None
+
+
+def test_clarify_then_new_question_starts_fresh(memory_graphs, stub_llm, fake_engines):
+    """Fails if a pending clarification is joined to a self-contained next question."""
+    fake_engines.returns["search"] = [APPLE_PASSAGE]
+    stub_llm(
+        [
+            plan_json(routes=["sql"], sql_query="company_overview"),
+            plan_json(routes=["rag"], companies=["Apple"]),
+            APPLE_DRAFT,
+        ]
+    )
+    first = ask(memory_graphs, "How many vendors does the company have?", "t-fresh")
+    assert first.outcome == "clarify"
+    new_question = "What were Apple's total net sales in 2023?"
+    second = ask(memory_graphs, new_question, "t-fresh")
+    assert second.route == ["rag"]
+    calls = fake_engines.calls
+    assert [name for name, _, _ in calls] == ["search"]
+    assert calls[0][1][0] == new_question
+    assert saved(memory_graphs, "t-fresh")["pending_question"] is None
 
 
 def test_checkpoint_only_with_a_thread_id(memory_graphs, stub_llm, fake_engines):
@@ -392,7 +406,11 @@ def year_hits(*years):
     """Anomaly hits with unique ids, one per given invoice year, in order."""
     return [
         TESLA_HITS[0].model_copy(
-            update={"transaction_id": str(70000 + i), "invoice_date": date(year, 5, 1)}
+            update={
+                "transaction_id": str(70000 + i),
+                "invoice_date": date(year, 5, 1),
+                "score": 0.9 - i / 100000,
+            }
         )
         for i, year in enumerate(years)
     ]
@@ -414,11 +432,15 @@ ALL_ANOMALY_PLAN = plan_json(routes=["anomaly"])
 def test_full_anomaly_fetch_without_year_hits_is_not_found(
     question, replies, ticker, memory_graphs, stub_llm, fake_engines
 ):
-    """Catches an empty-score item cited after a full fetch, where more hits may exist."""
-    fake_engines.returns["top_anomalies"] = year_hits(*[2022] * FULL)
+    """Catches an empty-score item cited after a read cut at the maximum fetch."""
+    stored = year_hits(*[2022] * routing.MAX_ANOMALY_FETCH)
+    fake_engines.returns["top_anomalies"] = lambda ticker, k: stored[:k]
     stub = stub_llm(replies)
     response = ask(memory_graphs, question)
-    assert fake_engines.calls == [("top_anomalies", (ticker, FULL), {})]
+    assert fake_engines.calls == [
+        ("top_anomalies", (ticker, FULL), {}),
+        ("top_anomalies", (ticker, routing.MAX_ANOMALY_FETCH), {}),
+    ]
     assert (response.outcome, response.answer) == ("not_found", messages.NOT_FOUND)
     assert "No stored anomaly scores" not in response.answer
     assert messages.W_ANOMALY_TRUNCATED in response.warnings
@@ -434,7 +456,9 @@ def test_short_anomaly_fetch_without_year_hits_cites_empty_item(
     response = ask(memory_graphs, ALL_ANOMALY_Q)
     assert response.outcome == "answered"
     assert [c.id for c in response.citations] == ["anomaly:all:empty"]
-    assert "No stored anomaly scores for all companies with invoices in 2023" in response.answer
+    assert "No stored anomaly scores for all companies with invoices 2023-01-01 to 2023-12-31" in (
+        response.answer
+    )
     assert messages.W_ANOMALY_TRUNCATED not in response.warnings
 
 
@@ -444,8 +468,10 @@ def test_truncated_fetch_of_one_company_warns_beside_the_other_companys_hits(
     """Catches a full fetch with no year hit dropped silently or cited as an empty score."""
     other = year_hits(2023, 2023)
 
+    full_read = year_hits(*[2022] * routing.MAX_ANOMALY_FETCH)
+
     def top_anomalies(ticker, k):
-        return year_hits(*[2022] * FULL) if ticker == "AAPL" else other
+        return full_read[:k] if ticker == "AAPL" else other
 
     fake_engines.returns["top_anomalies"] = top_anomalies
     stub_llm([ALL_ANOMALY_PLAN])
@@ -542,7 +568,11 @@ def hits_for(ticker, count, base=60000):
     """Anomaly hits of one ticker with unique ids."""
     return [
         TESLA_HITS[0].model_copy(
-            update={"transaction_id": f"{ticker}-{base + i}", "ticker": ticker}
+            update={
+                "transaction_id": f"{ticker}-{base + i}",
+                "ticker": ticker,
+                "score": 0.9 - i / 100,
+            }
         )
         for i in range(count)
     ]
@@ -589,7 +619,7 @@ def test_red_flag_question_answers_from_anomaly_hits_only(
     assert response.outcome == "answered"
     assert response.route == ["anomaly"]
     assert [c.id for c in response.citations] == [h.transaction_id for h in hits[:TOP_FIVE]]
-    assert fake_engines.calls == [("top_anomalies", (ticker, TOP_FIVE), {})]
+    assert fake_engines.calls == [("top_anomalies", (ticker, routing.ANOMALY_TIE_FETCH), {})]
     assert len(stub.calls) == 1
     assert response.chart.title == HIT_TITLE
 

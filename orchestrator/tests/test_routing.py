@@ -204,8 +204,10 @@ def test_rule_routes(text, expected) -> None:
 
 
 L23 = late(start="2023-01-01", end="2023-12-31")
-ANOM_NONE = {"ticker": None, "k": 10, "fetch": 10}
-ANOM_AAPL = {"ticker": "AAPL", "k": 10, "fetch": 10}
+TIE_FETCH = 100
+NO_PERIOD = {"start_date": None, "end_date": None}
+ANOM_NONE = {"ticker": None, "k": 10, "fetch": TIE_FETCH, **NO_PERIOD}
+ANOM_AAPL = {"ticker": "AAPL", "k": 10, "fetch": TIE_FETCH, **NO_PERIOD}
 TOP_AAPL = sql("top_transactions", ticker="AAPL", start_date=None, end_date=None, limit=10)
 NO_QUERY = (messages.W_NO_MATCHING_QUERY,)
 SUSPICIOUS = "Any suspicious activity?"
@@ -466,18 +468,53 @@ def test_late_payments_settings(fields, expected) -> None:
 @pytest.mark.parametrize(
     ("limit", "question", "k", "fetch"),
     [
-        (50, NEUTRAL, ANOMALY_CAP, ANOMALY_CAP),
-        (5, NEUTRAL, 5, 5),
+        (50, NEUTRAL, ANOMALY_CAP, TIE_FETCH),
+        (5, NEUTRAL, 5, TIE_FETCH),
         (5, "Anomalies in 2023", 5, YEAR_FETCH),
         (50, "Anomalies in 2022", ANOMALY_CAP, YEAR_FETCH),
     ],
     ids=["capped_no_year", "small_limit", "year_fetch", "capped_year_fetch"],
 )
 def test_anomaly_k_and_fetch(limit, question, k, fetch) -> None:
-    """k is min(limit, 20); fetch widens to 2000 only when the question names a year."""
+    """k is min(limit, 20); fetch is 2000 with a year, else 100 so a top-score tie can be read."""
     got = decide(question, make_plan(["anomaly"], limit=limit), ["AAPL"])
-    assert got.anomaly_calls == ({"ticker": "AAPL", "k": k, "fetch": fetch},)
+    (call,) = got.anomaly_calls
+    assert (call["k"], call["fetch"]) == (k, fetch)
     assert got.sql_calls == ()
+
+
+@pytest.mark.parametrize(
+    ("question", "dates", "bounds"),
+    [
+        ("Anomalies in 2022", (None, None), ("2022-01-01", "2022-12-31")),
+        ("Anomalies in 2023", ("2023-01-01", "2023-03-31"), ("2023-01-01", "2023-03-31")),
+        ("Anomalies in 2022 and 2023", (None, None), ("2022-01-01", "2023-12-31")),
+    ],
+    ids=["one_year", "plan_dates_narrow", "two_years"],
+)
+def test_anomaly_calls_carry_the_period(question, dates, bounds) -> None:
+    """Fails if the anomaly calls ignore the question's years or the plan dates inside them."""
+    plan = make_plan(["anomaly"], start_date=dates[0], end_date=dates[1])
+    (call,) = decide(question, plan, ["AAPL"]).anomaly_calls
+    assert (call["start_date"], call["end_date"]) == bounds
+    assert call["fetch"] == YEAR_FETCH
+
+
+def test_dates_ignored_on_an_anomaly_only_question() -> None:
+    """Fails if plan dates outside the question's years are dropped silently on anomaly calls."""
+    plan = make_plan(["anomaly"], start_date="2021-01-01", end_date="2021-12-31")
+    got = decide("Anomalies in 2023", plan, ["AAPL"])
+    assert got.warnings == (messages.W_DATES_IGNORED,)
+    assert (got.anomaly_calls[0]["start_date"], got.anomaly_calls[0]["end_date"]) == (
+        "2023-01-01",
+        "2023-12-31",
+    )
+
+
+def test_no_dates_ignored_warning_for_anomaly_without_years() -> None:
+    """Fails if the warning is added when the question names no year, so no period applies."""
+    plan = make_plan(["anomaly"], start_date="2021-01-01", end_date="2021-12-31")
+    assert decide(NEUTRAL, plan, ["AAPL"]).warnings == ()
 
 
 REDFLAG_TEMPLATE = "What are the 5 biggest red flags in the payments of {}?"
@@ -507,7 +544,8 @@ def test_anomaly_question_ignores_plan_top_transactions(
     anomaly = {
         "ticker": ticker if with_ticker else None,
         "k": RED_FLAG_LIMIT,
-        "fetch": RED_FLAG_LIMIT,
+        "fetch": TIE_FETCH,
+        **NO_PERIOD,
     }
     assert decide(question, plan, tickers) == dec(routes=("anomaly",), anomaly=[anomaly])
 
@@ -525,7 +563,7 @@ def test_explicit_invoice_request_keeps_sql_and_anomaly() -> None:
     plan = make_plan(["anomaly"], sql_query="top_transactions", limit=RED_FLAG_LIMIT)
     question = "What are the red flags and the 5 largest invoices of Apple?"
     top5 = sql("top_transactions", ticker="AAPL", start_date=None, end_date=None, limit=5)
-    anomaly = {"ticker": "AAPL", "k": 5, "fetch": 5}
+    anomaly = {"ticker": "AAPL", "k": 5, "fetch": TIE_FETCH, **NO_PERIOD}
     expected = dec(routes=("sql", "anomaly"), sql_calls=[top5], anomaly=[anomaly])
     assert decide(question, plan, ["AAPL"]) == expected
 

@@ -40,6 +40,8 @@ KG_ONLY_QUESTIONS = [
     "Which companies share vendors with Apple?",
     "Do Apple and Tesla have common suppliers?",
     "Which companies use the same vendors as Apple?",
+    "Name a vendor that Apple Inc. buys from.",
+    "Which vendors does Tesla purchase from?",
 ]
 
 

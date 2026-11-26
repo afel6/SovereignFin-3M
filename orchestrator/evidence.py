@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -27,7 +28,20 @@ KG_ID_HEX_CHARS = 16
 KG_FIELD_SEPARATOR = "\x1f"
 ALL_YEARS = "across all years"
 _DATE_PARAMS = frozenset({"start_date", "end_date"})
+TOTAL_ROWS = "total_rows"
+SCORE_DECIMALS = 8
+WEEKEND_REASON = "Paid on a weekend"
+ABBREVIATIONS = {"avg": "average", "max": "maximum", "min": "minimum", "txn": "transaction"}
 _SCOPE_SUFFIXES = (":header", ":empty")
+
+
+@dataclass(frozen=True)
+class Ties:
+    """Hits sharing the top anomaly score: how many, the score, and whether the count is exact."""
+
+    count: int
+    score: float
+    exact: bool
 
 
 def is_scope_item(evidence_id: str) -> bool:
@@ -56,8 +70,16 @@ def fmt_amount(amount: float) -> str:
 
 
 def fmt_score(score: float) -> str:
-    """Render an anomaly score with three decimals."""
-    return f"{score:.3f}"
+    """Render an anomaly score with up to eight decimals, without trailing zeros.
+
+    Stored scores differ in the fifth to eighth decimal, so three decimals would print distinct
+    top scores alike (0.99975413 as "1.000").
+    """
+    return (
+        f"{score:.{SCORE_DECIMALS}f}".rstrip("0").rstrip(".")
+        if math.isfinite(score)
+        else str(score)
+    )
 
 
 def _finite_or_none(number: float) -> float | None:
@@ -119,11 +141,26 @@ def _scope_text(name: str, params: Mapping[str, object]) -> str:
     return f"invoices {params.get('start_date') or 'any'} to {params.get('end_date') or 'any'}"
 
 
+def without_total(rows: Sequence[Mapping[str, object]]) -> tuple[list[dict], int | None]:
+    """Return new rows without the total_rows column and the total the first row carries."""
+    total = rows[0].get(TOTAL_ROWS) if rows else None
+    return [{k: v for k, v in row.items() if k != TOTAL_ROWS} for row in rows], total  # type: ignore[return-value]
+
+
 def sql_header_text(
-    name: str, ticker: str | None, params: Mapping[str, object], n_rows: int
+    name: str,
+    ticker: str | None,
+    params: Mapping[str, object],
+    n_rows: int,
+    total_rows: int | None = None,
 ) -> str:
     """Describe a named query's scope so the answer can state what the rows cover."""
-    text = f"{name} for {ticker or 'all companies'}, {_scope_text(name, params)}: {n_rows} rows"
+    shown = (
+        f"showing {n_rows} of {total_rows}"
+        if total_rows is not None and total_rows > n_rows
+        else str(n_rows)
+    )
+    text = f"{name} for {ticker or 'all companies'}, {_scope_text(name, params)}: {shown} rows"
     if name == "late_payments":
         text += f"; late means paid more than {params.get('min_days_late')} days after the due date"
     elif name == "anomaly_summary":
@@ -153,20 +190,30 @@ def sql_row_id(name: str, ticker: str | None, row: Mapping[str, object]) -> str:
     raise ValueError(f"unknown query name: {name}")
 
 
+def _row_label(column: str) -> str:
+    return " ".join(ABBREVIATIONS.get(word, word) for word in column.split("_"))
+
+
+def _row_text(row: Mapping[str, object]) -> str:
+    text = "; ".join(f"{_row_label(col)} {fmt_value(v)}" for col, v in row.items())
+    return text[:1].upper() + text[1:]
+
+
 def sql_evidence(
     name: str,
     ticker: str | None,
     params: Mapping[str, object],
     rows: Sequence[Mapping[str, object]],
+    total_rows: int | None = None,
 ) -> list[Evidence]:
     """Make a header item plus one item per row (first rows only); an empty result gets one item."""
     scope = f"{name}:{ticker or 'all'}"
-    header = sql_header_text(name, ticker, params, len(rows))
+    header = sql_header_text(name, ticker, params, len(rows), total_rows)
     if not rows:
         return [Evidence(id=f"{scope}:empty", source="sql", ticker=ticker, text=header)]
     items = [Evidence(id=f"{scope}:header", source="sql", ticker=ticker, text=header)]
     for row in rows[:MAX_SQL_ROWS]:
-        text = "; ".join(f"{col}={fmt_value(v)}" for col, v in row.items())
+        text = _row_text(row)
         items.append(
             Evidence(
                 id=sql_row_id(name, ticker, row),
@@ -178,9 +225,15 @@ def sql_evidence(
     return items
 
 
+def _reason_text(hit: AnomalyHit, reason: str) -> str:
+    if reason == WEEKEND_REASON and hit.paid_on is not None:
+        return f"{reason} (paid on {hit.paid_on.isoformat()})"
+    return reason
+
+
 def anomaly_text(hit: AnomalyHit) -> str:
     """Describe one flagged transaction, saying the score is a rank and not a probability."""
-    reasons = "; ".join(hit.reasons) or "none listed"
+    reasons = "; ".join(_reason_text(hit, r) for r in hit.reasons) or "none listed"
     return (
         f"Transaction {hit.transaction_id} ({hit.ticker}, vendor {hit.vendor_name}, "
         f"invoice {hit.invoice_date.isoformat()}): amount {fmt_amount(hit.amount)}, "
@@ -189,22 +242,47 @@ def anomaly_text(hit: AnomalyHit) -> str:
     )
 
 
+def _period_part(period: tuple[str | None, str | None]) -> str:
+    start, end = period
+    if start is None and end is None:
+        return ""
+    return f" with invoices {start or 'any'} to {end or 'any'}"
+
+
+def _tie_item(
+    hits: Sequence[AnomalyHit],
+    ticker: str | None,
+    period: tuple[str | None, str | None],
+    ties: Ties,
+) -> Evidence:
+    text = (
+        f"{'' if ties.exact else 'At least '}{ties.count} transactions of "
+        f"{ticker or 'all companies'}{_period_part(period)} share the top anomaly score "
+        f"{fmt_score(ties.score)}"
+    )
+    if ties.count > len(hits):
+        text += f"; showing {len(hits)} by transaction id"
+    return Evidence(
+        id=f"anomaly:{ticker or 'all'}:header", source="anomaly", ticker=ticker, text=text + "."
+    )
+
+
 def anomaly_evidence(
-    hits: Sequence[AnomalyHit], ticker: str | None, years: Sequence[int]
+    hits: Sequence[AnomalyHit],
+    ticker: str | None,
+    period: tuple[str | None, str | None],
+    ties: Ties | None = None,
 ) -> list[Evidence]:
-    """Make one evidence item per top hit, or one item saying no scores are stored."""
+    """Make a tie line (when hits tie), one item per top hit, or one item saying none are stored."""
     if hits:
-        return [
+        items = [
             Evidence(id=h.transaction_id, source="anomaly", ticker=h.ticker, text=anomaly_text(h))
             for h in hits[:MAX_ANOMALY_ITEMS]
         ]
-    text = f"No stored anomaly scores for {ticker or 'all companies'}"
-    if years:
-        text += f" with invoices in {', '.join(str(y) for y in years)}"
+        return [_tie_item(hits, ticker, period, ties), *items] if ties else items
+    text = f"No stored anomaly scores for {ticker or 'all companies'}{_period_part(period)}."
     return [
-        Evidence(
-            id=f"anomaly:{ticker or 'all'}:empty", source="anomaly", ticker=ticker, text=text + "."
-        )
+        Evidence(id=f"anomaly:{ticker or 'all'}:empty", source="anomaly", ticker=ticker, text=text)
     ]
 
 

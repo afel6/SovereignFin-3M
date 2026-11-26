@@ -35,11 +35,14 @@ class SqlCall(TypedDict):
 
 
 class AnomalyCall(TypedDict):
-    """One top_anomalies run: `fetch` hits are read, at most `k` are kept."""
+    """One top_anomalies run: `fetch` hits are read first, hits dated within the period are kept
+    and at most `k` are shown; a period bound is None when the question names no year."""
 
     ticker: str | None
     k: int
     fetch: int
+    start_date: str | None
+    end_date: str | None
 
 
 class DraftDict(TypedDict):

@@ -20,6 +20,9 @@ DEFAULT_MIN_DAYS_LATE = 15
 ANOMALY_FLAG_SCORE = 0.5
 MAX_ANOMALY_K = 20
 YEAR_FILTER_FETCH = 2000
+ANOMALY_TIE_FETCH = 100  # first read with no period: enough to read past a top-score tie group
+MAX_ANOMALY_FETCH = 8000  # more scores than any one company holds
+ANOMALY_FETCH_GROWTH = 4
 CLARIFY_QUERIES = frozenset({"company_overview", "vendor_payments"})
 
 # Words that make a ranked transaction an anomaly ("the top suspicious transactions"): that
@@ -46,7 +49,8 @@ SQL_RULES: tuple[tuple[QueryName, re.Pattern[str]], ...] = (
 ANOMALY_RULE = re.compile(
     r"anomal\w*|suspicious|fraudulent (transactions?|invoices?|payments?)|outliers?|red flags?"
 )
-# Questions about how companies relate: sector, competitors, suppliers, shared vendors.
+# Questions about how companies relate: sector, competitors, suppliers, shared vendors, and
+# whom a company buys from.
 KG_RULE = re.compile(
     r"\b(sectors?|industry|industries|competitors?|rivals?)\b"
     r"|\b(suppliers?|vendors?)\s+(of|for|to|used\s+by)\b"
@@ -54,6 +58,7 @@ KG_RULE = re.compile(
     r"|\b(who|which\s+\w+)\s+suppl(y|ies)\b|\bsupplied\s+by\b"
     r"|\b(shared?|common|same)\s+(vendors?|suppliers?)\b"
     r"|\bshares?\s+(\w+\s+)?(vendors?|suppliers?)\b"
+    r"|\b(buys?|bought|purchases?|purchased)\s+from\b"
 )
 _YEAR_PATTERN = re.compile(
     rf"(?<!\d)(?<![{numbers.CURRENCY_SIGNS}])(?<![{numbers.CURRENCY_SIGNS}] )"
@@ -254,12 +259,18 @@ def _sql_calls(
 
 
 def _anomaly_calls(
-    tickers: Sequence[str], plan: Plan | None, years: tuple[int, ...]
+    tickers: Sequence[str],
+    plan: Plan | None,
+    years: tuple[int, ...],
+    dates: tuple[str | None, str | None],
 ) -> tuple[AnomalyCall, ...]:
     k = min(plan.limit if plan else DEFAULT_LIMIT, MAX_ANOMALY_K)
-    fetch = YEAR_FILTER_FETCH if years else k
+    fetch = YEAR_FILTER_FETCH if years else max(ANOMALY_TIE_FETCH, k + 1)
+    start, end = dates if years else (None, None)
     targets: Sequence[str | None] = tuple(tickers) or (None,)
-    return tuple({"ticker": t, "k": k, "fetch": fetch} for t in targets)
+    return tuple(
+        {"ticker": t, "k": k, "fetch": fetch, "start_date": start, "end_date": end} for t in targets
+    )
 
 
 def decide(question: str, plan: Plan | None, tickers: Sequence[str]) -> Decision:
@@ -280,8 +291,10 @@ def decide(question: str, plan: Plan | None, tickers: Sequence[str]) -> Decision
         return _exit("clarify", messages.CLARIFY, years, warnings)
     first, last, date_warnings = _date_bounds(plan, years)
     sql_calls = _sql_calls(query, tickers, (first, last), plan) if "sql" in routes and query else ()
-    anomaly_calls = _anomaly_calls(tickers, plan, years) if "anomaly" in routes else ()
-    if any("start_date" in call["params"] for call in sql_calls):
+    anomaly_calls = (
+        _anomaly_calls(tickers, plan, years, (first, last)) if "anomaly" in routes else ()
+    )
+    if anomaly_calls and years or any("start_date" in call["params"] for call in sql_calls):
         warnings += date_warnings
     ordered = tuple(r for r in ROUTE_ORDER if r in routes)
     return Decision(None, "", ordered, sql_calls, anomaly_calls, years, warnings)

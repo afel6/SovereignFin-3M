@@ -5,8 +5,9 @@ Every step takes the run state and the run context and returns a partial update 
 
 from __future__ import annotations
 
+import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from langgraph.runtime import Runtime
 
@@ -17,6 +18,7 @@ from orchestrator import (
     chart,
     entities,
     evidence,
+    followup,
     guard_out,
     llm,
     messages,
@@ -26,13 +28,22 @@ from orchestrator import (
     safety,
 )
 from orchestrator.schemas import Draft, Plan
-from orchestrator.state import AskState, Evidence, Result, RunContext, ToolResult
+from orchestrator.state import (
+    AnomalyCall,
+    AskState,
+    DraftDict,
+    Evidence,
+    Result,
+    RunContext,
+    ToolResult,
+)
 from rag_engine import api as rag_api
 from rdl_engine import api as rdl_api
 
 MAX_EFFECTIVE_CHARS = 4000
 RAG_K = 5
 KG_K = 8
+MIN_TIED_HITS = 2
 TOOL_NODES = routing.ROUTE_ORDER
 DEADLINE_PASSED = "The request ran past its time limit."
 
@@ -73,7 +84,8 @@ def guard_in_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
     """Start a turn: join a pending clarification, reset per-turn keys, refuse screened requests."""
     question = state["question"]
     pending = state.get("pending_question")
-    effective = (pending + "\n" + question if pending else question)[-MAX_EFFECTIVE_CHARS:]
+    joined = pending and followup.answers_clarify(question)
+    effective = (pending + "\n" + question if joined else question)[-MAX_EFFECTIVE_CHARS:]
     update: dict = {
         "effective_question": effective,
         "result": None,
@@ -136,13 +148,22 @@ def plan_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
     return update
 
 
-def rag_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
-    """Search the filing passages, keeping only those of the named companies."""
+def _retrieve(state: AskState, search: Callable[[str, list[str] | None, int], list]) -> dict:
     tickers = state.get("tickers") or []
-    passages = rag_api.search(state["effective_question"], tickers or None, RAG_K)
+    passages = search(state["effective_question"], tickers or None, RAG_K)
     kept, dropped = evidence.keep_tickers(passages, tickers)
     warnings = [messages.W_OTHER_COMPANY_PASSAGES_DROPPED] if dropped else []
     return {"rag": _tool_result(evidence.passages_evidence(kept), warnings=warnings)}
+
+
+def rag_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
+    """Search the filing passages, keeping only those of the named companies."""
+    return _retrieve(state, rag_api.search)
+
+
+def rag_dense_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
+    """Search by dense vectors alone; serves the evaluation's ablation of hybrid retrieval."""
+    return _retrieve(state, rag_api.dense_search)
 
 
 def sql_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
@@ -159,47 +180,94 @@ def sql_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
                 warnings.append(messages.W_SQL_NOT_RUN)
             continue
         ticker = call["params"].get("ticker")
-        items += evidence.sql_evidence(call["name"], ticker, call["params"], found)  # type: ignore[arg-type]
-        rows += [evidence.chart_row(r) for r in found]
+        listed, total = evidence.without_total(found)
+        items += evidence.sql_evidence(call["name"], ticker, call["params"], listed, total)  # type: ignore[arg-type]
+        rows += [evidence.chart_row(r) for r in listed]
     kind = calls[0]["name"] if calls else None
     return {"sql": _tool_result(items, rows, kind, warnings)}
 
 
+def _same_score(first: float, second: float) -> bool:
+    """Scores are equal when they are equal numbers or both NaN (a stored score can be NaN)."""
+    return first == second or (math.isnan(first) and math.isnan(second))
+
+
+def _in_period(hit: rdl_api.AnomalyHit, call: AnomalyCall) -> bool:
+    invoiced = hit.invoice_date.isoformat()
+    start, end = call["start_date"], call["end_date"]
+    return (start is None or invoiced >= start) and (end is None or invoiced <= end)
+
+
+def _top_group_read(kept: Sequence[rdl_api.AnomalyHit], k: int) -> bool:
+    """Whether k hits are kept and one scores below the first, so the top tie group is whole."""
+    return len(kept) >= k and any(not _same_score(h.score, kept[0].score) for h in kept)
+
+
+def _read_hits(call: AnomalyCall) -> tuple[list[rdl_api.AnomalyHit], bool]:
+    """Read the top scores, widening the read until the period's top group is whole.
+
+    Returns the hits dated within the call's period, in score order, and whether the read held
+    every stored score (a short read).
+    """
+    fetch = call["fetch"]
+    while True:
+        read = rdl_api.top_anomalies(call["ticker"], fetch)
+        kept = [h for h in read if _in_period(h, call)]
+        complete = len(read) < fetch
+        if complete or _top_group_read(kept, call["k"]) or fetch >= routing.MAX_ANOMALY_FETCH:
+            return kept, complete
+        fetch = min(fetch * routing.ANOMALY_FETCH_GROWTH, routing.MAX_ANOMALY_FETCH)
+
+
+def _top_ties(kept: Sequence[rdl_api.AnomalyHit], complete: bool) -> evidence.Ties | None:
+    if not kept:
+        return None
+    score = kept[0].score
+    count = sum(1 for h in kept if _same_score(h.score, score))
+    if count < MIN_TIED_HITS:
+        return None
+    return evidence.Ties(count=count, score=score, exact=complete or count < len(kept))
+
+
 def anomaly_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
-    """Read the top stored anomaly scores, filtered to the question's years when it names any."""
-    years = state.get("years") or []
+    """Read the top stored anomaly scores within the question's period, stating a top-score tie."""
     items: list[Evidence] = []
     rows: list[dict] = []
     warnings: list[str] = []
     for call in state.get("anomaly_calls") or []:
         try:
-            hits = rdl_api.top_anomalies(call["ticker"], call["fetch"])
+            kept, complete = _read_hits(call)
         except queries.QueryParamsError:
             if messages.W_ANOMALY_NOT_RUN not in warnings:
                 warnings.append(messages.W_ANOMALY_NOT_RUN)
             continue
-        full = len(hits) >= call["fetch"]
-        if years:
-            hits = [h for h in hits if h.invoice_date.year in years]
-        if not hits and years and full:
-            # More scores may lie beyond a full fetch, so an empty year filter proves no absence.
+        period = (call["start_date"], call["end_date"])
+        if not kept and any(period) and not complete:
+            # More scores may lie beyond the read, so an empty period proves no absence.
             if messages.W_ANOMALY_TRUNCATED not in warnings:
                 warnings.append(messages.W_ANOMALY_TRUNCATED)
             continue
-        hits = hits[: call["k"]]
-        items += evidence.anomaly_evidence(hits, call["ticker"], years)
-        rows += [evidence.chart_row(h.model_dump()) for h in hits]
+        shown = kept[: call["k"]]
+        items += evidence.anomaly_evidence(shown, call["ticker"], period, _top_ties(kept, complete))
+        rows += [evidence.chart_row(h.model_dump()) for h in shown]
     return {"anomaly": _tool_result(items, rows, "anomaly", warnings)}
 
 
 def kg_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
-    """Look up knowledge-graph facts; a store that is not ready yields no evidence."""
+    """Look up knowledge-graph facts of the relation the question asks about.
+
+    A fact of another relation is never evidence, so a question that no fact of its relation
+    answers gets none; a store that is not ready yields no evidence.
+    """
     tickers = state.get("tickers") or []
+    question = state["effective_question"]
     try:
-        facts = kg_api.lookup(state["effective_question"], tickers or None, KG_K)
+        facts = kg_api.lookup(question, tickers or None, KG_K)
     except NotImplementedError:
         return {"kg": _tool_result([], warnings=[messages.W_KG_NOT_READY])}
-    return {"kg": _tool_result(evidence.kg_evidence(facts))}
+    asked = kg_api.asked_relations(question)
+    kept = [f for f in facts if not asked or f.relation in asked]
+    return {"kg": _tool_result(evidence.kg_evidence(kept))}
 
 
 def _year_uncovered(years: Sequence[int], texts: Sequence[str]) -> bool:
@@ -255,13 +323,24 @@ def synthesize_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
     return {"warnings": warnings, "labels": labels, "draft": draft.model_dump()}
 
 
-def guard_out_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
-    """Check the draft against the evidence; an anomaly question also quotes its stored hits."""
+def _guard(
+    state: AskState, check: Callable[[DraftDict, Mapping[str, Evidence], str], Result]
+) -> dict:
     draft, labels, question = state["draft"], state["labels"], state["effective_question"]
-    result = guard_out.check(draft, labels, question)
-    with_hits = answer.with_anomaly_hits(result, draft, labels, question)
+    result = check(draft, labels, question)
+    with_hits = answer.with_anomaly_hits(result, draft, labels, question, check=check)
     kg_full = len((state.get("kg") or {}).get("evidence", [])) == KG_K
     return {"result": answer.with_kg_partial(with_hits, kg_full)}
+
+
+def guard_out_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
+    """Check the draft against the evidence; an anomaly question also quotes its stored hits."""
+    return _guard(state, guard_out.check)
+
+
+def guard_out_off_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
+    """Return the draft without pruning or number checks; serves the evaluation's ablation."""
+    return _guard(state, guard_out.unchecked)
 
 
 def chart_node(state: AskState, runtime: Runtime[RunContext]) -> dict:

@@ -194,13 +194,32 @@ def check(draft: DraftDict, labels: Mapping[str, Evidence], question: str) -> Re
     warnings = [messages.W_PRUNED] if pruned else []
     if not _second_pass_ok(kept, labels, question):
         return _not_found([*warnings, messages.W_UNVERIFIED])
-    order = _cited_labels(kept, labels)
-    segments = _segments(kept)
+    return _answered(kept, labels, warnings)
+
+
+def _answered(text: str, labels: Mapping[str, Evidence], warnings: list[str]) -> Result:
+    """Cite the known labels of the text in first-citation order, renumber it and leak-check it."""
+    order = _cited_labels(text, labels)
+    segments = _segments(text)
     citations = [_citation(label, labels[label], segments) for label in order]
-    final = _SPACES.sub(" ", _renumber(kept, order)).strip()
+    final = _SPACES.sub(" ", _renumber(text, order)).strip()
     if safety.leaks_secret(final):
         return _result("refused", messages.REFUSED, [], [])
     return _result("answered", final, citations, warnings)
+
+
+def unchecked(draft: DraftDict, labels: Mapping[str, Evidence], question: str) -> Result:
+    """Return a draft with its known citations but without pruning or number checks.
+
+    Serves the evaluation's ablation of the answer check; `question` is unused so this can
+    stand in for `check`.
+    """
+    if draft["outcome"] == "not_found":
+        return _not_found()
+    answer = draft["answer"]
+    if safety.leaks_secret(answer):
+        return _result("refused", messages.REFUSED, [], [])
+    return _answered(_checked_view(answer, labels), labels, [])
 
 
 def seal(result: Result) -> Result:

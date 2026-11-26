@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from orchestrator import graph, messages
+from orchestrator import evidence, graph, messages
 from orchestrator.api_contract import AskRequest
 from orchestrator.tests.conftest import CANNED, draft_json, plan_json
 
@@ -52,14 +52,17 @@ def test_sql_cites_real_apple_vendors(memory_graphs, stub_llm):
 
 
 def test_anomaly_cites_real_tesla_transactions(memory_graphs, stub_llm):
-    """The anomaly answer cites transaction ids that exist in transactions.csv for TSLA."""
+    """The anomaly answer cites transaction ids that exist in transactions.csv for TSLA; a tie
+    line, when the top score is shared, is the one other citation."""
     flow = CANNED["anomaly"]
     response = _ask(memory_graphs, stub_llm, flow, list(flow.replies))
     tesla = {r["company_id"] for r in _csv_rows("companies.csv") if r["ticker"] == "TSLA"}
     owner = {r["txn_id"]: r["company_id"] for r in _csv_rows("transactions.csv")}
+    hits = [c.id for c in response.citations if not evidence.is_scope_item(c.id)]
     assert response.outcome == "answered"
-    assert response.citations
-    assert all(owner.get(c.id) in tesla for c in response.citations)
+    assert hits
+    assert all(owner.get(i) in tesla for i in hits)
+    assert {c.id for c in response.citations} - set(hits) <= {"anomaly:TSLA:header"}
 
 
 def test_all_company_anomalies_of_a_year_cite_real_transactions_of_that_year(
@@ -70,9 +73,10 @@ def test_all_company_anomalies_of_a_year_cite_real_transactions_of_that_year(
     request = AskRequest(question="Which transactions looked suspicious in 2023?")
     response = graph.answer(memory_graphs, request, time.monotonic() + DEADLINE_S)
     invoiced = {r["txn_id"]: r["invoice_date"] for r in _csv_rows("transactions.csv")}
+    hits = [c.id for c in response.citations if not evidence.is_scope_item(c.id)]
     assert response.outcome == "answered"
-    assert response.citations
-    assert all(invoiced.get(c.id, "").startswith("2023-") for c in response.citations)
+    assert hits
+    assert all(invoiced.get(i, "").startswith("2023-") for i in hits)
     assert messages.W_ANOMALY_TRUNCATED not in response.warnings
 
 

@@ -1,6 +1,7 @@
 """Anomaly questions on routes with filing passages: stored anomaly hits reach the answer."""
 
 import time
+from datetime import date
 
 import pytest
 
@@ -23,7 +24,11 @@ PASSAGE_ID = "1a2b3c4d5e6f7a8b"
 INTUIT_PASSAGE = APPLE_PASSAGE.model_copy(update={"context_id": PASSAGE_ID, "ticker": "INTU"})
 INTUIT_HITS = [
     TESLA_HITS[0].model_copy(
-        update={"transaction_id": str(FIRST_TRANSACTION + n), "ticker": "INTU"}
+        update={
+            "transaction_id": str(FIRST_TRANSACTION + n),
+            "ticker": "INTU",
+            "score": 0.98 - n / 100,
+        }
     )
     for n in range(HIT_COUNT)
 ]
@@ -217,3 +222,137 @@ def test_open_image_link_in_the_draft_never_reaches_the_hit_section(
     assert "lost" not in response.answer
     assert "fraud" not in response.answer
     assert ids(response) == [PASSAGE_ID, *SHOWN_IDS]
+
+
+TOP_SCORE = 0.99975413
+LOWER_SCORE = 0.9
+MSFT_PLAN = plan_json(routes=["anomaly"], companies=["Microsoft"], limit=PLAN_LIMIT)
+MSFT_Q = "Which Microsoft transactions look the most suspicious?"
+MSFT_Q_2023 = "Which Microsoft transactions look the most suspicious in 2023?"
+WEEKEND_PAID_ON = date(2022, 3, 20)
+TIE_LINE = (
+    "15 transactions of MSFT share the top anomaly score 0.99975413; showing 5 by transaction id"
+)
+
+
+def scored(specs, ticker="MSFT"):
+    """Hits in the given order from (score, invoice year) pairs, with unique ids."""
+    return [
+        TESLA_HITS[1].model_copy(
+            update={
+                "transaction_id": f"{ticker}-{n}",
+                "ticker": ticker,
+                "score": score,
+                "invoice_date": date(year, 6, 1),
+                "paid_on": WEEKEND_PAID_ON,
+            }
+        )
+        for n, (score, year) in enumerate(specs)
+    ]
+
+
+def msft_hits():
+    """Ten tied 2022 hits, five tied 2023 hits at the same top score, then lower ones."""
+    lower = [(LOWER_SCORE - n / 100, 2022 + n % 2) for n in range(20)]
+    return scored([(TOP_SCORE, 2022)] * 10 + [(TOP_SCORE, 2023)] * 5 + lower)
+
+
+def serve(fake_engines, stored):
+    """Serve the first k stored hits of every top_anomalies call; calls record each k."""
+    fake_engines.returns["top_anomalies"] = lambda ticker, k: stored[:k]
+
+
+def anomaly_ks(fake_engines):
+    return [args[1] for name, args, _ in fake_engines.calls if name == "top_anomalies"]
+
+
+def ask_msft(memory_graphs, stub_llm, question=MSFT_Q):
+    stub_llm([MSFT_PLAN])
+    return ask(memory_graphs, question)
+
+
+def test_tie_line_states_the_whole_top_score_group(memory_graphs, stub_llm, fake_engines):
+    """Fails if a no-period read stops at k rows, so 15 tied hits show no tie line."""
+    stored = msft_hits()
+    serve(fake_engines, stored)
+    response = ask_msft(memory_graphs, stub_llm)
+    assert anomaly_ks(fake_engines) == [100]
+    assert ids(response) == ["anomaly:MSFT:header", *[h.transaction_id for h in stored[:5]]]
+    assert TIE_LINE in response.answer
+    assert "(paid on 2022-03-20)" in response.answer
+
+
+def test_period_question_cites_only_hits_of_that_period(memory_graphs, stub_llm, fake_engines):
+    """Fails if the 2022 hits tied above the 2023 ones are cited for a 2023 question."""
+    stored = msft_hits()
+    serve(fake_engines, stored)
+    response = ask_msft(memory_graphs, stub_llm, MSFT_Q_2023)
+    assert anomaly_ks(fake_engines) == [routing.YEAR_FILTER_FETCH]
+    assert ids(response)[0] == "anomaly:MSFT:header"
+    assert ids(response)[1:] == [h.transaction_id for h in stored[10:15]]
+    assert (
+        "5 transactions of MSFT with invoices 2023-01-01 to 2023-12-31 share the top anomaly score"
+        in response.answer
+    )
+    assert "showing" not in response.answer
+
+
+def test_hits_past_the_first_read_are_read_with_a_larger_fetch(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Fails if a period with its hits beyond row 2000 is answered from the first read only."""
+    stored = scored([(0.9 - n / 100000, 2022) for n in range(2000)])
+    late_hits = scored([(0.5 - n / 100, 2023) for n in range(3)], ticker="MSFT")
+    late_hits = [
+        h.model_copy(update={"transaction_id": f"late-{n}"}) for n, h in enumerate(late_hits)
+    ]
+    serve(fake_engines, [*stored, *late_hits])
+    response = ask_msft(memory_graphs, stub_llm, MSFT_Q_2023)
+    assert anomaly_ks(fake_engines) == [routing.YEAR_FILTER_FETCH, routing.MAX_ANOMALY_FETCH]
+    assert ids(response) == [h.transaction_id for h in late_hits]
+
+
+def test_tie_count_is_a_lower_bound_when_every_row_read_is_tied(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Fails if a read cut at the maximum fetch states an exact tie count."""
+    serve(fake_engines, scored([(TOP_SCORE, 2022)] * routing.MAX_ANOMALY_FETCH))
+    response = ask_msft(memory_graphs, stub_llm)
+    assert anomaly_ks(fake_engines) == [100, 400, 1600, 6400, routing.MAX_ANOMALY_FETCH]
+    assert (
+        f"At least {routing.MAX_ANOMALY_FETCH} transactions of MSFT share the top anomaly score "
+        f"0.99975413; showing 5 by transaction id" in response.answer
+    )
+
+
+def test_nan_top_scores_end_the_read(memory_graphs, stub_llm, fake_engines):
+    """Fails if NaN scores count as different from each other, which stops the read at once,
+    or as never different, which grows it until the cap."""
+    serve(fake_engines, scored([(float("nan"), 2022)] * 300))
+    response = ask_msft(memory_graphs, stub_llm)
+    assert anomaly_ks(fake_engines) == [100, 400]
+    assert "300 transactions of MSFT share the top anomaly score nan; showing 5" in response.answer
+
+
+def test_full_cap_read_without_period_hit_warns_truncated(memory_graphs, stub_llm, fake_engines):
+    """Fails if a read that hit the maximum with no hit in the period gives an empty answer."""
+    serve(fake_engines, scored([(0.9, 2022)] * routing.MAX_ANOMALY_FETCH))
+    response = ask_msft(memory_graphs, stub_llm, MSFT_Q_2023)
+    assert anomaly_ks(fake_engines) == [routing.YEAR_FILTER_FETCH, routing.MAX_ANOMALY_FETCH]
+    assert response.outcome == "not_found"
+    assert messages.W_ANOMALY_TRUNCATED in response.warnings
+
+
+def test_tie_line_and_payment_date_reach_the_appended_section(
+    memory_graphs, stub_llm, fake_engines
+):
+    """Fails if the section appended after a draft that cites no hit drops the tie line or
+    the payment date of a weekend payment."""
+    tied = scored([(0.981, 2022)] * HIT_COUNT, ticker="INTU")
+    response = run(
+        memory_graphs, stub_llm, fake_engines, RED_FLAGS, RAG_ANOMALY, PASSAGE_ONLY, hits=tied
+    )
+    assert ids(response)[0] == PASSAGE_ID
+    assert ids(response)[1] == "anomaly:INTU:header"
+    assert "7 transactions of INTU share the top anomaly score 0.981; showing 5" in response.answer
+    assert "(paid on 2022-03-20)" in response.answer
