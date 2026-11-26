@@ -76,6 +76,11 @@ def question_problem(question: str) -> str | None:
     return None
 
 
+def _url(base: str, path: str) -> str:
+    """The request address: the base without its trailing slashes, then the path."""
+    return base.rstrip("/") + path
+
+
 async def _send(
     client: httpx.AsyncClient, method: str, url: str, limit: float, **kwargs: Any
 ) -> httpx.Response | Failure:
@@ -122,7 +127,7 @@ async def ask(
     """Ask one question; the question is sent exactly as typed."""
     body = {"question": question, "mode": mode, "thread_id": thread_id}
     limit = ASK_TIMEOUT_S
-    result = await _send(client, "POST", f"{base}{ASK_PATH}", limit, json=body)
+    result = await _send(client, "POST", _url(base, ASK_PATH), limit, json=body)
     if isinstance(result, Failure):
         return result
     if result.status_code == HTTP_OK:
@@ -139,7 +144,7 @@ async def ask(
 async def health(client: httpx.AsyncClient, base: str) -> HealthResponse | Failure:
     """Fetch the service status."""
     limit = HEALTH_TIMEOUT_S
-    result = await _send(client, "GET", f"{base}{HEALTH_PATH}", limit)
+    result = await _send(client, "GET", _url(base, HEALTH_PATH), limit)
     if isinstance(result, Failure):
         return result
     if result.status_code != HTTP_OK:

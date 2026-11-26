@@ -26,6 +26,7 @@ from frontend.fallback.tests.conftest import (
 from orchestrator.api_contract import MAX_CHART_ROWS
 
 PLAIN_TEXT_PROBE = "[click](javascript:alert(1)) <img src=x onerror=alert(1)> **bold**"
+LINE_BREAK_ANSWER = "a\n\nHeading\nb"
 SAFE_TYPES = {"text", "dataframe", "vega_lite_chart"}
 EXAMPLE_ZERO = "What were Apple's total net sales in 2023?"
 
@@ -300,6 +301,14 @@ def test_server_text_is_shown_character_for_character_as_plain_text(
     assert probe in list(frame.columns)
     assert probe in cells(app)
     assert_no_unsafe_nodes(app)
+
+
+def test_answer_line_breaks_are_kept(app: AppTest, fake_api: FakeApi):
+    """Catches collapsing or trimming the line breaks of an answer."""
+    fake_api.ask = respond(body=ask_reply(answer=LINE_BREAK_ANSWER))
+    started(app)
+    asked(app)
+    assert LINE_BREAK_ANSWER in texts(app)
 
 
 def test_error_detail_from_the_server_is_plain_text(app: AppTest, fake_api: FakeApi):

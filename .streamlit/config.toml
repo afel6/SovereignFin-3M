@@ -1,0 +1,10 @@
+# Dashboard settings, read by Streamlit when it is started from the repository root.
+[server]
+# Listen on this machine only.
+address = "127.0.0.1"
+# Never open a browser or ask for an email address.
+headless = true
+
+[browser]
+# Send no usage statistics.
+gatherUsageStats = false

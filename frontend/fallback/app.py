@@ -1,6 +1,8 @@
 """Fallback dashboard for SovereignFin-3M.
 
-Run it with: uv run streamlit run frontend/fallback/app.py
+Run it from the repository root with: uv run streamlit run frontend/fallback/app.py
+Started there, Streamlit reads .streamlit/config.toml: it listens on 127.0.0.1 only, runs
+headless and sends no usage statistics.
 """
 
 import asyncio

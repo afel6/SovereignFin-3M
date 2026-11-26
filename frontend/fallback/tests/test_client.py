@@ -174,6 +174,19 @@ def test_ask_url_is_base_plus_path(base: str) -> None:
     assert str(capture_ask(base=base).url) == base + "/ask"
 
 
+SLASH_BASES = [
+    ("http://127.0.0.1:8000/", "http://127.0.0.1:8000"),
+    ("http://127.0.0.1:8000//", "http://127.0.0.1:8000"),
+    ("http://127.0.0.1:9000/api/", "http://127.0.0.1:9000/api"),
+]
+
+
+@pytest.mark.parametrize(("base", "root"), SLASH_BASES)
+def test_ask_url_ignores_trailing_slashes_on_the_base(base: str, root: str) -> None:
+    """Catches building //ask from a base address with trailing slashes."""
+    assert str(capture_ask(base=base).url) == root + "/ask"
+
+
 def test_ask_carries_read_and_connect_timeouts() -> None:
     """Catches a missing per-request timeout or a shared connect timeout."""
     timeout = capture_ask().extensions["timeout"]
@@ -202,12 +215,18 @@ def server_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport, base_url="http://test")
 
 
-def ask_server(question: str, mode: Any = "cloud") -> Any:
+def ask_server(question: str, mode: Any = "cloud", base: str = "http://test") -> Any:
     async def go() -> Any:
         async with server_client() as http:
-            return await client.ask(http, "http://test", question, mode, None)
+            return await client.ask(http, base, question, mode, None)
 
     return asyncio.run(go())
+
+
+def test_server_answers_when_the_base_address_ends_with_a_slash() -> None:
+    """Catches sending //ask when the base address has a trailing slash."""
+    result = ask_server("What was revenue in 2023?", base="http://test/")
+    assert isinstance(result, AskResponse)
 
 
 def test_server_answers_a_revenue_question_with_sources() -> None:
@@ -263,7 +282,10 @@ def test_health_transport_error_gives_friendly_line(error: Exception, line: str)
     assert run_health(raising(error)) == client.Failure(line)
 
 
-@pytest.mark.parametrize("base", ["http://[::1", "ftp://host", "host-without-scheme"])
+@pytest.mark.parametrize(
+    "base",
+    ["http://[::1", "ftp://host", "host-without-scheme", "http://", "/"],
+)
 def test_unusable_base_gives_bad_address(base: str) -> None:
     """Catches letting InvalidURL or UnsupportedProtocol escape.
 
@@ -397,6 +419,14 @@ def test_health_request_is_a_get_on_the_health_path() -> None:
     assert request.method == "GET"
     assert str(request.url) == "http://127.0.0.1:9000/api/health"
     assert request.extensions["timeout"]["read"] == client.HEALTH_TIMEOUT_S
+
+
+@pytest.mark.parametrize(("base", "root"), SLASH_BASES)
+def test_health_url_ignores_trailing_slashes_on_the_base(base: str, root: str) -> None:
+    """Catches building //health from a base address with trailing slashes."""
+    api = FakeApi()
+    run_health(api.handle, base=base)
+    assert str(api.requests[0].url) == root + "/health"
 
 
 def test_health_unparsable_is_unreadable() -> None:
