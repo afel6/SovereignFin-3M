@@ -8,5 +8,8 @@ Recall@k is the share of the relevant passages in the first k results and MRR@10
 
 | Setting | Queries | Recall@1 | Recall@5 | Recall@10 | MRR@10 |
 |---|---|---|---|---|---|
-| ticker filter on | 1423 | 0.765 | 0.927 | 0.962 | 0.839 |
-| ticker filter off (mentions_company rows) | 425 | 0.696 | 0.875 | 0.922 | 0.777 |
+| dataset ticker (oracle filter, upper bound) | 1423 | 0.763 | 0.926 | 0.957 | 0.837 |
+| ticker filter on (mentions_company rows) | 425 | 0.720 | 0.922 | 0.962 | 0.809 |
+| ticker filter off (mentions_company rows) | 425 | 0.689 | 0.875 | 0.922 | 0.772 |
+
+The first row uses the dataset's ticker for every question, which the system cannot know for questions that do not name the company, so it is an upper bound. The second and third rows compare the ticker filter on and off on the same questions.
