@@ -20,6 +20,7 @@ class AnomalyHit(BaseModel):
     score: float
     reasons: list[str]
     model_version: str
+    paid_on: datetime.date | None = None
 
 
 class TrainReport(BaseModel):
@@ -49,6 +50,7 @@ def top_anomalies(ticker: str | None = None, k: int = 10) -> list[AnomalyHit]:
             score=float(row["score"]),
             reasons=row["reasons"],
             model_version=row["model_version"],
+            paid_on=row.get("paid_on"),
         )
         for row in store.read_top(ticker, k)
     ]

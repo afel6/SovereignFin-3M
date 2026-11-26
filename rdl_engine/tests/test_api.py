@@ -24,12 +24,19 @@ HIT = {
     "score": 0.9,
     "reasons": ["late"],
     "model_version": "v1",
+    "paid_on": "2023-02-01",
 }
 
 
 def test_anomaly_hit_fields_exact():
     """Fails if a field is renamed, added, dropped or reordered."""
     assert list(api.AnomalyHit.model_fields) == list(HIT)
+
+
+def test_anomaly_hit_without_paid_on_has_none():
+    """Fails if paid_on is required, or an unpaid invoice gets a date."""
+    hit = api.AnomalyHit(**{k: v for k, v in HIT.items() if k != "paid_on"})
+    assert hit.paid_on is None
 
 
 def test_anomaly_hit_date_parsed():
@@ -156,6 +163,20 @@ def test_top_anomalies_maps_row_to_hit(monkeypatch):
     assert type(hit.transaction_id) is str
     assert type(hit.amount) is float
     assert type(hit.score) is float
+
+
+@pytest.mark.parametrize(
+    ("paid_on", "expected"),
+    [(datetime.date(2023, 2, 1), datetime.date(2023, 2, 1)), (None, None)],
+    ids=["paid", "unpaid"],
+)
+def test_top_anomalies_maps_paid_on(monkeypatch, paid_on, expected):
+    """Fails if paid_on is dropped, or an unpaid row (None) breaks or gets another date."""
+    monkeypatch.setattr(
+        "rdl_engine.store.read_top", lambda ticker, k: [{**ROW, "paid_on": paid_on}]
+    )
+    (hit,) = api.top_anomalies("ABC", 1)
+    assert hit.paid_on == expected
 
 
 def test_api_import_does_not_load_ml_libraries():

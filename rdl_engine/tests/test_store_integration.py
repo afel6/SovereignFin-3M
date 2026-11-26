@@ -118,6 +118,24 @@ def test_top_anomalies_orders_by_score_with_joined_fields(built, reader_url):
         assert hit.model_version == MODEL_A
 
 
+def test_hits_carry_the_payment_date_the_transactions_table_holds(built, reader_url):
+    """Fails if a hit drops paid_on or takes it from another column or row."""
+    ids = sorted(set(built["ids"].values()))
+    assert _write(built, ids, [i / (len(ids) + 1) for i in range(1, len(ids) + 1)]) == len(ids)
+    with psycopg.connect(built["owner"]) as conn:
+        held = dict(
+            conn.execute(
+                "SELECT txn_id, paid_on FROM transactions WHERE txn_id = ANY(%(ids)s)",
+                {"ids": ids},
+            ).fetchall()
+        )
+    hits = api.top_anomalies(None, len(ids))
+    assert {int(h.transaction_id) for h in hits} == set(ids)
+    assert any(h.paid_on is not None for h in hits)
+    for hit in hits:
+        assert hit.paid_on == held[int(hit.transaction_id)]
+
+
 def test_top_anomalies_filters_by_ticker(built, reader_url):
     """Fails if the ticker filter is ignored or matches another company."""
     low, high, mid = _trio(built)

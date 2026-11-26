@@ -46,7 +46,7 @@ WITH latest AS (
     LIMIT 1
 )
 SELECT a.txn_id, c.ticker, t.vendor_id, v.vendor_name, t.amount, t.invoice_date,
-       a.score, a.reasons, a.model_version
+       t.paid_on, a.score, a.reasons, a.model_version
 FROM anomaly_scores a
 JOIN latest l ON l.model_version = a.model_version
 JOIN transactions t ON t.txn_id = a.txn_id
