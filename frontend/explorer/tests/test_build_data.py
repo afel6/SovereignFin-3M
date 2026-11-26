@@ -82,6 +82,27 @@ def _damage_questions(root: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _damage_gold_number(root: Path) -> None:
+    path = root / build_data.QUESTIONS
+    rows = read_csv(root, build_data.QUESTIONS)
+    rows[0]["gold_number"] = "abc"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _damage_kg_gold_not_json(root: Path) -> None:
+    (root / build_data.KG_GOLD).write_text("not json", encoding="utf-8")
+
+
+def _damage_kg_gold_no_sha(root: Path) -> None:
+    path = root / build_data.KG_GOLD
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    del obj["sha256"]
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
 def _damage_sample(root: Path) -> None:
     path = next((root / build_data.SAMPLES).glob("*.json"))
     sample = json.loads(path.read_text(encoding="utf-8"))
@@ -95,6 +116,9 @@ def _damage_sample(root: Path) -> None:
         (_damage_outcomes, build_data.OUTCOMES),
         (_damage_questions, build_data.QUESTIONS),
         (_damage_sample, build_data.SAMPLES),
+        (_damage_gold_number, build_data.QUESTIONS),
+        (_damage_kg_gold_not_json, build_data.KG_GOLD),
+        (_damage_kg_gold_no_sha, build_data.KG_GOLD),
     ],
 )
 def test_damaged_input_is_one_friendly_line(
@@ -157,11 +181,13 @@ def test_sizes_equal_their_sources(page_data: dict[str, Any]) -> None:
 
 
 def test_recorded_commit_and_dates(page_data: dict[str, Any]) -> None:
-    # catches a commit taken from the wrong claim or dates not sorted/distinct
+    # catches a wrong commit, unsorted dates or a kg_gold block not taken from the file
     commit = next(c.expected for c in verify.CLAIMS if c.name == "core.code_version")
     runs = read_csv(build_data.ROOT, build_data.RUNS)
     dates = sorted({r["started_at"][:10] for r in runs})
-    assert page_data["recorded"] == {"commit": commit, "dates": dates}
+    gold = json.loads((build_data.ROOT / build_data.KG_GOLD).read_text(encoding="utf-8"))
+    kg_gold = {"source": gold["source"], "sha256": gold["sha256"]}
+    assert page_data["recorded"] == {"commit": commit, "dates": dates, "kg_gold": kg_gold}
 
 
 def test_benchmark_items_mirror_questions_and_runs(root: Path) -> None:
@@ -298,3 +324,96 @@ def test_hostile_text_cannot_break_out_of_the_script(root: Path, run_main: RunMa
     assert ">" not in line
     items = _items(read_data(text), "reply")
     assert any(i["answers"][0]["answer"] == hostile for i in items)
+
+
+RESULTS = "evaluation/core/results.csv"
+
+
+def _results_verdicts() -> dict[tuple[str, str], tuple[bool | None, bool]]:
+    flags = {"true": True, "false": False, "": None}
+    rows = read_csv(build_data.ROOT, RESULTS)
+    return {
+        (r["id"], r["arm"]): (flags[r["numeric_match"]], r["citation_correct"] == "true")
+        for r in rows
+    }
+
+
+def test_benchmark_verdicts_equal_scorer_results(page_data: dict[str, Any]) -> None:
+    # catches no outcome check, a citation check gated on outcome, or a first-row-wins pick
+    got = [
+        ((i["id"], a["arm"]), (a["numeric_match"], a["citation_correct"]))
+        for i in _items(page_data, "benchmark")
+        for a in i["answers"]
+    ]
+    assert dict(got) == _results_verdicts()
+    assert len(got) == len(read_csv(build_data.ROOT, RESULTS))
+
+
+def test_reply_and_kg_answers_have_no_verdicts(page_data: dict[str, Any]) -> None:
+    # catches verdicts computed for answers that have no gold number or gold ids
+    answers = [a for o in ("reply", "kg_live") for i in _items(page_data, o) for a in i["answers"]]
+    assert answers
+    assert all(a["numeric_match"] is None and a["citation_correct"] is None for a in answers)
+
+
+def test_numeric_match_needs_answered_outcome(
+    root: Path, run_main: RunMain, page_data: dict[str, Any]
+) -> None:
+    # catches a numeric match that ignores the outcome of the run
+    hit = next(
+        (i["id"], a["arm"])
+        for i in _items(page_data, "benchmark")
+        for a in i["answers"]
+        if a["numeric_match"] is True and a["citation_correct"] is True
+    )
+    rows = [r for r in read_csv(root, build_data.RUNS) if (r["id"], r["arm"]) == hit]
+    with (root / build_data.RUNS).open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[-1]), lineterminator="\n")
+        writer.writerow({**rows[-1], "outcome": "not_found"})
+    assert run_main()[0] == 0
+    items = {i["id"]: i for i in _items(read_data(_page(root)), "benchmark")}
+    ans = next(a for a in items[hit[0]]["answers"] if a["arm"] == hit[1])
+    assert (ans["numeric_match"], ans["citation_correct"]) == (False, True)
+
+
+def _kg_gold_file(root: Path) -> dict[str, Any]:
+    return json.loads((root / build_data.KG_GOLD).read_text(encoding="utf-8"))
+
+
+def test_gold_values_come_from_the_snapshot(page_data: dict[str, Any]) -> None:
+    # catches gold values on the wrong items, reordered, or a source/hash not from the file
+    file = _kg_gold_file(build_data.ROOT)
+    for item in page_data["items"]:
+        want = file["gold"][item["id"]] if item["origin"] == "kg_live" else []
+        assert item["gold_values"] == want
+    assert page_data["recorded"]["kg_gold"] == {"source": file["source"], "sha256": file["sha256"]}
+
+
+def test_snapshot_reproduces_stored_hit_flags() -> None:
+    # catches a snapshot whose gold values do not give the recorded answer_hit of the live rows
+    gold = _kg_gold_file(build_data.ROOT)["gold"]
+    rows = [r for r in _jsonl(build_data.ROOT, build_data.OUTCOMES) if r["level"] == "live"]
+    assert len(rows) == 40
+    for row in rows:
+        found = row["outcome"] == "answered" and any(
+            g.casefold() in row["answer"].casefold() for g in gold[row["question_id"]] if g
+        )
+        assert found == row["answer_hit"], (row["question_id"], row["arm"])
+
+
+def test_live_question_without_gold_names_first_sorted_id(root: Path, run_main: RunMain) -> None:
+    # catches a missing gold entry that is skipped, or the first missing id taken in file order
+    rows = _jsonl(root, build_data.OUTCOMES)
+    live = sorted({r["question_id"] for r in rows if r["level"] == "live"})
+    file = _kg_gold_file(root)
+    for qid in (live[7], live[3]):
+        del file["gold"][qid]
+    (root / build_data.KG_GOLD).write_text(json.dumps(file), encoding="utf-8")
+    before = _page(root)
+    code, out, err = run_main()
+    assert (code, out) == (1, "")
+    assert err == (
+        f"build_data: {build_data.KG_GOLD} has no gold values for {live[3]}; "
+        "rerun: uv run python -m frontend.explorer.kg_gold\n"
+    )
+    assert _page(root) == before

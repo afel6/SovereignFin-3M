@@ -1,18 +1,17 @@
 """Build the data blob of the answer explorer page.
 
 Reads the committed benchmark and knowledge-graph rows, the recorded replies, the
-headline claims of verify.py, and the README limits and data sizes, and writes one JSON
-object into the data block of frontend/explorer/index.html. The same inputs give the
-same bytes.
+headline claims of verify.py, the knowledge-graph gold snapshot kg_gold.json, and the
+README limits and data sizes, and writes one JSON object, with per-answer numeric-match and
+citation-correct verdicts for the benchmark answers, into the data block of
+frontend/explorer/index.html. The same inputs give the same bytes.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 import csv
 import importlib.util
-import itertools
 import json
 import os
 import re
@@ -23,6 +22,10 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from frontend.explorer import items  # noqa: E402
 
 QUESTIONS = "evaluation/core/questions.csv"
 RUNS = "evaluation/core/runs.csv"
@@ -35,12 +38,13 @@ CONTRACTS = "docs/contracts.md"
 RDL_RESULTS = "evaluation/rdl/results.md"
 KG_RESULTS = "evaluation/kg/results.md"
 SAMPLES = "frontend/explorer/samples"
+KG_GOLD = "frontend/explorer/kg_gold.json"
 PAGE = "frontend/explorer/index.html"
 
 # fmt: off
 INPUTS: tuple[str, ...] = (
     QUESTIONS, RUNS, OUTCOMES, KG_QUESTIONS, TICKERS, VERIFY, README, CONTRACTS, RDL_RESULTS,
-    KG_RESULTS, SAMPLES, PAGE,
+    KG_RESULTS, SAMPLES, KG_GOLD, PAGE,
 )
 READ_ERRORS = (
     OSError, UnicodeDecodeError, ValueError, KeyError, IndexError, TypeError, AttributeError,
@@ -56,15 +60,12 @@ BLOB_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"))
 VERIFY_MODULE = "_explorer_verify"
 CODE_VERSION_CLAIM = "core.code_version"
 OTHER_GROUP = "Other"
-LIST_SEPARATOR = ";"
 DATE_LENGTH = 10
 BYTES_PER_KB = 1024
 LIMITS_HEADING = "### Known limitations"
 BULLET_PREFIX = "- "
 TITLE_PATTERN = re.compile(r"\*\*(.+?)\*\*")
 
-TENK = "tenk"
-KIND_ORDER = {TENK: 0, "sql": 1, "anomaly": 2}
 # fmt: off
 QUESTION_FIELDS = ("id", "kind", "question", "ticker", "gold_answer", "gold_number", "gold_ids")
 RUN_FIELDS = (
@@ -77,10 +78,6 @@ OUTCOME_FIELDS = (
 )
 TICKER_FIELDS = ("ticker", "company_name")
 # fmt: on
-UNKNOWN_KIND_RANK = len(KIND_ORDER)
-BENCH_ARMS = ("system", "baseline")
-KG_ARMS = ("kg_on", "kg_off")
-LEVEL_LIVE = "live"
 LEVEL_RETRIEVAL = "retrieval"
 
 G_PROV = "Provenance"
@@ -132,12 +129,12 @@ class BuildError(Exception):
     """A build failure whose message is one friendly line."""
 
 
-def _read(root: Path, rel: str, parse: Callable[[Path], Any]) -> Any:
+def read_input(root: Path, rel: str, parse: Callable[[Path], Any]) -> Any:
     """Parse one input file or folder, turning every failure into a BuildError."""
     path = root / rel
     if not path.exists():
         raise BuildError(f"missing input {rel}")
-    return _derived(rel, lambda: parse(path))
+    return derived(rel, lambda: parse(path))
 
 
 def _text(path: Path) -> str:
@@ -162,10 +159,10 @@ def _csv_fields(names: tuple[str, ...]) -> Callable[[Path], list[dict[str, str]]
 
 
 def _jsonl_fields(path: Path) -> list[dict[str, Any]]:
-    return [{k: row[k] for k in OUTCOME_FIELDS} for row in _jsonl_rows(path)]
+    return [{k: row[k] for k in OUTCOME_FIELDS} for row in jsonl_rows(path)]
 
 
-def _derived(rel: str, make: Callable[[], Any]) -> Any:
+def derived(rel: str, make: Callable[[], Any]) -> Any:
     """Run a step that reads values from the input rel; a bad value there is a BuildError."""
     try:
         return make()
@@ -173,20 +170,13 @@ def _derived(rel: str, make: Callable[[], Any]) -> Any:
         raise BuildError(f"cannot read {rel}") from None
 
 
-def _jsonl_rows(path: Path) -> list[dict[str, Any]]:
+def jsonl_rows(path: Path) -> list[dict[str, Any]]:
     lines = _text(path).splitlines()
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def _split(value: str) -> list[str]:
-    return [part for part in value.split(LIST_SEPARATOR) if part]
-
-
-def _none_if_empty(value: str) -> str | None:
-    return value if value != "" else None
-
-
-def _load_claims(path: Path) -> list[Any]:
+def _load_verify(path: Path) -> tuple[list[Any], Callable[[str, float], bool]]:
+    """The claims list and the numeric-match rule of verify.py."""
     spec = importlib.util.spec_from_file_location(VERIFY_MODULE, path)
     if spec is None or spec.loader is None:
         raise ImportError(str(path))
@@ -194,13 +184,29 @@ def _load_claims(path: Path) -> list[Any]:
     sys.modules[VERIFY_MODULE] = module
     try:
         spec.loader.exec_module(module)
-        return list(module.CLAIMS)
+        return list(module.CLAIMS), module.numeric_match
     finally:
         sys.modules.pop(VERIFY_MODULE, None)
 
 
+def _kg_gold(path: Path) -> dict[str, Any]:
+    data = json.loads(_text(path))
+    gold = {qid: list(values) for qid, values in data["gold"].items()}
+    return {"gold": gold, "sha256": data["sha256"], "source": data["source"]}
+
+
+def _check_gold(outcomes: list[dict[str, Any]], gold: dict[str, list[str]]) -> None:
+    live = {r["question_id"] for r in outcomes if r["level"] == items.LEVEL_LIVE}
+    for qid in sorted(live):
+        if qid not in gold:
+            raise BuildError(
+                f"{KG_GOLD} has no gold values for {qid}; "
+                "rerun: uv run python -m frontend.explorer.kg_gold"
+            )
+
+
 def _claims_block(claims: list[Any], questions: list[dict[str, str]]) -> list[dict[str, Any]]:
-    tenk = [q for q in questions if q["kind"] == TENK]
+    tenk = [q for q in questions if q["kind"] == items.TENK]
     counts = {"tenk": len(tenk), "numeric": sum(1 for q in tenk if q["gold_number"])}
     out = []
     for c in claims:
@@ -209,162 +215,6 @@ def _claims_block(claims: list[Any], questions: list[dict[str, str]]) -> list[di
         out.append({"name": c.name, "value": c.expected, "source": c.source, "group": group,
                     "label": label})  # fmt: skip
     return out
-
-
-def _reply_kind(route: list[str]) -> str:
-    for kind in ("kg", "anomaly", "sql"):
-        if kind in route:
-            return kind
-    return "tenk"
-
-
-def _item(item_id: str, kind: str, origin: str, question: str, ticker: str | None,
-          answers: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:  # fmt: skip
-    """One recorded question; extra sets relation, gold_*, recorded_at or commit."""
-    base = {"relation": None, "gold_answer": None, "gold_number": None, "gold_ids": [],
-            "recorded_at": None, "commit": None}  # fmt: skip
-    if not extra.keys() <= base.keys():
-        raise TypeError(sorted(extra.keys() - base.keys()))
-    return {"id": item_id, "kind": kind, "origin": origin, "question": question,
-            "ticker": ticker, **base, **extra, "answers": answers}  # fmt: skip
-
-
-def _reply_item(path: Path) -> dict[str, Any]:
-    sample = json.loads(_text(path))
-    body = json.loads(sample["body"])
-    cites = body["citations"]
-    route = body["route"]
-    answer = {
-        "arm": "system",
-        "outcome": body["outcome"],
-        "error": None,
-        "answer": body["answer"],
-        "route": route,
-        "warnings": body["warnings"],
-        "latency_ms": str(body["latency_ms"]),
-        "citations": [
-            {"id": c["id"], "text": c["text"], "source": c["source"], "ticker": c["ticker"]}
-            for c in cites
-        ],
-        "chart": body["chart"],
-        "gold_hit": None,
-    }
-    tickers = [c["ticker"] for c in cites if c["ticker"] is not None]
-    return _item(
-        f"reply-{path.stem}",
-        _reply_kind(route),
-        "reply",
-        sample["q"],
-        tickers[0] if tickers else None,
-        [answer],
-        recorded_at=sample["recorded_at"],
-        commit=sample["commit"],
-    )
-
-
-def _reply_items(path: Path) -> list[dict[str, Any]]:
-    return [_reply_item(p) for p in sorted(path.glob("*.json"), key=lambda p: p.name)]
-
-
-def _bench_answer(row: dict[str, str]) -> dict[str, Any]:
-    return {
-        "arm": row["arm"],
-        "outcome": row["outcome"],
-        "error": _none_if_empty(row["error"]),
-        "answer": row["answer"],
-        "route": _split(row["route"]),
-        "warnings": _split(row["warnings"]),
-        "latency_ms": _none_if_empty(row["latency_ms"]),
-        "citations": [
-            {"id": i, "text": None, "source": None, "ticker": None}
-            for i in _split(row["cited_ids"])
-        ],
-        "chart": None,
-        "gold_hit": None,
-    }
-
-
-def _bench_items(questions: list[dict[str, str]], runs: list[dict[str, str]]) -> list[dict]:
-    last = {(r["id"], r["arm"]): r for r in runs}
-    ordered = sorted(
-        questions,
-        key=lambda q: (
-            KIND_ORDER.get(q["kind"], UNKNOWN_KIND_RANK),
-            q["kind"],
-            q["ticker"],
-            q["id"],
-        ),
-    )
-    return [
-        _item(
-            q["id"],
-            q["kind"],
-            "benchmark",
-            q["question"],
-            _none_if_empty(q["ticker"]),
-            [_bench_answer(last[(q["id"], a)]) for a in BENCH_ARMS if (q["id"], a) in last],
-            gold_answer=_none_if_empty(q["gold_answer"]),
-            gold_number=_none_if_empty(q["gold_number"]),
-            gold_ids=_split(q["gold_ids"]),
-        )
-        for q in ordered
-    ]
-
-
-def _templates(path: Path) -> dict[str, tuple[str, ...]]:
-    for node in ast.parse(_text(path)).body:
-        if isinstance(node, ast.Assign):
-            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            names = [node.target.id]
-        else:
-            continue
-        if "TEMPLATES" in names and node.value is not None:
-            return ast.literal_eval(node.value)
-    raise ValueError("no TEMPLATES")
-
-
-def _kg_answer(row: dict[str, Any]) -> dict[str, Any]:
-    pairs = itertools.zip_longest(row["citations"], row["citation_texts"])
-    return {
-        "arm": row["arm"],
-        "outcome": row["outcome"],
-        "error": row["error"],
-        "answer": row["answer"],
-        "route": row["route"],
-        "warnings": None,
-        "latency_ms": None,
-        "citations": [{"id": i, "text": t, "source": None, "ticker": None} for i, t in pairs],
-        "chart": None,
-        "gold_hit": row["answer_hit"],
-    }
-
-
-def _kg_items(
-    outcomes: list[dict[str, Any]], templates: dict[str, tuple[str, ...]], tickers: list[dict]
-) -> list[dict[str, Any]]:
-    names: dict[str, str] = {}
-    for row in tickers:
-        names.setdefault(row["ticker"], row["company_name"])
-    live = [r for r in outcomes if r["level"] == LEVEL_LIVE]
-    last = {(r["question_id"], r["arm"]): r for r in live}
-    items = []
-    for qid in sorted({r["question_id"] for r in live}):
-        relation, rest = qid.split(":", 1)
-        key, index = rest.rsplit(":", 1)
-        question = templates[relation][int(index)].format(name=names.get(key, key))
-        items.append(
-            _item(
-                qid,
-                "kg",
-                "kg_live",
-                question,
-                key if key in names else None,
-                [_kg_answer(last[(qid, a)]) for a in KG_ARMS if (qid, a) in last],
-                relation=relation,
-            )
-        )
-    return items
 
 
 def _pattern_size(pattern: str) -> Callable[[Path], str]:
@@ -387,7 +237,7 @@ def _distinct_tickers(path: Path) -> str:
 
 def _level_count(level: str) -> Callable[[Path], str]:
     def extract(path: Path) -> str:
-        rows = _jsonl_rows(path)
+        rows = jsonl_rows(path)
         return str(len({r["question_id"] for r in rows if r["level"] == level}))
 
     return extract
@@ -402,7 +252,7 @@ SIZES: tuple[tuple[str, str, Callable[[Path], str]], ...] = (
     ("Benchmark questions", QUESTIONS, _count_rows),
     ("Benchmark asks recorded (both arms)", RUNS, _count_rows),
     ("Knowledge-graph questions (retrieval level)", OUTCOMES, _level_count(LEVEL_RETRIEVAL)),
-    ("Knowledge-graph questions asked live", OUTCOMES, _level_count(LEVEL_LIVE)),
+    ("Knowledge-graph questions asked live", OUTCOMES, _level_count(items.LEVEL_LIVE)),
 )
 # fmt: on
 
@@ -433,29 +283,36 @@ def _limit(bullet: str) -> dict[str, str]:
 
 def build(root: Path) -> dict[str, Any]:
     """Collect the recorded replies, benchmark rows, claims, sizes and limits."""
-    questions = _read(root, QUESTIONS, _csv_fields(QUESTION_FIELDS))
-    runs = _read(root, RUNS, _csv_fields(RUN_FIELDS))
-    outcomes = _read(root, OUTCOMES, _jsonl_fields)
-    templates = _read(root, KG_QUESTIONS, _templates)
-    tickers = _read(root, TICKERS, _csv_fields(TICKER_FIELDS))
-    claims = _claims_block(_read(root, VERIFY, _load_claims), questions)
+    questions = read_input(root, QUESTIONS, _csv_fields(QUESTION_FIELDS))
+    runs = read_input(root, RUNS, _csv_fields(RUN_FIELDS))
+    outcomes = read_input(root, OUTCOMES, _jsonl_fields)
+    templates = read_input(root, KG_QUESTIONS, items.templates)
+    tickers = read_input(root, TICKERS, _csv_fields(TICKER_FIELDS))
+    kg_gold = read_input(root, KG_GOLD, _kg_gold)
+    derived(OUTCOMES, lambda: _check_gold(outcomes, kg_gold["gold"]))
+    claim_list, numeric_match = read_input(root, VERIFY, _load_verify)
+    claims = _claims_block(claim_list, questions)
     commit = next((c["value"] for c in claims if c["name"] == CODE_VERSION_CLAIM), None)
-    items = (
-        _read(root, SAMPLES, _reply_items)
-        + _bench_items(questions, runs)
-        + _derived(OUTCOMES, lambda: _kg_items(outcomes, templates, tickers))
+    page_items = (
+        read_input(root, SAMPLES, items.reply_items)
+        + derived(QUESTIONS, lambda: items.bench_items(questions, runs, numeric_match))
+        + derived(OUTCOMES, lambda: items.kg_items(outcomes, templates, tickers, kg_gold["gold"]))
     )
     sizes = [
-        {"label": label, "value": _read(root, rel, extract), "source": rel}
+        {"label": label, "value": read_input(root, rel, extract), "source": rel}
         for label, rel, extract in SIZES
     ]
     dates = sorted({r["started_at"][:DATE_LENGTH] for r in runs})
     return {
-        "recorded": {"commit": commit, "dates": dates},
-        "items": items,
+        "recorded": {
+            "commit": commit,
+            "dates": dates,
+            "kg_gold": {"source": kg_gold["source"], "sha256": kg_gold["sha256"]},
+        },
+        "items": page_items,
         "claims": claims,
         "sizes": sizes,
-        "limits": _read(root, README, _limits),
+        "limits": read_input(root, README, _limits),
     }
 
 
@@ -479,12 +336,12 @@ def render(page_text: str, data: dict[str, Any]) -> str:
     return f"{page_text[:head_end]}\n{script}\n{page_text[tail_start:]}"
 
 
-def _write(page: Path, text: str) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=page.parent, suffix=".tmp")
+def write_text(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-        os.replace(tmp_name, page)
+        os.replace(tmp_name, path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
@@ -496,8 +353,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     parser.parse_args(argv)
     try:
         data = build(root)
-        text = render(_read(root, PAGE, _text), data)
-        _write(root / PAGE, text)
+        text = render(read_input(root, PAGE, _text), data)
+        write_text(root / PAGE, text)
     except BuildError as err:
         print(f"build_data: {err}", file=sys.stderr)
         return 1

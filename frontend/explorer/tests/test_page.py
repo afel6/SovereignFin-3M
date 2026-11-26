@@ -45,6 +45,17 @@ def test_page_is_a_fragment(page_text: str) -> None:
     assert '<meta name="claude:viewport-fit-sides" content="cover">' in page_text
 
 
+def test_page_declares_utf8_early_and_language(page_text: str) -> None:
+    # catches a charset declared late or after the style block, and a wrapper without a language
+    meta = '<meta charset="utf-8">'
+    lines = page_text.split("\n")
+    assert lines[0] == "<title>SovereignFin-3M recorded answers</title>"
+    assert lines[1] == meta
+    assert page_text.encode("utf-8").index(meta.encode()) + len(meta) <= 1024
+    assert page_text.index(meta) < page_text.index("<style>")
+    assert '<div class="page" lang="en">' in page_text
+
+
 def test_page_theme_blocks(page_text: str) -> None:
     # catches missing light/dark theme blocks
     assert re.search(r"^:root \{", page_text, re.MULTILINE)
@@ -73,10 +84,10 @@ def test_markers_once(page_text: str) -> None:
 
 
 STR_OR_NONE = ("ticker", "relation", "gold_answer", "gold_number", "recorded_at", "commit")
-ITEM_KEYS = {"id", "kind", "origin", "question", "gold_ids", "answers", *STR_OR_NONE}
+ITEM_KEYS = {"id", "kind", "origin", "question", "gold_ids", "answers", "gold_values", *STR_OR_NONE}
 ANSWER_KEYS = {
     "arm", "outcome", "error", "answer", "route", "warnings", "latency_ms", "citations",
-    "chart", "gold_hit",
+    "chart", "gold_hit", "numeric_match", "citation_correct",
 }  # fmt: skip
 CITATION_KEYS = {"id", "text", "source", "ticker"}
 CHART_KEYS = {"chart_type", "title", "x_field", "y_fields", "data"}
@@ -107,6 +118,7 @@ def test_items_shape(page_data: dict[str, Any]) -> None:
         assert item["origin"] in {"benchmark", "kg_live", "reply"}
         assert all(_opt_str(item[k]) for k in STR_OR_NONE)
         assert _list_of(item["gold_ids"], str)
+        assert _list_of(item["gold_values"], str)
         assert isinstance(item["answers"], list)
 
 
@@ -120,6 +132,8 @@ def _check_answer(ans: dict[str, Any]) -> None:
     assert _list_of(ans["route"], str)
     assert ans["warnings"] is None or _list_of(ans["warnings"], str)
     assert ans["gold_hit"] is None or isinstance(ans["gold_hit"], bool)
+    assert ans["numeric_match"] is None or isinstance(ans["numeric_match"], bool)
+    assert ans["citation_correct"] is None or isinstance(ans["citation_correct"], bool)
     for cite in ans["citations"]:
         assert set(cite) == CITATION_KEYS
     chart = ans["chart"]
