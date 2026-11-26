@@ -3,7 +3,7 @@
 import streamlit as st
 
 from frontend.fallback.charts import build_chart, table_frame
-from frontend.fallback.client import Failure
+from frontend.fallback.client import Failure, ServerKind
 from frontend.fallback.conversation import Turn
 from orchestrator.api_contract import AskResponse, ChartSpec, HealthResponse
 
@@ -22,6 +22,10 @@ SOURCE_LABELS = {
 MODE_LABELS = {"cloud": "Cloud model", "local": "Local model"}
 MS_PER_SECOND = 1000
 NO_TICKER = "—"
+WARNING_TEXTS = {
+    "PRUNED": "sentences the evidence did not support were removed",
+    "UNVERIFIED": "the check could not tie the answer to its evidence",
+}
 
 
 def _render_chart(chart: ChartSpec) -> None:
@@ -52,7 +56,10 @@ def _render_reply(reply: AskResponse) -> None:
     st.badge(label, icon=icon, color=color)
     st.text(reply.answer)
     for warning in reply.warnings:
-        st.text(f"Warning: {warning}")
+        if warning in WARNING_TEXTS:
+            st.text(f"Warning: {WARNING_TEXTS[warning]} ({warning}).")
+        else:
+            st.text(f"Warning: {warning}")
     if reply.chart is not None:
         _render_chart(reply.chart)
     if reply.citations:
@@ -75,7 +82,7 @@ def render_turn(turn: Turn) -> None:
             st.badge("Waiting for the answer", icon=":material/hourglass_top:", color="gray")
 
 
-def render_health(result: HealthResponse | Failure) -> None:
+def render_health(result: HealthResponse | Failure, server: ServerKind) -> None:
     """Show the service status."""
     if isinstance(result, Failure):
         st.badge("Status unknown", icon=":material/help:", color="gray")
@@ -87,3 +94,9 @@ def render_health(result: HealthResponse | Failure) -> None:
         st.badge("Status: degraded", icon=":material/warning:", color="orange")
     for name, state in result.components:
         st.text(f"{name}: {state}")
+    if server == "mock":
+        st.badge("Mock server: canned answers", icon=":material/science:", color="orange")
+    elif server == "live":
+        st.text("Server: SovereignFin-3M API")
+    else:
+        st.text("Server type not identified")

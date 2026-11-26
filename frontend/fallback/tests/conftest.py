@@ -24,6 +24,8 @@ LOCAL_NOT_CONFIGURED = "Local mode is not configured on this machine."
 # The API's thread_id rule (docs/contracts.md, ask-request), for a sent id that is not empty.
 THREAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
+MOCK_TITLE = "SovereignFin-3M mock API"
+LIVE_TITLE = "SovereignFin-3M API"
 HEALTH_OK = {"status": "ok", "components": {"llm": "up", "qdrant": "up", "postgres": "up"}}
 
 
@@ -88,12 +90,13 @@ def raising(error: Exception) -> Handler:
 
 
 class FakeApi:
-    """Answers POST /ask and GET /health from replaceable handlers and records every request."""
+    """Answers /ask, /health and /openapi.json from replaceable handlers; records every request."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.ask: Handler = respond(body=ask_reply())
         self.health: Handler = respond(body=HEALTH_OK)
+        self.openapi: Handler = respond(body={"info": {"title": LIVE_TITLE}})
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -102,6 +105,8 @@ class FakeApi:
             return self.ask(request)
         if request.method == "GET" and path.endswith("/health"):
             return self.health(request)
+        if request.method == "GET" and path.endswith("/openapi.json"):
+            return self.openapi(request)
         raise AssertionError(f"unexpected request {request.method} {request.url}")
 
     def client(self) -> httpx.AsyncClient:
@@ -112,6 +117,9 @@ class FakeApi:
 
     def health_calls(self) -> int:
         return sum(1 for r in self.requests if r.url.path == "/health")
+
+    def openapi_calls(self) -> int:
+        return sum(1 for r in self.requests if r.url.path == "/openapi.json")
 
 
 @pytest.fixture

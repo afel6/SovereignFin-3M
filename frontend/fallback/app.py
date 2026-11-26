@@ -21,7 +21,7 @@ from orchestrator.api_contract import AskResponse, HealthResponse, Mode  # noqa:
 
 PAGE_TITLE = "SovereignFin-3M"
 MODE_CHOICES: dict[str, Mode] = {"Cloud": "cloud", "Local": "local"}
-MODE_CAPTIONS = ["Hosted model API", "Ollama on this machine"]
+MODE_CAPTIONS = ["Hosted model API", "Ollama, not configured on this machine"]
 EXAMPLES = (
     "What were Apple's total net sales in 2023?",
     "Which vendors did Apple pay late in 2023?",
@@ -72,9 +72,11 @@ def _submit() -> None:
     talk.ask(question, partial(_answer, question, mode, client.api_base()))
 
 
-async def _fetch_health() -> HealthResponse | client.Failure:
+async def _fetch_status() -> tuple[HealthResponse | client.Failure, client.ServerKind]:
+    """The service status and the kind of server that answers, from one client."""
+    base = client.api_base()
     async with client.make_client() as http:
-        return await client.health(http, client.api_base())
+        return await client.health(http, base), await client.server_kind(http, base)
 
 
 async def _fetch_answer(
@@ -91,11 +93,20 @@ def _answer(question: str, mode: Mode, base: str, thread_id: str) -> AskResponse
 
 def _sidebar() -> None:
     with st.sidebar:
-        st.radio("Language model", list(MODE_CHOICES), captions=MODE_CAPTIONS, key="mode", index=0)
+        # /health reports no local model, so Local stays off.
+        st.radio(
+            "Language model",
+            list(MODE_CHOICES),
+            captions=MODE_CAPTIONS,
+            key="mode",
+            index=0,
+            disabled=True,
+        )
         st.subheader("Service status")
         if st.session_state["health"] is None:
-            st.session_state["health"] = asyncio.run(_fetch_health())
-        views.render_health(st.session_state["health"])
+            st.session_state["health"] = asyncio.run(_fetch_status())
+        health, server = st.session_state["health"]
+        views.render_health(health, server)
         st.button("Refresh status", key="refresh_health", on_click=_refresh_health)
         st.button("New conversation", key="new_conversation", on_click=_new_conversation)
 

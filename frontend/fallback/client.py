@@ -5,7 +5,7 @@ import os
 import re
 from dataclasses import dataclass
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pydantic
@@ -19,6 +19,9 @@ HEALTH_TIMEOUT_S = 15.0
 CONNECT_TIMEOUT_S = 5.0
 ASK_PATH = "/ask"
 HEALTH_PATH = "/health"
+OPENAPI_PATH = "/openapi.json"
+MOCK_API_TITLE = "SovereignFin-3M mock API"
+LIVE_API_TITLE = "SovereignFin-3M API"
 RETRY_AFTER_HEADER = "Retry-After"
 RETRY_AFTER_PATTERN = re.compile(r"[0-9]+")
 
@@ -46,6 +49,9 @@ _FIXED_STATUS_LINES = {
     HTTP_UNPROCESSABLE: INVALID,
     HTTP_INTERNAL_ERROR: INTERNAL,
 }
+
+
+ServerKind = Literal["mock", "live", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -153,3 +159,23 @@ async def health(client: httpx.AsyncClient, base: str) -> HealthResponse | Failu
         return HealthResponse.model_validate_json(result.content)
     except pydantic.ValidationError:
         return Failure(UNREADABLE)
+
+
+def _title_kind(title: object) -> ServerKind:
+    if title == MOCK_API_TITLE:
+        return "mock"
+    if title == LIVE_API_TITLE:
+        return "live"
+    return "unknown"
+
+
+async def server_kind(client: httpx.AsyncClient, base: str) -> ServerKind:
+    """Tell the mock server from the live one by its API title; never raises."""
+    result = await _send(client, "GET", _url(base, OPENAPI_PATH), HEALTH_TIMEOUT_S)
+    if isinstance(result, Failure) or result.status_code != HTTP_OK:
+        return "unknown"
+    try:
+        title = result.json()["info"]["title"]
+    except (ValueError, KeyError, TypeError):
+        return "unknown"
+    return _title_kind(title)

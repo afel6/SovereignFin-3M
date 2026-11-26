@@ -13,3 +13,10 @@ def test_streamlit_config_binds_locally_headless_without_usage_stats() -> None:
     assert config["server"]["address"] == "127.0.0.1"
     assert config["server"]["headless"] is True
     assert config["browser"]["gatherUsageStats"] is False
+
+
+def test_streamlit_config_hides_developer_toolbar_options() -> None:
+    """Catches a missing [client] toolbarMode, which leaves the Deploy button visible."""
+    path = REPO_ROOT / ".streamlit" / "config.toml"
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert config["client"]["toolbarMode"] == "viewer"

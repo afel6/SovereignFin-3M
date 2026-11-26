@@ -171,6 +171,20 @@ def test_two_citations_list_numbered_sources_in_expander(app: AppTest, fake_api:
     assert "Sources (2)" in [e.label for e in app.expander]
 
 
+def test_known_warning_codes_get_plain_words_and_others_stay_as_is(app: AppTest, fake_api: FakeApi):
+    """Catches a page that shows bare codes, drops the code, or rewrites an unlisted warning."""
+    codes = ["PRUNED", "UNVERIFIED", "ROUTING_FALLBACK"]
+    fake_api.ask = respond(body=ask_reply(warnings=codes))
+    started(app)
+    asked(app)
+    shown = [t for t in texts(app) if t.startswith("Warning")]
+    assert shown == [
+        "Warning: sentences the evidence did not support were removed (PRUNED).",
+        "Warning: the check could not tie the answer to its evidence (UNVERIFIED).",
+        "Warning: ROUTING_FALLBACK",
+    ]
+
+
 def test_warning_and_meta_caption_are_shown(app: AppTest, fake_api: FakeApi):
     """Catches a page that drops warnings or formats the latency and model label wrongly."""
     fake_api.ask = respond(body=ask_reply(warnings=["ROUTING_FALLBACK"]))
@@ -332,17 +346,24 @@ def test_mode_choice_defaults_to_cloud_and_is_sent(app: AppTest, fake_api: FakeA
     assert radio.value == "Cloud"
     asked(app)
     assert fake_api.ask_bodies()[0]["mode"] == "cloud"
-    app.radio(key="mode").set_value("Local")
-    asked(app)
-    assert fake_api.ask_bodies()[1]["mode"] == "local"
 
 
-def test_local_mode_not_configured_shows_the_server_line(app: AppTest, fake_api: FakeApi):
+def test_mode_radio_is_disabled_with_the_two_captions(app: AppTest):
+    """Catches a Local choice offered as working or captions that hide that Ollama is not set up."""
+    started(app)
+    radio = app.radio(key="mode")
+    assert radio.disabled
+    assert list(radio.proto.captions) == [
+        "Hosted model API",
+        "Ollama, not configured on this machine",
+    ]
+
+
+def test_server_line_for_local_not_configured_is_shown(app: AppTest, fake_api: FakeApi):
     """Catches a page that replaces the server's own 503 line with a generic one."""
     line = LOCAL_NOT_CONFIGURED
     fake_api.ask = respond(503, {"detail": line})
     started(app)
-    app.radio(key="mode").set_value("Local")
     asked(app)
     assert line in texts(app)
     assert has_badge(app, "Not answered")
@@ -466,7 +487,7 @@ def test_widget_event_while_a_question_is_in_flight_keeps_one_request_and_its_mo
     started(app)
     asked(app)
     assert has_badge(app, "Waiting for the answer")
-    app.radio(key="mode").set_value("Local")
+    app.button(key="refresh_health").click()
     app.run()
     assert not app.exception
     monkeypatch.setattr(conversation, "ANSWER_WAIT_S", 60)

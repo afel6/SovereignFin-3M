@@ -8,3 +8,7 @@ headless = true
 [browser]
 # Send no usage statistics.
 gatherUsageStats = false
+
+[client]
+# Hide the Deploy button and the other developer options.
+toolbarMode = "viewer"
