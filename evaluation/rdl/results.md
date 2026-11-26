@@ -107,16 +107,18 @@ Base rate of each target (positives / rows of that target on test): all 0.015, a
 
 ## Comparisons
 
-Differences use the same bootstrap resamples for both models.
+Differences use the same bootstrap resamples for both models. The interval resamples the test rows with the fitted models held fixed, so it does not cover seed-to-seed variance: Seeds agree says whether every seed of one model scores on the same side of every seed of the other (a deterministic model counts as one seed), and where it says no the reading is not settled.
 
-| Comparison | Difference | 95% interval | Reading |
-|---|---|---|---|
-| B1 GBDT minus B0w weighted rules | 0.103 | [0.074, 0.134] | above zero |
-| B2b GNN rule-blind minus B1b GBDT rule-blind | -0.106 | [-0.138, -0.074] | below zero |
-| B2r GNN raw fields minus B1r GBDT raw fields | -0.115 | [-0.147, -0.082] | below zero |
-| B2p GNN raw + pair history minus B1r GBDT raw fields | 0.126 | [0.087, 0.164] | above zero |
-| B2p GNN raw + pair history minus B2r GNN raw fields | 0.241 | [0.208, 0.270] | above zero |
-| B2v GNN raw + vendor links minus B2r GNN raw fields | -0.013 | [-0.024, -0.003] | below zero |
+The comparison B2p GNN raw + pair history minus B1r GBDT raw fields was chosen after the other results were known; the other comparisons were set in advance. The dropped rule-blind features follow the rule definitions in Features and the injection rules; one earlier candidate set, which kept vendor_age_days, had been scored on the test window.
+
+| Comparison | Difference | 95% interval | Reading | Seeds agree |
+|---|---|---|---|---|
+| B1 GBDT minus B0w weighted rules | 0.103 | [0.074, 0.134] | above zero | yes |
+| B2b GNN rule-blind minus B1b GBDT rule-blind | -0.106 | [-0.138, -0.074] | below zero | yes |
+| B2r GNN raw fields minus B1r GBDT raw fields | -0.115 | [-0.147, -0.082] | below zero | no |
+| B2p GNN raw + pair history minus B1r GBDT raw fields | 0.126 | [0.087, 0.164] | above zero | yes |
+| B2p GNN raw + pair history minus B2r GNN raw fields | 0.241 | [0.208, 0.270] | above zero | yes |
+| B2v GNN raw + vendor links minus B2r GNN raw fields | -0.013 | [-0.024, -0.003] | below zero | no |
 
 ## What the arms show
 

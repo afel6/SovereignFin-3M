@@ -22,6 +22,7 @@ class Comparison:
     low: float
     high: float
     verdict: str
+    seeds_agree: bool
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,13 @@ def _target_rows(test: Split, target: str) -> tuple[np.ndarray, np.ndarray]:
     return rows, column[rows]
 
 
+def _seeds_agree(y: np.ndarray, base: list[np.ndarray], other: list[np.ndarray]) -> bool:
+    """True when every seed of `other` is on the same side of every seed of `base`."""
+    base_aps = [metrics.average_precision(y, a) for a in base]
+    gaps = [metrics.average_precision(y, a) - b for a in other for b in base_aps]
+    return all(g > 0 for g in gaps) or all(g < 0 for g in gaps)
+
+
 def _comparisons(
     comparisons: Sequence[tuple[str, str]],
     labels: list[str],
@@ -53,9 +61,9 @@ def _comparisons(
         diff = metrics.mean_ap(y, scores[other]) - metrics.mean_ap(y, scores[base])
         interval = metrics.percentile_interval(values, diff)
         boot = metrics.Bootstrap(diff, interval.low, interval.high)
-        out.append(
-            Comparison(base, other, diff, interval.low, interval.high, metrics.verdict(boot))
-        )
+        agree = _seeds_agree(y, scores[base], scores[other])
+        verdict = metrics.verdict(boot)
+        out.append(Comparison(base, other, diff, interval.low, interval.high, verdict, agree))
     return tuple(out)
 
 

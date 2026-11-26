@@ -256,6 +256,18 @@ def test_comparison_is_other_minus_base(target_split):
     assert up.low <= up.high
 
 
+def test_seeds_agree_only_when_every_seed_pair_has_the_same_sign(target_split):
+    """Fails if one seed that ties or beats the other model still counts as agreement."""
+    scores = oracle_and_flat(target_split)
+    scores["mixed"] = scores["best"] + scores["flat"]
+    up, down, split = compute(
+        target_split, scores, (("flat", "best"), ("best", "flat"), ("mixed", "best"))
+    ).comparisons
+    assert (up.seeds_agree, down.seeds_agree) == (True, True)
+    assert split.seeds_agree is False
+    assert split.diff > 0
+
+
 def test_results_comparisons_are_the_listed_pairs_with_other_minus_base(results):
     """Fails if a pair is missing or reordered, or a difference is not the mean AP gap."""
     found = tuple((c.base, c.other) for c in results.intervals.comparisons)
@@ -333,6 +345,8 @@ def test_comparisons_section_has_a_row_per_pair(results):
     """Fails if a comparison row is missing."""
     rows = table_cells(section(report.render(results), SECTIONS[3]))[1:]
     assert [r[0] for r in rows] == [f"{o} minus {b}" for b, o in SPEC_COMPARISONS]
+    agree = ["yes" if c.seeds_agree else "no" for c in results.intervals.comparisons]
+    assert [r[-1] for r in rows] == agree
 
 
 def test_leak_check_says_it_does_not_cover_rule_restating_features(results):

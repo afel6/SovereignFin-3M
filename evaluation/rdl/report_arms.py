@@ -134,15 +134,26 @@ def _comparisons(r: EvalResults) -> list[str]:
             num(c.diff),
             f"[{num(c.low)}, {num(c.high)}]",
             c.verdict,
+            "yes" if c.seeds_agree else "no",
         ]
         for c in r.intervals.comparisons
     ]
+    header = ["Comparison", "Difference", f"{CI_LEVEL:.0%} interval", "Reading", "Seeds agree"]
     return [
         "## Comparisons",
         "",
-        "Differences use the same bootstrap resamples for both models.",
+        "Differences use the same bootstrap resamples for both models. The interval resamples "
+        "the test rows with the fitted models held fixed, so it does not cover seed-to-seed "
+        "variance: Seeds agree says whether every seed of one model scores on the same side of "
+        "every seed of the other (a deterministic model counts as one seed), and where it says "
+        "no the reading is not settled.",
         "",
-        *table(["Comparison", "Difference", f"{CI_LEVEL:.0%} interval", "Reading"], rows),
+        f"The comparison {B2P} minus {B1R} was chosen after the other results were known; the "
+        "other comparisons were set in advance. The dropped rule-blind features follow the rule "
+        "definitions in Features and the injection rules; one earlier candidate set, which kept "
+        "vendor_age_days, had been scored on the test window.",
+        "",
+        *table(header, rows),
         "",
     ]
 
