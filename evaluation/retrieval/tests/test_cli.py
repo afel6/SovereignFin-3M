@@ -7,7 +7,6 @@ import pandas
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from evaluation.retrieval.rows import RankRow, relevant_ranks, write_rows
 
 from data_pipeline.contract.reference import CLEANED_SCHEMA
 from evaluation.retrieval.__main__ import (
@@ -16,6 +15,7 @@ from evaluation.retrieval.__main__ import (
     REPORT_UNWRITABLE,
     main,
 )
+from evaluation.retrieval.rows import RankRow, relevant_ranks, write_rows
 from rag_engine import api, store
 
 HEADER = "| Setting | Queries | Recall@1 | Recall@5 | Recall@10 | MRR@10 |"
@@ -424,7 +424,7 @@ def test_rows_with_no_hit_have_empty_ranks_and_repeats_count_once(tmp_path, fake
 
 
 def mean_cells(lines, mode):
-    """Recall@1, 5, 10 and MRR@10 as the spec's S1.5 gives them, from rows of one mode."""
+    """Recall@1, 5, 10 and MRR@10 as the rows file defines them, from rows of one mode."""
     parsed = [line.split(",") for line in lines if line.split(",")[2] == mode]
     sums = [0.0, 0.0, 0.0, 0.0]
     for _, _, _, relevant, ranks in parsed:

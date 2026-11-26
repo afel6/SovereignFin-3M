@@ -20,8 +20,6 @@ B0_COLUMN = "b0_rules"
 class TestRows:
     """Test-window targets in split order with the score each model column gave them."""
 
-    __test__ = False  # not a pytest class
-
     transaction_ids: tuple[int, ...]
     labels: tuple[int, ...]
     scores: dict[str, tuple[float, ...]]

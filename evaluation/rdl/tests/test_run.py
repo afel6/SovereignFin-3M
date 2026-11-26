@@ -325,7 +325,7 @@ def test_results_test_rows_follow_the_target_split_targets(results, target_split
     assert sum(rows.labels) == POSITIVES_PER_WINDOW
 
 
-def test_results_test_rows_columns_are_in_the_spec_order(results):
+def test_results_test_rows_columns_are_b0_then_b1_then_b2_seeds(results):
     """Catches a wrong column name, seed order (seeds are 0, 1) or model order."""
     columns = ("b0_rules", "b1_gbdt_seed0", "b1_gbdt_seed1", "b2_gnn_seed0", "b2_gnn_seed1")
     assert tuple(results.test_rows.scores) == columns

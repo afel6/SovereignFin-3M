@@ -201,6 +201,20 @@ def _production(
     return name, {B1: gbdt.val_ap, B2: gnn.val_ap}
 
 
+def _test_rows(
+    test: Split, b0: list[Run], b1: list[Run], b2: list[Run], seeds: tuple[int, ...]
+) -> TestRows:
+    """The test-window targets with the score every run gave them, in the split's order."""
+    return build_test_rows(
+        test.snapshot.transactions["txn_id"].to_numpy()[test.target_pos],
+        test.y,
+        [r.test_scores for r in b0],
+        [r.test_scores for r in b1],
+        [r.test_scores for r in b2],
+        seeds,
+    )
+
+
 def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> EvalResults:
     start = time.perf_counter()
     tables, labels = load_tables(data_dir), load_labels(data_dir)
@@ -231,9 +245,7 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
         base_rate=float(test.y.mean()),
         ceiling=metrics.budget_ceiling(test.y, test.months),
         type_recall={
-            B0: _mean_type_recall(b0),
-            B1: _mean_type_recall(b1),
-            B2: _mean_type_recall(b2),
+            name: _mean_type_recall(runs) for name, runs in ((B0, b0), (B1, b1), (B2, b2))
         },
         type_ceiling={
             t: metrics.budget_ceiling(test.types[t].to_numpy(), test.months) for t in T1_TYPES
@@ -249,14 +261,7 @@ def evaluate(data_dir: Path = DATA_DIR, config: EvalConfig = EvalConfig()) -> Ev
         leak=leak,
         runtime=runtime,
         hardware=_hardware(),
-        test_rows=build_test_rows(
-            test.snapshot.transactions["txn_id"].to_numpy()[test.target_pos],
-            test.y,
-            [r.test_scores for r in b0],
-            [r.test_scores for r in b1],
-            [r.test_scores for r in b2],
-            config.seeds,
-        ),
+        test_rows=_test_rows(test, b0, b1, b2, config.seeds),
     )
 
 
