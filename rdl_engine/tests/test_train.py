@@ -133,6 +133,33 @@ def run_main(capsys, argv=()):
     return code, captured.out + captured.err
 
 
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_main_help_prints_usage_and_starts_nothing(monkeypatch, capsys, flag):
+    """Fails if help trains, reads the owner URL, prints to stderr or exits non-zero."""
+    monkeypatch.setenv(ENV_NAME, OWNER_URL)
+    monkeypatch.setattr(train, "run", lambda *a, **k: pytest.fail("run must not start"))
+    code = train.main([flag])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "python -m rdl_engine.train" in captured.out
+    assert ENV_NAME in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    "argv", [["--foo"], ["--foo", "--help"], ["--foo", "bar"], ["--help", "--foo"]]
+)
+def test_main_unknown_argument_is_one_stderr_line_and_starts_nothing(monkeypatch, capsys, argv):
+    """Fails if an unknown argument trains, reads the owner URL first, or names another argument."""
+    monkeypatch.setenv(ENV_NAME, OWNER_URL)
+    monkeypatch.setattr(train, "run", lambda *a, **k: pytest.fail("run must not start"))
+    code = train.main(argv)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert captured.err == "Unknown argument: --foo. Run with --help to see the usage.\n"
+
+
 @pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
 def test_main_needs_owner_url(monkeypatch, capsys, value):
     """Fails if a missing owner URL still runs, prints another text or exits 0."""

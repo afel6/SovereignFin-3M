@@ -305,7 +305,7 @@ def test_main_runs_the_server_on_loopback_port_8000(
     with socket.create_server(("127.0.0.1", 0)) as probe:
         free_port = probe.getsockname()[1]
     monkeypatch.setattr(entry, "PORT", free_port)
-    assert entry.main() == 0
+    assert entry.main([]) == 0
     assert run_calls == [(orchestrator.app.app, {"host": "127.0.0.1", "port": free_port})]
 
 
@@ -317,7 +317,7 @@ def test_main_reports_a_busy_port_in_one_line(
     with socket.create_server(("127.0.0.1", 0)) as holder:
         port = holder.getsockname()[1]
         monkeypatch.setattr(entry, "PORT", port)
-        assert entry.main() == 1
+        assert entry.main([]) == 1
     assert capsys.readouterr().err == f"Port {port} on 127.0.0.1 is already in use.\n"
     assert run_calls == []
 
@@ -327,7 +327,7 @@ def test_main_prints_one_line_and_exits_1_on_a_foreign_database(
 ) -> None:
     """Fails a launcher that starts the server anyway or prints more than one line."""
     monkeypatch.setenv("DATABASE_URL", FOREIGN_URL)
-    assert entry.main() == 1
+    assert entry.main([]) == 1
     assert capsys.readouterr().err == DATABASE_MESSAGE + "\n"
     assert run_calls == []
 
@@ -336,12 +336,49 @@ def test_main_reports_an_unwritable_checkpoint_in_one_line(
     capsys: pytest.CaptureFixture[str], run_calls: list[Any], read_only_checkpoint: Path
 ) -> None:
     """Fails a launcher that skips the checkpoint probe or prints a traceback."""
-    assert entry.main() == 1
+    assert entry.main([]) == 1
     err = capsys.readouterr().err
     assert re.fullmatch(
         r"The checkpoint database [^\n]+cannot be opened for writing \(\w+\)\.\n", err
     )
     assert run_calls == []
+
+
+@pytest.fixture
+def nothing_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the startup check, the port probe and the server fail the test when called."""
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("main must start nothing")
+
+    monkeypatch.setattr(orchestrator.app, "check_startup", refuse)
+    monkeypatch.setattr(entry, "_port_problem", refuse)
+    monkeypatch.setattr(uvicorn, "run", refuse)
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_main_help_prints_usage_and_starts_nothing(
+    flag: str, capsys: pytest.CaptureFixture[str], nothing_starts: None
+) -> None:
+    """Fails a launcher that starts the server on help, or prints the usage to stderr."""
+    assert entry.main([flag]) == 0
+    captured = capsys.readouterr()
+    assert "python -m orchestrator" in captured.out
+    assert "DATABASE_URL" in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    "argv", [["--foo"], ["--foo", "--help"], ["--foo", "bar"], ["--help", "--foo"]]
+)
+def test_main_unknown_argument_is_one_stderr_line_and_starts_nothing(
+    argv: list[str], capsys: pytest.CaptureFixture[str], nothing_starts: None
+) -> None:
+    """Fails a launcher that starts anyway, names another argument or exits other than 2."""
+    assert entry.main(argv) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "Unknown argument: --foo. Run with --help to see the usage.\n"
 
 
 def test_module_run_exits_1_with_one_stderr_line(monkeypatch: pytest.MonkeyPatch) -> None:

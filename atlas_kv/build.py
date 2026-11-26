@@ -251,7 +251,7 @@ def m5_triples(path: Path, cleaned: Path) -> tuple[list[Triple], str]:
         return [], f"{M5_FILE} not found; nothing merged."
     try:
         raw = pq.read_table(path).to_pylist()
-    except (OSError, ValueError, pa.ArrowException):
+    except (OSError, ValueError, OverflowError, pa.ArrowException):
         return [], f"{path.name} could not be read; nothing merged."
     triples: list[Triple] = []
     cleaned_rows: dict[str, tuple[str, str]] | None = None

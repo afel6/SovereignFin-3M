@@ -3,10 +3,12 @@
 import json
 import sys
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from atlas_kv import __main__ as cli
-from atlas_kv import index
+from atlas_kv import build, index
 from atlas_kv.tests.build_fakes import PAID_ON_TIME, make_data, txn, vendor
 from rag_engine import embedding, store
 
@@ -111,3 +113,31 @@ def test_kg2kv_unwritable_out_dir_is_one_friendly_line(tmp_path, data_dir, capsy
     assert len(err) == 1
     assert err[0].startswith("Could not write the key-value dataset: ")
     assert "Errno" not in err[0]
+
+
+OUT_OF_RANGE_COLUMNS = {
+    "timestamp-year-10000": pa.array([253402300800000000], pa.timestamp("us")),
+    "date32-max": pa.array([2147483647], pa.date32()),
+}
+
+
+@pytest.mark.parametrize("column", list(OUT_OF_RANGE_COLUMNS), ids=list(OUT_OF_RANGE_COLUMNS))
+def test_build_skips_an_m5_file_holding_an_out_of_range_date(
+    tmp_path, data_dir, monkeypatch, capsys, column
+):
+    """Fails a build that lets OverflowError out of reading the M5 file, or merges anything."""
+    monkeypatch.setattr(embedding, "get_embedder", lambda: FakeEmbedder())
+    plain = tmp_path / "plain"
+    assert cli.main(["build", "--data-dir", str(data_dir), "--out-dir", str(plain)]) == 0
+    capsys.readouterr()
+    out = tmp_path / "kg"
+    out.mkdir()
+    pq.write_table(pa.table({"seen": OUT_OF_RANGE_COLUMNS[column]}), out / build.M5_FILE)
+    code = cli.main(["build", "--data-dir", str(data_dir), "--out-dir", str(out)])
+    text = capsys.readouterr()
+    shown = text.out + text.err
+    assert code == 0
+    assert shown.count(f"{build.M5_FILE} could not be read; nothing merged.") == 1
+    assert "Traceback" not in shown and "OverflowError" not in shown
+    built = pq.read_table(out / index.TRIPLES_FILE).to_pylist()
+    assert built and built == pq.read_table(plain / index.TRIPLES_FILE).to_pylist()

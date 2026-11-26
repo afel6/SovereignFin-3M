@@ -28,6 +28,16 @@ GBDT = "gbdt"
 GNN = "gnn"
 OWNER_URL_VARIABLE = "DATABASE_URL_OWNER"
 OWNER_URL_MISSING_MESSAGE = f"{OWNER_URL_VARIABLE} is not set."
+HELP_FLAGS = ("--help", "-h")
+UNKNOWN_ARGUMENT_MESSAGE = "Unknown argument: {argument}. Run with --help to see the usage."
+USAGE = f"""Usage: uv run --env-file .env python -m rdl_engine.train
+
+Trains the gradient-boosted and graph models on the synthetic data in data/, picks the better
+one by validation AUPRC, scores every transaction and stores the scores in anomaly_scores.
+The command takes no options besides --help.
+
+Environment variables:
+  {OWNER_URL_VARIABLE}  connection URL of the database owner that writes the scores (required)"""
 
 # Scores every transaction row of a split's snapshot.
 Predictor = Callable[[Split], np.ndarray]
@@ -133,8 +143,20 @@ def run(db_url: str, data_dir: Path = DATA_DIR, config: TrainConfig = TrainConfi
     )
 
 
+def _first_unknown(args: list[str]) -> str:
+    """The first argument that is not a help flag (the first one when all are)."""
+    return next((arg for arg in args if arg not in HELP_FLAGS), args[0])
+
+
 def main(argv: list[str] | None = None) -> int:
     """Command line entry: train, score and print one result line."""
+    args = argv or []
+    if args and list(args) in ([flag] for flag in HELP_FLAGS):
+        print(USAGE)
+        return 0
+    if args:
+        print(UNKNOWN_ARGUMENT_MESSAGE.format(argument=_first_unknown(args)), file=sys.stderr)
+        return 2
     url = os.environ.get(OWNER_URL_VARIABLE)
     if not url:
         print(OWNER_URL_MISSING_MESSAGE)

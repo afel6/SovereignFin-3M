@@ -12,6 +12,18 @@ HOST = "127.0.0.1"
 PORT = 8000
 PORT_IN_USE = "Port {port} on {host} is already in use."
 PORT_UNAVAILABLE = "Cannot listen on {host}:{port} ({error})."
+HELP_FLAGS = ("--help", "-h")
+UNKNOWN_ARGUMENT = "Unknown argument: {argument}. Run with --help to see the usage."
+USAGE = f"""Usage: uv run --env-file .env python -m orchestrator
+
+Runs the question-answering API server on {HOST}:{PORT}.
+The command takes no options besides --help.
+
+Environment variables the server reads:
+  DATABASE_URL        read-only PostgreSQL URL; must point to 127.0.0.1 when set
+  QDRANT_URL          Qdrant URL; must point to 127.0.0.1 when set
+  SF_LLM_PROVIDER     language model provider (nvidia by default, stub for offline runs)
+  NVIDIA_API_KEY      key for the hosted language model"""
 
 
 def _port_problem() -> str | None:
@@ -26,7 +38,19 @@ def _port_problem() -> str | None:
     return None
 
 
-def main() -> int:
+def _first_unknown(args: list[str]) -> str:
+    """The first argument that is not a help flag (the first one when all are)."""
+    return next((arg for arg in args if arg not in HELP_FLAGS), args[0])
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        if list(args) in ([flag] for flag in HELP_FLAGS):
+            sys.stdout.write(USAGE + "\n")
+            return 0
+        sys.stderr.write(UNKNOWN_ARGUMENT.format(argument=_first_unknown(args)) + "\n")
+        return 2
     try:
         server.check_startup()
     except server.StartupError as error:
