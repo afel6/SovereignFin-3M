@@ -84,14 +84,16 @@ The research summary (versions, licences, UMD availability) is in `.team/notes/u
    - Recorded mode: the same card, fed from recorded answers (benchmark, KG live and full replies), with a
      "Recorded at <commit>" label and no input box pretending to be live.
 4. **Knowledge graph**.
-   - Sigma.js 2D WebGL, ForceAtlas2 layout in a worker, animated settle. Node types: company (colour by
-     sector), vendor, sector. Edge types: supplied_by, pays_late_to (warning colour), shares_vendor_with,
-     operates_in_sector, each with arrows and a legend toggle.
-   - Default view is one company's neighbourhood (no hairball); search, filters by company, sector and
+   - **3D is the default view on desktop** (user, 2026-11-29): 3d-force-graph with bloom glow, directional
+     arrows and moving particles on links, orbit/zoom/drag, camera flies to a clicked node. Node types: company
+     (colour by sector), vendor, sector. Edge types: supplied_by, pays_late_to (warning colour),
+     shares_vendor_with, operates_in_sector, each with a legend toggle.
+   - A "Flat view" toggle switches to Sigma.js 2D WebGL (ForceAtlas2 in a worker) for reading labels. Phones
+     (under 760 px), reduced-motion users and browsers without WebGL get the 2D view (canvas fallback if
+     WebGL is missing) with a one-line note.
+   - Default scope is one company's neighbourhood (no hairball); search, filters by company, sector and
      relation; "show all" with label culling.
    - Click a node: side panel with its facts (triples with source) and "Ask the agent".
-   - **Presentation mode**: 3D with bloom glow (3d-force-graph), lazy-loaded. If WebGL is unavailable, it falls
-     back to the 2D canvas graph with a one-line note.
 5. **Evidence** (small): how it works (architecture diagram), known limits, and the `python verify.py` claims
    table, all sourced.
 
