@@ -1,0 +1,39 @@
+{
+ "retrieval": {
+  "date": "2026-11-28",
+  "started": "19:18",
+  "ended": "19:18",
+  "code_version": "ad7cb72-dirty",
+  "split": "test",
+  "questions": 93,
+  "control": {
+   "operates_in_sector": [
+    0,
+    8
+   ],
+   "pays_late_to": [
+    2,
+    8
+   ],
+   "shares_vendor_with": [
+    0,
+    7
+   ],
+   "supplied_by": [
+    8,
+    8
+   ]
+  },
+  "all_evidence": true
+ },
+ "live": {
+  "date": "2026-11-26",
+  "started": "01:57",
+  "ended": "02:03",
+  "code_version": "688a60a",
+  "calls_used": 68,
+  "max_calls": 80,
+  "pace_s": 3.0,
+  "all_evidence": false
+ }
+}
