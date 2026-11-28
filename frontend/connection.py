@@ -1,4 +1,4 @@
-"""Construct the dashboard HTTP session from runtime configuration."""
+"""Construct the dashboard HTTP session; SF_API_BASE must be an HTTP(S) origin."""
 
 import os
 
@@ -23,6 +23,7 @@ def create_client(*, transport: httpx.BaseTransport | None = None) -> httpx.Clie
         url.scheme not in {"http", "https"}
         or not url.host
         or url.userinfo
+        or url.path != "/"
         or "?" in base
         or "#" in base
     ):
