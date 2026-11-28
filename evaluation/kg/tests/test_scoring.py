@@ -67,7 +67,7 @@ def flags(o: harness.Outcome) -> tuple[bool, bool, bool, bool]:
 
 @pytest.mark.parametrize("config", ARMS)
 def test_vendor_payments_rows_never_answer_pays_late_to(config) -> None:
-    """Catches an implementation that accepts any cited SQL row of the company (S1 SQL_ANSWERS),
+    """Catches an implementation that accepts any cited SQL row of the company (SQL_ANSWERS),
     so the vendor the company pays on time-or-late counts as 'pays late to'."""
     cites = [
         (
@@ -213,7 +213,7 @@ def test_kg_fact_with_the_gold_label_is_a_strict_hit() -> None:
     assert flags(got) == (True, True, True, True)
 
 
-# ---- which records answer (S1) ------------------------------------------------------------------
+# ---- which records answer -----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -288,7 +288,7 @@ def test_question_ticker_none_means_no_sql_or_rag_record_answers() -> None:
     assert scoring.evidence_hit(Asked(scoring.SECTOR, "X", None, ("Acme",)), [fact])
 
 
-# ---- evidence hit (S2) --------------------------------------------------------------------------
+# ---- evidence hit -------------------------------------------------------------------------------
 
 
 def test_evidence_hit_ignores_case_and_needs_only_one_record() -> None:
@@ -297,7 +297,7 @@ def test_evidence_hit_ignores_case_and_needs_only_one_record() -> None:
     assert scoring.evidence_hit(LATE_ASK, records)
 
 
-# ---- answer hit (S3) ----------------------------------------------------------------------------
+# ---- answer hit ---------------------------------------------------------------------------------
 
 
 def test_gold_in_the_answer_but_not_in_a_cited_answering_record_is_no_hit() -> None:
@@ -333,7 +333,7 @@ def test_only_an_answered_ask_can_be_an_answer_hit(outcome) -> None:
     assert not scoring.answer_hit(LATE_ASK, outcome, "Acme Corp", cited, lenient=True)
 
 
-# ---- lenient flags (S4) -------------------------------------------------------------------------
+# ---- lenient flags ------------------------------------------------------------------------------
 
 RETAIL_ASK = Asked("operates_in_sector", "Shop Inc.", "SHOP", ("Consumer Discretionary",))
 
@@ -396,7 +396,7 @@ def test_lenient_equals_strict_for_the_other_relations() -> None:
     assert not scoring.answer_hit(asked, "answered", "a pharmaceutical firm", cited, lenient=True)
 
 
-# ---- errors (S5) and cited records --------------------------------------------------------------
+# ---- errors and cited records -------------------------------------------------------------------
 
 
 def test_an_errored_ask_has_all_four_flags_false() -> None:

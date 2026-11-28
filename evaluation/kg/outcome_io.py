@@ -79,7 +79,7 @@ def _citation_lists(obj: Mapping[str, object], size: int) -> tuple[tuple, tuple,
     tickers = _list(obj, "citation_tickers", _TEXT_OR_NONE, ())
     newer = "citation_sources" in obj or "citation_tickers" in obj
     present = [texts, sources, tickers] if newer else []
-    if any(len(kept) != size for kept in present):
+    if any(len(kept) != size for kept in present) or len(texts) > size:
         raise ValueError("the citation lists differ in length")
     # an older line names no source per citation: "" matches no answering record
     return _padded(texts, size, ""), _padded(sources, size, ""), _padded(tickers, size, None)

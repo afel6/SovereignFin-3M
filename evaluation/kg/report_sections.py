@@ -42,10 +42,11 @@ LIVE_EVIDENCE_NOTE = (
 SECTOR_HEADER = "| Row | n | Strict on | Lenient on | Strict off | Lenient off |"
 SECTOR_TITLE = "### Sector answers: strict GICS label and lenient sector match"
 SECTOR_NOTE = (
-    "Strict is the GICS label and is the headline. Lenient accepts an industry word of that "
-    "sector in the answer together with a cited answering record (at the evidence level: in "
-    "an answering record). The word map is SECTOR_WORDS in evaluation/kg/scoring.py, written "
-    "after reading the answers. The two columns are never merged."
+    "Strict is the GICS label and is the headline. Lenient also accepts an industry word of "
+    "that sector when the same word occurs in the answer and in a cited answering record (at "
+    "the evidence level: in an answering record). The word map is SECTOR_WORDS in "
+    "evaluation/kg/scoring.py, written after reading the answers. The two columns are never "
+    "merged."
 )
 CHANGES_TITLE = "## Changes since the previous run"
 CHANGES_HEADER = "| Level | Question | Arm | Hit before | Hit now | Cause |"
@@ -60,7 +61,14 @@ CHANGES_NOTE = (
     "in the answer (live); the current rule needs it in a record that answers the asked "
     "relation. Unexplained: none of these applies."
 )
-CAUSE_KINDS = ("route", "asked-relation filter", "KG facts", "outcome", "source rule")
+ROUTE, ASKED_FILTER, KG_FACTS, OUTCOME, SOURCE_RULE = (
+    "route",
+    "asked-relation filter",
+    "KG facts",
+    "outcome",
+    "source rule",
+)
+CAUSE_KINDS = (ROUTE, ASKED_FILTER, KG_FACTS, OUTCOME, SOURCE_RULE)
 UNEXPLAINED = "unexplained"
 SAME_HIT_LINE = "Asks with the same hit whose route, KG facts or outcome changed: {n}"
 
@@ -211,15 +219,15 @@ def _changed_records(row: Outcome, before: Mapping[str, object]) -> tuple[str, s
     """The first of route, KG facts and outcome that differs from the earlier run, or None."""
     old_route, old_rel = list(before.get("route") or []), list(before.get("kg_relations") or [])
     if old_route != list(row.route):
-        return CAUSE_KINDS[0], f"route {_routes(old_route)} -> {_routes(list(row.route))}"
+        return ROUTE, f"route {_routes(old_route)} -> {_routes(list(row.route))}"
     now_rel = set(row.kg_relations)
     if set(old_rel) != now_rel:
         facts = f"KG facts {_facts(old_rel)} -> {_facts(list(row.kg_relations))}"
-        if now_rel == {row.relation}:
-            return CAUSE_KINDS[1], f"{CAUSE_KINDS[1]}: {facts}"
-        return CAUSE_KINDS[2], facts
+        if now_rel == {row.relation} and set(old_rel) - now_rel:
+            return ASKED_FILTER, f"{ASKED_FILTER}: {facts}"
+        return KG_FACTS, facts
     if before.get("outcome") != row.outcome:
-        return CAUSE_KINDS[3], f"outcome {before.get('outcome')} -> {row.outcome}"
+        return OUTCOME, f"outcome {before.get('outcome')} -> {row.outcome}"
     return None
 
 
@@ -227,9 +235,8 @@ def _cause(level: str, row: Outcome, before: Mapping[str, object]) -> tuple[str,
     found = _changed_records(row, before)
     if found:
         return found
-    hit_key = ANSWER_HIT if level == LIVE else EVIDENCE_HIT
-    if before.get(hit_key) is True and _old_rule_holds(level, row):
-        return CAUSE_KINDS[4], CAUSE_KINDS[4]
+    if _was(level, before) and _old_rule_holds(level, row):
+        return SOURCE_RULE, SOURCE_RULE
     return UNEXPLAINED, UNEXPLAINED
 
 

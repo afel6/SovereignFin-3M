@@ -497,7 +497,7 @@ def test_sector_table_gives_strict_and_lenient_counts_from_the_right_flags() -> 
     for hit, lenient in zip(off_ev, (True, False), strict=True):
         row = outcome("operates_in_sector", "kg_off", hit, True)
         retrieval.append(changed(row, lenient_evidence_hit=lenient, lenient_answer_hit=False))
-    spec = [
+    wanted = [
         ("operates_in_sector", "kg_on", True, True),
         ("operates_in_sector", "kg_on", False, True),
         ("operates_in_sector", "kg_off", False, False),
@@ -509,7 +509,7 @@ def test_sector_table_gives_strict_and_lenient_counts_from_the_right_flags() -> 
     ]
     live = [
         changed(outcome(rel, arm, True, strict), lenient_answer_hit=lenient)
-        for rel, arm, strict, lenient in spec
+        for rel, arm, strict, lenient in wanted
     ]
     text = render(retrieval, live, RUN)
     assert table_rows(text, SECTOR_HEADER) == [
@@ -558,16 +558,23 @@ def previous(outcome_kind="answered", route=("rag",), kg=(), evidence=False, ans
     }
 
 
+MENTION = (Record("sql", "other", "T", "Alpha shows up here"),)
+
+
+def change_row(qid, prev, **fields):
+    """A kg_on supplied_by row with gold Alpha and the earlier run's fields `prev`."""
+    base = outcome("supplied_by", "kg_on", qid=qid)
+    return changed(base, gold=("Alpha",), previous=prev, **fields)
+
+
 def change_rows():
-    """Hand-built pairs, one per cause rule; every row is kg_on with gold Alpha."""
-    gold = ("Alpha",)
-    mention = (Record("sql", "other", "T", "Alpha shows up here"),)
+    """Hand-built pairs, one per cause rule: (retrieval rows, live rows)."""
+    return retrieval_change_rows(), live_change_rows()
 
-    def row(qid, prev, **fields):
-        base = outcome("supplied_by", "kg_on", qid=qid)
-        return changed(base, gold=gold, previous=prev, **fields)
 
-    retrieval = [
+def retrieval_change_rows():
+    row, mention = change_row, MENTION
+    return [
         # route differs; the KG relations differ too, the route rule comes first
         row(
             "r1:T:0",
@@ -600,7 +607,11 @@ def change_rows():
         # hit unchanged: not listed
         row("r7:T:0", previous(evidence=True), evidence_hit=True),
     ]
-    live = [
+
+
+def live_change_rows():
+    row = change_row
+    return [
         row("l1:T:0", previous(answer=True), answer_hit=False, answer="It is Alpha."),
         row(
             "l2:T:0",
@@ -612,7 +623,6 @@ def change_rows():
         # only the evidence flag differs: live compares the answer flag
         row("l3:T:0", previous(evidence=True), evidence_hit=False),
     ]
-    return retrieval, live
 
 
 def test_each_cause_rule_applies_in_order_with_its_wording() -> None:
@@ -653,7 +663,8 @@ def test_each_cause_rule_applies_in_order_with_its_wording() -> None:
 
 def test_facts_narrowed_to_the_asked_relation_are_named_with_per_arm_totals() -> None:
     """Catches the asked-relation filter not named when the facts are now all of the asked
-    relation (and named when they are not), per-arm totals that use the wrong flag, arm or
+    relation after facts of another one (and named when they are not, or when the earlier run
+    had no facts), per-arm totals that use the wrong flag, arm or
     sign, and asks with an unchanged hit whose route or facts changed left uncounted."""
     narrowed = previous(kg=["shares_vendor_with", "supplied_by"])
     rows = [
@@ -661,6 +672,7 @@ def test_facts_narrowed_to_the_asked_relation_are_named_with_per_arm_totals() ->
         outcome("supplied_by", "kg_on", True, qid="b:T:0", kg_relations=("other",)),
         outcome("supplied_by", "kg_on", True, qid="c:T:0", route=("rag", "kg")),
         outcome("supplied_by", "kg_on", True, qid="d:T:0", kg_relations=("supplied_by",)),
+        outcome("supplied_by", "kg_on", True, qid="e:T:0", kg_relations=("supplied_by",)),
         outcome("supplied_by", "kg_off", False, qid="a:T:0"),
     ]
     befores = [
@@ -668,6 +680,7 @@ def test_facts_narrowed_to_the_asked_relation_are_named_with_per_arm_totals() ->
         narrowed,
         previous(evidence=True),
         {**narrowed, "evidence_hit": True},
+        previous(),
         previous(evidence=True),
     ]
     rows = [changed(row, previous=prev) for row, prev in zip(rows, befores, strict=True)]
@@ -681,10 +694,11 @@ def test_facts_narrowed_to_the_asked_relation_are_named_with_per_arm_totals() ->
             "supplied_by x1",
         ),
         ("b:T:0", "kg_on", "KG facts shares_vendor_with x1, supplied_by x1 -> other x1"),
+        ("e:T:0", "kg_on", "KG facts - -> supplied_by x1"),
         ("a:T:0", "kg_off", "unexplained"),
     ]
     lines = text.splitlines()
-    assert "- retrieval kg_on: 2/4 before, 4/4 now (+1 asked-relation filter, +1 KG facts)" in lines
+    assert "- retrieval kg_on: 2/5 before, 5/5 now (+1 asked-relation filter, +2 KG facts)" in lines
     assert "- retrieval kg_off: 1/1 before, 0/1 now (-1 unexplained)" in lines
     assert (
         "Asks with the same hit whose route, KG facts or outcome changed: 2 (1 route, "

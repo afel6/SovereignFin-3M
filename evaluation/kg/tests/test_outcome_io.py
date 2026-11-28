@@ -240,6 +240,18 @@ def test_older_citation_lists_are_padded_only_when_their_keys_are_absent(tmp_pat
     assert row.citation_tickers == (None, None)
 
 
+def test_an_older_line_with_more_cited_texts_than_citations_is_one_friendly_error(
+    tmp_path,
+) -> None:
+    """Catches padding that lets an older line keep a text no citation has, which ends later
+    in Python's own zip message instead of one friendly line."""
+    path = tmp_path / "o.jsonl"
+    line = old_line(citations=["c1"], citation_texts=["a", "b"])
+    path.write_text(json.dumps(line) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be read"):
+        outcome_io.read_outcomes(path)
+
+
 @pytest.mark.parametrize(
     "run",
     [

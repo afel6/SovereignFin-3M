@@ -155,6 +155,9 @@ class Staging:
 def _open_outcomes(path: Path, lookup: Lookup | None = None) -> Iterator[Staging]:
     """Stage the outcomes file; the files replace the earlier ones only when the block ends well.
 
+    The outcomes file is put in place before the run file: if the run file then cannot be put
+    in place, the run ends with one error line and the new outcomes file beside the old run file.
+
     With a `lookup`, each retrieval line also carries what the earlier file held for that ask.
     """
     staging = Staging(path, lookup)
