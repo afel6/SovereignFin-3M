@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterable, Mapping
 
 from evaluation.kg.harness import ANSWERED, CONFIGS, Outcome
 from evaluation.kg.questions import TEMPLATES
-from evaluation.kg.report_tables import template_table
+from evaluation.kg.report_sections import (
+    changes_section,
+    header_lines,
+    reach_note,
+    scoring_paragraph,
+    sector_table,
+)
+from evaluation.kg.report_tables import ALL, ALL_BUT_LATE, OFF, ON, count_cell, template_table
 
-ON, OFF = CONFIGS
-ALL = "all"
-ALL_BUT_LATE = "all except pays_late_to"
 LATE = "pays_late_to"
 Summary = dict[tuple[str, str], dict[str, float]]
 
@@ -64,8 +69,6 @@ ATLASKV_SECTION = (
     "recorded in evaluation/kg/atlaskv_results.md once run, reported either way; until then it "
     "has not been run."
 )
-HELD_OUT_SCOPE = "held-out companies"
-OTHER_SCOPE = "companies that are not held out"
 
 
 def _rate(part: int, whole: int) -> float:
@@ -77,6 +80,8 @@ def _stats(rows: list[Outcome]) -> dict[str, float]:
     counts = {
         "evidence_hit": sum(r.evidence_hit for r in rows),
         "answer_hit": sum(r.answer_hit for r in rows),
+        "lenient_evidence_hit": sum(r.lenient_evidence_hit for r in rows),
+        "lenient_answer_hit": sum(r.lenient_answer_hit for r in rows),
         "answered": sum(r.outcome == ANSWERED for r in rows),
         "kg_routed": sum("kg" in r.route for r in rows),
     }
@@ -108,10 +113,6 @@ def summarize(outcomes: Iterable[Outcome]) -> Summary:
     return {key: _stats([r for r in rows if member(key, r)]) for key in sorted(keys)}
 
 
-def _count_cell(stats: dict[str, float], name: str) -> str:
-    return f"{int(stats[name + '_count'])}/{int(stats['n'])} ({stats[name]:.1%})"
-
-
 def _row_label(relation: str) -> str:
     return ROUTING_ONLY_LABEL if relation == ROUTING_ONLY else relation
 
@@ -125,7 +126,7 @@ def _table(summary: Summary, header: str, columns: tuple[tuple[str, bool], ...])
         cells = [_row_label(relation), str(int(on["n"]))]
         for name, both in columns:
             cells += (
-                [_count_cell(on, name), _count_cell(off, name)] if both else [_count_cell(on, name)]
+                [count_cell(on, name), count_cell(off, name)] if both else [count_cell(on, name)]
             )
         cells += [str(int(on["errors"])), str(int(off["errors"]))]
         lines.append("| " + " | ".join(cells) + " |")
@@ -162,48 +163,25 @@ def _unanswered_gold(live: list[Outcome]) -> list[str]:
         return f"- {r.question_id} ({r.config}): {words[:QUOTE_CHARS]}"
 
     quotes = [quote(r) for r in missed]
-    return [f"Answered without a gold value: kg_on {ids(ON)}; kg_off {ids(OFF)}.", *quotes]
-
-
-def _header(
-    retrieval: list[Outcome], live: list[Outcome], calls_used: int, meta: Mapping[str, object]
-) -> list[str]:
-    scope = OTHER_SCOPE if meta.get("split") == "dev" else HELD_OUT_SCOPE
-    groups = len({r.question_id.rsplit(":", 1)[0] for r in retrieval})
-    live_ids = meta.get("live_ids") or ()
-    retried = [sum(r.attempts > 1 for r in rows) for rows in (retrieval, live)]
-    lines = [
-        "# KG question set: KG on vs KG off",
-        "",
-        f"Questions are about {scope}; the gold answer is any tail of the (company, "
-        "relation) group. The retrieval-level run uses a stub LLM, so routes come from the "
-        "keyword rules. The live run is end-to-end with the real LLM on a paced sample. "
-        "KG off means the kg route is removed.",
-        "",
-    ]
-    if meta.get("split") != "dev":
-        lines += [SCOPE_TEST, ""]
-    return lines + [
-        f"- Date: {meta.get('date', '')}",
-        f"- Questions: {meta.get('questions', len(retrieval) // 2)} in {groups} "
-        "(company, relation) groups",
-        f"- Split: {meta.get('split', '')}",
-        f"- Live sample size: {meta.get('live_questions', len(live) // 2)}",
-        f"- Live sample: {', '.join(live_ids) or 'none'}",
-        f"- LLM calls used: {calls_used}",
-        f"- Asks retried after a Qdrant timeout: retrieval {retried[0]}, live {retried[1]}",
-        "",
+    return [
+        f"Answered without a gold value from a cited answering record: kg_on {ids(ON)}; "
+        f"kg_off {ids(OFF)}.",
+        *quotes,
     ]
 
 
-def render(
-    retrieval: list[Outcome], live: list[Outcome], calls_used: int, meta: Mapping[str, object]
-) -> str:
-    """The markdown report: per-relation tables and the two verdict lines."""
+def render(retrieval: list[Outcome], live: list[Outcome], run: Mapping[str, object]) -> str:
+    """The markdown report: per-relation tables and the two verdict lines.
+
+    `run` is the run file: its "retrieval" and "live" sections give the dates, code versions,
+    split, question count, nonsense-query control and LLM calls used.
+    """
     ret, liv = summarize(retrieval), summarize(live)
-    control = meta.get("control")
+    control = (run.get("retrieval") or {}).get("control")
     lines = [
-        *_header(retrieval, live, calls_used, meta),
+        *header_lines(retrieval, live, run, SCOPE_TEST),
+        scoring_paragraph(),
+        "",
         "## Retrieval level",
         "",
         *_table(ret, RETRIEVAL_HEADER, (("evidence_hit", True), ("kg_routed", False))),
@@ -213,6 +191,8 @@ def render(
         *template_table(retrieval),
         "",
         *([_control_line(control), ""] if control else []),
+        reach_note(retrieval),
+        "",
         ROUTING_ONLY_NOTE,
         "",
         PAYS_LATE_NOTE,
@@ -223,6 +203,7 @@ def render(
         "",
         *_table(liv, LIVE_HEADER, (("answered", True), ("answer_hit", True))),
         "",
+        *sector_table(ret, liv),
         *_unanswered_gold(live),
         "",
         _verdict("retrieval", ret, "evidence_hit", bool(retrieval)),
@@ -231,6 +212,7 @@ def render(
         "",
         VERDICT_NOTE,
         "",
+        *changes_section(retrieval, live),
         ATLASKV_SECTION,
         "",
     ]
@@ -260,6 +242,17 @@ def outcome_line(level: str, outcome: Outcome) -> str:
             "kg_facts": list(outcome.kg_facts),
             "citation_texts": list(outcome.citation_texts),
             "answer": outcome.answer,
+            "question": outcome.question,
+            "head": outcome.head,
+            "ticker": outcome.ticker,
+            "gold": list(outcome.gold),
+            "latency_ms": outcome.latency_ms,
+            "citation_sources": list(outcome.citation_sources),
+            "citation_tickers": list(outcome.citation_tickers),
+            "evidence": [dataclasses.asdict(record) for record in outcome.evidence],
+            "lenient_evidence_hit": outcome.lenient_evidence_hit,
+            "lenient_answer_hit": outcome.lenient_answer_hit,
+            "previous": None if outcome.previous is None else dict(outcome.previous),
         },
         ensure_ascii=False,
     )

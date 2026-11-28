@@ -210,15 +210,16 @@ def test_live_rows_follow_the_retrieval_rows_and_the_report_names_the_sample(
 
 
 def test_each_outcome_is_written_as_soon_as_it_is_asked(tmp_path, monkeypatch) -> None:
-    """Fails if the outcomes file is written only after the whole level ran."""
+    """Fails if the outcomes lines are written only after the whole level ran."""
     write_triples(tmp_path)
     path = tmp_path / "o.jsonl"
+    staged = tmp_path / "o.jsonl.tmp"
     seen: list[int] = []
 
     def run(graphs, questions, on_outcome=None):
         first, second, *_ = make_outcomes("supplied_by:A:0", "supplied_by:B:0")
         on_outcome(first)
-        seen.append(len(path.read_text(encoding="utf-8").splitlines()))
+        seen.append(len(staged.read_text(encoding="utf-8").splitlines()))
         on_outcome(second)
         return [first, second]
 
@@ -315,24 +316,22 @@ def test_close_failure_does_not_replace_the_earlier_error(tmp_path, monkeypatch,
     """Fails if a failing close of the outcomes file replaces the error that ended the run, so
     stderr shows the outcomes-file message instead of the real cause."""
     write_triples(tmp_path)
-    monkeypatch.setattr(
-        harness, "run_retrieval", canned_retrieval(make_outcomes("supplied_by:A:0"))
-    )
-    message = "Cloud mode is not configured."
+    message = "The retrieval level failed."
 
-    def unconfigured(mode):
+    def failing(graphs, questions, on_outcome=None):
+        on_outcome(make_outcomes("supplied_by:A:0")[0])
         raise cli.llm.LLMError("config", message)
 
-    monkeypatch.setattr(cli.llm, "ensure_configured", unconfigured)
+    monkeypatch.setattr(harness, "run_retrieval", failing)
     real_open = Path.open
 
     def opening(self, mode="r", *args, **kwargs):
         handle = real_open(self, mode, *args, **kwargs)
-        return FailingClose(handle) if self.name == "o.jsonl" else handle
+        return FailingClose(handle) if self.name == "o.jsonl.tmp" else handle
 
     monkeypatch.setattr(Path, "open", opening)
     path = tmp_path / "o.jsonl"
     args = ["--kg-dir", str(tmp_path), "--out", str(tmp_path / "out.md"), "--outcomes", str(path)]
-    code = cli.main([*args, "--live", "1"])
+    code = cli.main(args)
     assert code == 1
     assert capsys.readouterr().err.strip().splitlines() == [message]

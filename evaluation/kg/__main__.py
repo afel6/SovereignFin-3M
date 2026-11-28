@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import datetime
 import math
+import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from atlas_kv import index
 from database.queries import QueryError
-from evaluation.kg import harness, questions, report
+from evaluation.core import runner
+from evaluation.kg import harness, outcome_io, questions, report
 from orchestrator import graph, llm
 from rag_engine.store import RetrievalError
 
@@ -25,9 +28,28 @@ REPORT_UNWRITABLE = "The report cannot be written: choose an --out file in a wri
 OUTCOMES_UNWRITABLE = (
     "The outcomes file cannot be written: choose an --outcomes file in a writable folder."
 )
+RUN_UNWRITABLE = "The run file cannot be written: choose an --outcomes file in a writable folder."
 TRIPLES_UNREADABLE = "The knowledge graph file cannot be read: build it again."
 BAD_PACE = "--pace must be a finite number, 0 or more."
+KEEP_WITH_LIVE = "--keep-live and --live cannot be used together."
+RENDER_ALONE = "--render cannot be used with --live or --keep-live."
+NO_LIVE_TO_KEEP = "--keep-live found no live run to keep: run with --live first."
+NO_RETRIEVAL = "The run file {name} has no retrieval level: run the comparison first."
+TEMP_SUFFIX = ".tmp"
 FILE_FAILED = "A file could not be read or written: {reason}."
+RETRIEVAL, LIVE = outcome_io.RETRIEVAL, outcome_io.LIVE
+Writers = Callable[[str], Callable[[harness.Outcome], None]]
+Lookup = Mapping[outcome_io.Key, Mapping[str, object]]
+Outcomes = list[harness.Outcome]
+
+
+@dataclass(frozen=True)
+class Prior:
+    """What an earlier run left: its lines, its run file, and the --previous lookup."""
+
+    lines: tuple[outcome_io.Line, ...] = ()
+    run: Mapping[str, object] | None = None
+    lookup: Lookup | None = None
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -42,6 +64,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--outcomes", type=Path, default=DEFAULT_OUTCOMES)
+    parser.add_argument(
+        "--keep-live", action="store_true", help="keep the live lines of the earlier run"
+    )
+    parser.add_argument(
+        "--render", action="store_true", help="write only the report, from the earlier run"
+    )
+    parser.add_argument("--previous", type=Path, default=None, help="earlier outcomes file")
     return parser.parse_args(argv)
 
 
@@ -59,70 +88,207 @@ def _load(args: argparse.Namespace, kg_dir: Path) -> list[questions.KGQuestion]:
     return questions.build_questions(triples, held_out=args.split == "test")
 
 
-@contextlib.contextmanager
-def _open_outcomes(path: Path) -> Iterator[Callable[[str], Callable[[harness.Outcome], None]]]:
-    """Open the outcomes file; yield a maker of per-level writers that flush every line."""
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle = path.open("w", encoding="utf-8", newline="\n")
-    except OSError as error:
-        raise ValueError(OUTCOMES_UNWRITABLE) from error
+class Staging:
+    """The outcomes and run files of one run, written beside their names until it finishes."""
 
-    def writer(level: str) -> Callable[[harness.Outcome], None]:
+    def __init__(self, path: Path, lookup: Lookup | None) -> None:
+        self.path = path
+        self.run_file = outcome_io.run_path(path)
+        self.temp = path.with_name(path.name + TEMP_SUFFIX)
+        self.run_temp = self.run_file.with_name(self.run_file.name + TEMP_SUFFIX)
+        self.lookup = lookup
+        self.has_run = False
+        try:
+            if path.is_dir() or self.run_file.is_dir():
+                raise IsADirectoryError(path.name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.handle = self.temp.open("w", encoding="utf-8", newline="\n")
+        except OSError as error:
+            raise ValueError(OUTCOMES_UNWRITABLE) from error
+
+    def writer(self, level: str) -> Callable[[harness.Outcome], None]:
+        """A function that writes and flushes one outcomes line of `level`."""
+
         def write(outcome: harness.Outcome) -> None:
+            if level == RETRIEVAL and self.lookup is not None:
+                outcome = outcome_io.with_previous(level, outcome, self.lookup)
             try:
-                handle.write(report.outcome_line(level, outcome) + "\n")
-                handle.flush()
+                self.handle.write(report.outcome_line(level, outcome) + "\n")
+                self.handle.flush()
             except OSError as error:
                 raise ValueError(OUTCOMES_UNWRITABLE) from error
 
         return write
 
-    try:
-        yield writer
-    except BaseException as earlier:  # its message wins over a failed close
+    def stage_run(self, run: Mapping[str, object]) -> None:
+        """Write the run file to its temporary name."""
         try:
-            handle.close()
+            outcome_io.write_run(self.run_temp, run)
         except OSError as error:
-            earlier.add_note(f"The outcomes file could not be closed either: {error}")
-        raise
+            raise ValueError(RUN_UNWRITABLE) from error
+        self.has_run = True
+
+    def commit(self) -> None:
+        """Close the outcomes file and put both files onto their final names."""
+        try:
+            self.handle.close()
+            os.replace(self.temp, self.path)
+        except OSError as error:
+            raise ValueError(OUTCOMES_UNWRITABLE) from error
+        if self.has_run:
+            try:
+                os.replace(self.run_temp, self.run_file)
+            except OSError as error:
+                raise ValueError(RUN_UNWRITABLE) from error
+
+    def discard(self) -> None:
+        """Remove the temporary files and leave the earlier files as they were."""
+        with contextlib.suppress(OSError):
+            self.handle.close()
+        for temp in (self.temp, self.run_temp):
+            # a temp file that cannot be removed must not hide the error that ended the run
+            with contextlib.suppress(OSError):
+                temp.unlink()
+
+
+@contextlib.contextmanager
+def _open_outcomes(path: Path, lookup: Lookup | None = None) -> Iterator[Staging]:
+    """Stage the outcomes file; the files replace the earlier ones only when the block ends well.
+
+    With a `lookup`, each retrieval line also carries what the earlier file held for that ask.
+    """
+    staging = Staging(path, lookup)
     try:
-        handle.close()
-    except OSError as error:
-        raise ValueError(OUTCOMES_UNWRITABLE) from error
+        yield staging
+        staging.commit()
+    except BaseException:
+        staging.discard()
+        raise
 
 
 def _check_options(args: argparse.Namespace) -> None:
     """Refuse a bad option or a missing LLM key before anything is written or asked."""
     if not (math.isfinite(args.pace) and args.pace >= 0):
         raise ValueError(BAD_PACE)
+    if args.keep_live and args.live > 0:
+        raise ValueError(KEEP_WITH_LIVE)
+    if args.render and (args.live > 0 or args.keep_live):
+        raise ValueError(RENDER_ALONE)
     if args.live > 0:
         llm.ensure_configured("cloud")
 
 
-def _run(args: argparse.Namespace, kg_dir: Path) -> tuple[list, list, int, dict]:
+def _read_prior(args: argparse.Namespace) -> Prior:
+    """Read every earlier file this run needs, fully, before any output file is opened."""
+    lines: tuple[outcome_io.Line, ...] = ()
+    run = None
+    if args.keep_live or args.render:
+        lines = tuple(outcome_io.read_outcomes(args.outcomes))
+        run = outcome_io.read_run(outcome_io.run_path(args.outcomes))
+        if args.keep_live and not run.get(LIVE):
+            raise ValueError(NO_LIVE_TO_KEEP)
+        if args.render and not run.get(RETRIEVAL):
+            raise ValueError(NO_RETRIEVAL.format(name=outcome_io.run_path(args.outcomes).name))
+    lookup = outcome_io.previous_lookup(args.previous) if args.previous else None
+    return Prior(lines, run, lookup)
+
+
+def _tagged(level: str, rows: Outcomes, lookup: Lookup | None) -> Outcomes:
+    if lookup is None:
+        return rows
+    return [outcome_io.with_previous(level, row, lookup) for row in rows]
+
+
+def _stamp() -> tuple[str, str]:
+    now = datetime.now(UTC)
+    return now.date().isoformat(), now.strftime("%H:%M")
+
+
+def _section(started: tuple[str, str], version: str, **extra: object) -> dict[str, object]:
+    """A run-file section for a level that began at `started` and ends now."""
+    return {
+        "date": started[0],
+        "started": started[1],
+        "ended": _stamp()[1],
+        "code_version": version,
+        **extra,
+    }
+
+
+def _retrieval_level(
+    args: argparse.Namespace,
+    graphs: graph.Graphs,
+    asked: list[questions.KGQuestion],
+    writers: Writers,
+    prior: Prior,
+    version: str,
+) -> tuple[Outcomes, dict[str, object]]:
+    started = _stamp()
+    rows = harness.run_retrieval(graphs, asked, on_outcome=writers(RETRIEVAL))
+    control = {rel: list(pair) for rel, pair in harness.nonsense_control(asked).items()}
+    section = _section(
+        started,
+        version,
+        split=args.split,
+        questions=len(asked),
+        control=control,
+        all_evidence=True,
+    )
+    return _tagged(RETRIEVAL, rows, prior.lookup), section
+
+
+def _live_level(
+    args: argparse.Namespace,
+    graphs: graph.Graphs,
+    asked: list[questions.KGQuestion],
+    writers: Writers,
+    prior: Prior,
+    version: str,
+) -> tuple[Outcomes, dict[str, object] | None]:
+    if args.keep_live:
+        kept = [harness.rescored(row) for level, row in prior.lines if level == LIVE]
+        for row in kept:
+            writers(LIVE)(row)
+        return kept, dict((prior.run or {})[LIVE])  # type: ignore[call-overload]
+    picked = harness.sample(asked, args.live) if args.live > 0 else []
+    if not picked:
+        return [], None
+    started = _stamp()
+    rows, used = harness.run_live(
+        graphs, picked, args.pace, args.max_calls, on_outcome=writers(LIVE)
+    )
+    section = _section(
+        started,
+        version,
+        calls_used=used,
+        max_calls=args.max_calls,
+        pace_s=args.pace,
+        all_evidence=True,
+    )
+    return rows, section
+
+
+def _run(args: argparse.Namespace, kg_dir: Path, prior: Prior) -> tuple[Outcomes, Outcomes, dict]:
     index.get_index(kg_dir)
     asked = _load(args, kg_dir)
     graphs = graph.build_graphs(None)
-    live: list[harness.Outcome] = []
-    used = 0
-    with _open_outcomes(args.outcomes) as writer:
-        retrieval = harness.run_retrieval(graphs, asked, on_outcome=writer("retrieval"))
-        control = harness.nonsense_control(asked)
-        picked = harness.sample(asked, args.live) if args.live > 0 else []
-        if picked:
-            live, used = harness.run_live(
-                graphs, picked, args.pace, args.max_calls, on_outcome=writer("live")
-            )
-    meta = {
-        "date": datetime.date.today().isoformat(),
-        "questions": len(asked),
-        "split": args.split,
-        "live_questions": len(live) // 2,
-        "live_ids": list(dict.fromkeys(o.question_id for o in live)),
-        "control": control,
-    }
-    return retrieval, live, used, meta
+    version = runner.code_version()
+    with _open_outcomes(args.outcomes, prior.lookup) as staging:
+        writers = staging.writer
+        retrieval, retrieval_run = _retrieval_level(args, graphs, asked, writers, prior, version)
+        live, live_run = _live_level(args, graphs, asked, writers, prior, version)
+        run = {RETRIEVAL: retrieval_run, LIVE: live_run}
+        staging.stage_run(run)
+    return retrieval, live, run
+
+
+def _stored(prior: Prior) -> tuple[Outcomes, Outcomes, Mapping[str, object]]:
+    """The earlier run as it is scored now, with no ask made."""
+
+    def level(name: str) -> Outcomes:
+        return [harness.rescored(row) for kind, row in prior.lines if kind == name]
+
+    return _tagged(RETRIEVAL, level(RETRIEVAL), prior.lookup), level(LIVE), prior.run or {}
 
 
 def _summary_line(retrieval: list, live: list) -> str:
@@ -156,8 +322,12 @@ def main(argv: list[str] | None = None) -> int:
     index.KG_DIR = kg_dir
     try:
         _check_options(args)
-        retrieval, live, used, meta = _run(args, kg_dir)
-        _write_report(args.out, report.render(retrieval, live, used, meta))
+        prior = _read_prior(args)
+        if args.render:
+            retrieval, live, run = _stored(prior)
+        else:
+            retrieval, live, run = _run(args, kg_dir, prior)
+        _write_report(args.out, report.render(retrieval, live, run))
     except (ValueError, RetrievalError, QueryError, llm.LLMError, NotImplementedError) as error:
         print(str(error), file=sys.stderr)
         return 1

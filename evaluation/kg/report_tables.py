@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 
 from evaluation.kg.harness import CONFIGS, Outcome
 from evaluation.kg.questions import TEMPLATES, template_index
@@ -12,7 +13,14 @@ TEMPLATE_HEADER = (
     "| Routing misses | Relations returned on ranking misses |"
 )
 NONE_CELL = "-"
-KG_ON = CONFIGS[0]
+ON, OFF = CONFIGS
+ALL = "all"
+ALL_BUT_LATE = "all except pays_late_to"
+
+
+def count_cell(stats: Mapping[str, float], name: str) -> str:
+    """'k/n (x%)' for the count called `name` in a statistics row."""
+    return f"{int(stats[name + '_count'])}/{int(stats['n'])} ({stats[name]:.1%})"
 
 
 def _is_ranking_miss(row: Outcome) -> bool:
@@ -51,7 +59,7 @@ def _template_row(relation: str, index: int, rows: list[Outcome]) -> str:
 
 def template_table(outcomes: list[Outcome]) -> list[str]:
     """One row per (relation, template) over the KG-on outcomes."""
-    kg_on = [row for row in outcomes if row.config == KG_ON]
+    kg_on = [row for row in outcomes if row.config == ON]
     lines = [TEMPLATE_HEADER, "|" + "---|" * (TEMPLATE_HEADER.count("|") - 1)]
     for relation in TEMPLATES:
         for index in range(len(TEMPLATES[relation])):

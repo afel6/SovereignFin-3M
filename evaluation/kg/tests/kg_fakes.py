@@ -24,6 +24,17 @@ OUTCOME_KEYS = [
     "kg_facts",
     "citation_texts",
     "answer",
+    "question",
+    "head",
+    "ticker",
+    "gold",
+    "latency_ms",
+    "citation_sources",
+    "citation_tickers",
+    "evidence",
+    "lenient_evidence_hit",
+    "lenient_answer_hit",
+    "previous",
 ]
 
 

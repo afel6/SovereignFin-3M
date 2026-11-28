@@ -2,8 +2,10 @@
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,7 +15,7 @@ import orchestrator.llm as llm
 import rag_engine.api
 import rdl_engine.api
 from atlas_kv.api import Fact
-from evaluation.kg import harness, report
+from evaluation.kg import harness, report, scoring
 from evaluation.kg.questions import KGQuestion
 from evaluation.kg.tests.kg_fakes import SECTOR, question
 from orchestrator import graph, nodes, routing
@@ -125,8 +127,8 @@ def test_kg_disabled_restores_decide_after_an_exception() -> None:
     assert routing.decide is original
 
 
-def test_evidence_recorder_collects_texts_from_all_four_engines_and_restores(engines) -> None:
-    """Fails if an engine's records are not collected, or an engine stays wrapped afterwards."""
+def test_evidence_recorder_collects_records_from_the_engines_and_restores(engines) -> None:
+    """Fails if a record has a wrong field, anomalies get recorded, or an engine stays wrapped."""
     before = (
         rag_engine.api.search,
         atlas_kv.api.lookup,
@@ -137,16 +139,21 @@ def test_evidence_recorder_collects_texts_from_all_four_engines_and_restores(eng
     with harness.evidence_recorder() as evidence:
         rag_engine.api.search("q", None, 3)
         atlas_kv.api.lookup("q", None, 3)
+        database.queries.run_named("late_payments", {"ticker": "AAPL"})
         database.queries.run_named("late_payments", {})
         rdl_engine.api.top_anomalies(None, 3)
-    texts = evidence.texts
     assert evidence.kg_relations == ["operates_in_sector"]
-    joined = "\n".join(texts)
-    for part in ("Passage about devices.", "Apple Inc.", "operates_in_sector", SECTOR):
-        assert part in joined
-    assert any("Contoso Supplies" in t and "4" in t for t in texts)
-    assert "Volt Parts" in joined
-    assert "Paid on a weekend" in joined
+    by_source = {r.source: r for r in evidence.records if r.source != "sql"}
+    assert (by_source["rag"].name, by_source["rag"].ticker) == (PASSAGE.context_id, PASSAGE.ticker)
+    assert "Passage about devices." in by_source["rag"].text
+    assert by_source["kg"] == scoring.Record(
+        "kg", "operates_in_sector", None, f"Apple Inc. operates_in_sector {SECTOR}"
+    )
+    sql = [r for r in evidence.records if r.source == "sql"]
+    assert [(r.name, r.ticker) for r in sql] == [("late_payments", "AAPL"), ("late_payments", None)]
+    assert any("Contoso Supplies" in r.text and "4" in r.text for r in sql)
+    assert all("total_rows" not in r.text for r in sql)
+    assert not any("Volt Parts" in r.text for r in evidence.records)
     after = (
         rag_engine.api.search,
         atlas_kv.api.lookup,
@@ -238,7 +245,7 @@ def test_errored_asks_make_the_retrieval_verdict_not_valid(engines) -> None:
     """Fails if errored asks count as hits or the verdict ignores errors."""
     engines.search_reply = RetrievalError("down")
     outcomes = harness.run_retrieval(graph.build_graphs(None), [question()])
-    text = report.render(outcomes, [], 0, {})
+    text = report.render(outcomes, [], {})
     assert "KG on beats KG off (retrieval): not valid" in text
     assert "Errors on | Errors off" in text
     row = next(line for line in text.splitlines() if line.startswith("| all |"))
@@ -356,3 +363,70 @@ def test_nonsense_control_looks_up_once_per_group_and_counts_hits_per_relation(
     assert got == {"operates_in_sector": (1, 2), "supplied_by": (0, 1)}
     assert sorted(calls) == [("hello", ["AAPL"], 8)] * 2 + [("hello", ["MSFT"], 8)]
     assert nodes.KG_K == 8
+
+
+def test_sql_record_text_leaves_out_the_total_rows_value(engines, monkeypatch) -> None:
+    """Catches a row text that includes the total_rows count (it is no part of the answer)."""
+    row = {"vendor_name": "Contoso", "late_count": 4, "total_rows": 777}
+    monkeypatch.setattr(database.queries, "run_named", lambda *a, **k: [row])
+    with harness.evidence_recorder() as evidence:
+        database.queries.run_named("late_payments", {"ticker": "AAPL"})
+    assert evidence.records == [scoring.Record("sql", "late_payments", "AAPL", "Contoso 4")]
+
+
+def test_ask_records_the_question_its_company_and_citation_fields_in_citation_order(
+    engines, monkeypatch
+) -> None:
+    """Catches lost or reordered question fields: sources and tickers must follow the citations."""
+
+    def canned(graphs, request, deadline):
+        cites = [
+            Citation(id=i, source=s, ticker=t, text=i)
+            for i, s, t in (("z1", "sql", "AAPL"), ("a2", "kg", None), ("m3", "rag", "MSFT"))
+        ]
+        return AskResponse(
+            answer="x",
+            outcome="answered",
+            citations=cites,
+            chart=None,
+            route=["rag"],
+            latency_ms=1,
+            mode="cloud",
+            warnings=[],
+        )
+
+    monkeypatch.setattr(graph, "answer", canned)
+    ask = question(gold=("Beta", "Alpha"))
+    got = harness.ask(graph.build_graphs(None), ask, "kg_off")
+    assert got.question == ask.question
+    assert (got.head, got.ticker, got.gold) == ("Apple Inc.", "AAPL", ("Beta", "Alpha"))
+    assert got.citations == ("z1", "a2", "m3")
+    assert got.citation_sources == ("sql", "kg", "rag")
+    assert got.citation_tickers == ("AAPL", None, "MSFT")
+
+
+def _clock(monkeypatch, ticks: list[float]) -> None:
+    """Give harness.perf_counter the scripted readings; the other clocks stay real."""
+    readings = iter(ticks)
+    fake = SimpleNamespace(perf_counter=lambda: next(readings), monotonic=time.monotonic)
+    monkeypatch.setattr(harness, "time", fake)
+
+
+def test_ask_latency_is_the_last_attempts_time_in_whole_milliseconds(engines, monkeypatch) -> None:
+    """Catches a latency of the first attempt, of all attempts together, or one not rounded."""
+    _search_script(monkeypatch, [RetrievalError(store.QDRANT_TIMEOUT), []])
+    _clock(monkeypatch, [0.0, 5.0, 10.0, 10.2504])
+    got = harness.ask(
+        graph.build_graphs(None), question(), "kg_on", before=_fresh_stub(monkeypatch, [])
+    )
+    assert got.attempts == 2
+    assert got.latency_ms == 250
+
+
+def test_ask_records_latency_on_an_error_too(engines, monkeypatch) -> None:
+    """Catches a latency left None when the ask ends in an error."""
+    engines.search_reply = RetrievalError("down")
+    script(monkeypatch, [plan_json(), draft_json("x")])
+    _clock(monkeypatch, [1.0, 1.5])
+    got = harness.ask(graph.build_graphs(None), question(), "kg_on")
+    assert (got.outcome, got.latency_ms) == ("error", 500)
