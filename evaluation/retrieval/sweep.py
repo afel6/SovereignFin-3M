@@ -118,11 +118,16 @@ def rotate(tickers: list[str], ticker: str) -> str:
 
 
 def top_scores(queries: pd.DataFrame, tickers: pd.Series) -> list[float]:
-    """Best dense cosine of each question inside its ticker filter (nan when no result)."""
+    """Best dense cosine of each question inside its ticker filter (nan when no result).
+
+    dense_search answers an empty filter with an unfiltered passage of another ticker, so only a
+    passage of the filter's ticker gives a score.
+    """
     tops = []
     for question, ticker in zip(queries["question"], tickers, strict=True):
         found = api.dense_search(str(question), [str(ticker)], k=1)
-        tops.append(found[0].score if found else math.nan)
+        inside = found and found[0].ticker == str(ticker)
+        tops.append(found[0].score if inside else math.nan)
     return tops
 
 

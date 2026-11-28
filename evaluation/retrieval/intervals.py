@@ -56,8 +56,9 @@ RANKERS_TEXT = (
     "hybrid is search(): dense and BM25 fused with RRF; dense is dense_search(); BM25 is "
     "sparse_search(). All three use the same ticker filter and fallback test: when the best "
     f"dense cosine inside the filter is below {api.MIN_FILTERED_DENSE_SCORE:.2f} "
-    "(api.MIN_FILTERED_DENSE_SCORE) or the filtered result is empty, the query runs "
-    "unfiltered, so the rankers differ only in ranking."
+    "(api.MIN_FILTERED_DENSE_SCORE) or the ranker's own filtered result is empty, the query "
+    "runs unfiltered. BM25's filtered result is also empty when no query word occurs inside "
+    "the filter, so BM25 can fall back where the other two keep the filter."
 )
 
 

@@ -101,7 +101,7 @@ def test_bootstrap_never_draws_all_resamples_at_once(monkeypatch):
     assert sizes == [(500, 5), (500, 5), (200, 5)]
 
 
-def test_bootstrap_default_draws_the_spec_resamples_in_chunks_of_500(monkeypatch):
+def test_bootstrap_default_draws_10000_resamples_in_chunks_of_500(monkeypatch):
     """Catches a wrong default resample count or chunk size."""
     values = random_values(n=4)
     sizes = record_draws(monkeypatch)
@@ -185,7 +185,7 @@ def test_render_unknown_name_is_its_own_ranker_with_a_dash_setting():
 
 
 def test_mode_labels_name_the_ranker_and_setting_of_every_mode():
-    """Catches a wrong ranker label, or a setting text that differs from the spec."""
+    """Catches a wrong ranker label, or a setting text other than the one the report shows."""
     assert len(MODE_LABELS) == 9
     assert MODE_LABELS["oracle"] == (
         "hybrid (RRF)",

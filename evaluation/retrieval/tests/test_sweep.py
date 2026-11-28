@@ -63,8 +63,8 @@ TOPS = {
 Call = namedtuple("Call", "fn query tickers k state")
 
 
-def scored(score):
-    return api.Passage(context_id="x", ticker="AAA", filing="f", text="t", score=score, row_ids=[])
+def scored(score, ticker="AAA"):
+    return api.Passage(context_id="x", ticker=ticker, filing="f", text="t", score=score, row_ids=[])
 
 
 class Fakes:
@@ -106,7 +106,8 @@ class Fakes:
                 raise store.RetrievalError(store.QDRANT_DOWN)
             if fn == "dense_search" and k == 1:
                 top = TOPS.get((query, call.tickers[0]))
-                return [] if top is None else [scored(top)]
+                # like dense_search: an empty filter falls back to an unfiltered passage
+                return [scored(0.9, "OTHER")] if top is None else [scored(top, call.tickers[0])]
             filler = [f"f{i}" for i in range(self.rank(call) - 1)]
             return passages(*filler, CONTEXT[query])
 
@@ -161,7 +162,7 @@ EXPECTED_SCORES = [
 ]
 
 
-def test_run_writes_the_seven_modes_in_spec_order_and_the_scores_file(tmp_path, fakes):
+def test_run_writes_the_seven_modes_in_order_and_the_scores_file(tmp_path, fakes):
     """Catches a wrong mode order, a mislabelled mode, a wrong rank per mode, a rotation from
     the split's tickers only (BBB would go to DDD), no wrap of the last ticker, a nan that is
     dropped or written other than repr, a rounded float, or CRLF."""
@@ -391,7 +392,7 @@ def test_threshold_table_matches_hand_computed_shares_and_recall(tmp_path, fakes
     ]
 
 
-def test_percentile_line_has_the_spec_percentiles_of_the_finite_tops(tmp_path, fakes):
+def test_percentile_line_has_the_p1_to_p99_points_of_the_finite_tops(tmp_path, fakes):
     """Catches percentiles that include nan, other percentile points, swapped right and wrong
     tickers, or a different rounding."""
     _, out, _, _ = report_only(tmp_path)

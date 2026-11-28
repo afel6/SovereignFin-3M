@@ -2,7 +2,7 @@
 
 Each cell is the mean over queries with a 95% bootstrap interval: 10000 resamples of the queries with replacement, seed 20261125, 2.5th and 97.5th percentiles. Recall@k is the share of the query's relevant contexts ranked in the first k; MRR@10 is 1 / best rank within 10, else 0. Queries are resampled one by one; paired differences use the same resampled queries in both modes.
 
-hybrid is search(): dense and BM25 fused with RRF; dense is dense_search(); BM25 is sparse_search(). All three use the same ticker filter and fallback test: when the best dense cosine inside the filter is below 0.65 (api.MIN_FILTERED_DENSE_SCORE) or the filtered result is empty, the query runs unfiltered, so the rankers differ only in ranking.
+hybrid is search(): dense and BM25 fused with RRF; dense is dense_search(); BM25 is sparse_search(). All three use the same ticker filter and fallback test: when the best dense cosine inside the filter is below 0.65 (api.MIN_FILTERED_DENSE_SCORE) or the ranker's own filtered result is empty, the query runs unfiltered. BM25's filtered result is also empty when no query word occurs inside the filter, so BM25 can fall back where the other two keep the filter.
 
 Sources: evaluation/retrieval/rows_test.csv, evaluation/retrieval/rows_test_ablation.csv
 
