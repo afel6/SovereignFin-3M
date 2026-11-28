@@ -1,10 +1,13 @@
 """Tests for the mock HTTP server (orchestrator/mock_server.py)."""
 
+import json
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
-from orchestrator.api_contract import AskResponse, HealthResponse
-from orchestrator.mock_server import app
+from orchestrator.api_contract import TRACE_ORDER, AskResponse, HealthResponse
+from orchestrator.mock_server import KEYWORDS, app
 from orchestrator.tests.backend_fakes import (
     CHUNK_BYTES,
     DETAIL_CASES,
@@ -281,3 +284,35 @@ def test_422_detail_is_the_error_list_without_input_and_ctx(body, expected):
     reply = client.post("/ask", json=body)
     assert reply.status_code == 422
     assert reply.json() == {"detail": expected}
+
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "mock_responses.json"
+TOOL_STEPS = ("rag", "sql", "anomaly", "kg")
+TRACE_QUESTIONS = ["revenue", "late", "anomal", "Tell me a joke"]
+
+
+@pytest.mark.parametrize("question", TRACE_QUESTIONS)
+def test_canned_trace_follows_the_route_and_outcome(question):
+    """Fails if a canned trace misorders steps or marks tools, check or chart wrongly."""
+    body = ask_ok(question)
+    assert [t.step for t in body.trace] == list(TRACE_ORDER)
+    for item in body.trace:
+        ran = item.step in ("plan", "write")
+        ran = ran or (item.step in TOOL_STEPS and item.step in body.route)
+        ran = ran or (item.step in ("check", "chart") and body.outcome == "answered")
+        assert item.status == ("ok" if ran else "skipped")
+        assert (item.ms > 0) if ran else (item.ms == 0)
+
+
+@pytest.mark.parametrize(
+    ("question", "key"), list(zip(TRACE_QUESTIONS, [*KEYWORDS, "no_match"], strict=True))
+)
+def test_trace_is_the_only_change_to_the_fixture_reply(question, key):
+    """Fails if adding the trace altered any other field of a canned reply."""
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))[key]
+    reply = ask(question).json()
+    reply.pop("trace")
+    for field in ("mode", "latency_ms"):
+        reply.pop(field)
+        fixture.pop(field, None)
+    assert reply == fixture

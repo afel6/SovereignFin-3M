@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 
-from orchestrator import guard_out, llm, nodes
-from orchestrator.api_contract import AskRequest, AskResponse
+from orchestrator import guard_out, llm, messages, nodes
+from orchestrator.api_contract import TRACE_ORDER, AskRequest, AskResponse, TraceStep
 from orchestrator.state import AskState, RunContext
 
 if TYPE_CHECKING:
@@ -29,6 +31,24 @@ _STEPS = {
     "chart": nodes.chart_node,
     "finish": nodes.finish_node,
 }
+
+# Graph step -> the trace step it is reported as; guard_in and finish are not reported.
+TRACE_STEPS = {
+    "plan": "plan",
+    "rag": "rag",
+    "sql": "sql",
+    "anomaly": "anomaly",
+    "kg": "kg",
+    "synthesize": "write",
+    "guard_out": "check",
+    "chart": "chart",
+}
+# A tool whose result carries one of these could not run (all or part of its work): "failed".
+TOOL_NOT_RUN = frozenset(
+    {messages.W_SQL_NOT_RUN, messages.W_ANOMALY_NOT_RUN, messages.W_KG_NOT_READY}
+)
+MS_PER_SECOND = 1000
+NOT_REACHED = (0, "skipped")
 
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
@@ -68,10 +88,28 @@ def _steps(guard: str, retrieval: str) -> dict:
     return steps
 
 
+def _status(name: str, update: dict) -> str:
+    tool = update.get(name) if name in nodes.TOOL_NODES else None
+    return "failed" if tool and TOOL_NOT_RUN.intersection(tool["warnings"]) else "ok"
+
+
+def _timed(name: str, step: Callable[[AskState, Runtime[RunContext]], dict]) -> Callable:
+    """The step, recording its time and status in the run's trace when it returns."""
+
+    def run(state: AskState, runtime: Runtime[RunContext]) -> dict:
+        started = time.perf_counter()
+        update = step(state, runtime)
+        ms = round((time.perf_counter() - started) * MS_PER_SECOND)
+        runtime.context.trace[TRACE_STEPS[name]] = (ms, _status(name, update))
+        return update
+
+    return run
+
+
 def _builder(steps: dict) -> StateGraph:
     builder = StateGraph(AskState, context_schema=RunContext)
     for name, step in steps.items():
-        builder.add_node(name, step)
+        builder.add_node(name, _timed(name, step) if name in TRACE_STEPS else step)
     builder.add_edge(START, "guard_in")
     builder.add_conditional_edges("guard_in", _after_guard_in, ["plan", "finish"])
     builder.add_conditional_edges("plan", _after_plan, [*nodes.TOOL_NODES, "finish"])
@@ -132,4 +170,10 @@ def answer(graphs: Graphs, request: AskRequest, deadline: float) -> AskResponse:
             graphs.persistent, request.question, request.thread_id, ctx, deadline
         )
     sealed = guard_out.seal(state["result"])
-    return AskResponse(**sealed, latency_ms=0, mode=request.mode)
+    return AskResponse(**sealed, latency_ms=0, mode=request.mode, trace=_trace(ctx))
+
+
+def _trace(ctx: RunContext) -> list[TraceStep]:
+    """Every trace step in the fixed order; a step the run did not reach is skipped."""
+    steps = [(step, *ctx.trace.get(step, NOT_REACHED)) for step in TRACE_ORDER]
+    return [TraceStep(step=step, ms=ms, status=status) for step, ms, status in steps]

@@ -48,7 +48,9 @@ def test_default_switches_change_nothing(name, stub_llm, fake_engines):
     fake_engines.calls.clear()
     stub_llm(list(flow.replies))
     named = ask(graph.build_graphs(None, guard="on", retrieval="hybrid"), flow.question)
-    assert named.model_dump_json() == plain.model_dump_json()
+    # The trace's milliseconds differ between runs; its steps and statuses must not.
+    assert named.model_dump_json(exclude={"trace"}) == plain.model_dump_json(exclude={"trace"})
+    assert [(s.step, s.status) for s in named.trace] == [(s.step, s.status) for s in plain.trace]
     assert fake_engines.calls == plain_calls
 
 

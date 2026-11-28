@@ -1,5 +1,8 @@
 """HTTP API: POST /ask answers a question through the graph, GET /health reports the services.
 
+The read-only dashboard routes (/api/dashboard/*) and the app page (/app) come from
+orchestrator.dashboard.routes, behind the same Host check and request guards.
+
 Run it with `uv run --env-file .env python -m orchestrator` (binds 127.0.0.1:8000).
 """
 
@@ -45,6 +48,7 @@ from orchestrator.api_contract import (  # noqa: E402
     HealthComponents,
     HealthResponse,
 )
+from orchestrator.dashboard import routes as dashboard_routes  # noqa: E402
 from orchestrator.http_guards import ASK_PATH, add_request_guards  # noqa: E402
 from orchestrator.mock_server import ALLOWED_ORIGINS  # noqa: E402
 from rag_engine import api as rag_api  # noqa: E402
@@ -271,6 +275,7 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
         allow_credentials=False,
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+    app.include_router(dashboard_routes.make_router())
 
     @app.post(ASK_PATH, response_model=AskResponse, responses=ERROR_RESPONSES)
     async def ask(request: AskRequest) -> Response | AskResponse:

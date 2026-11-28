@@ -2,7 +2,8 @@
 
 It serves the same models and status codes as the real server, with the same 413 body cap
 and 422 bodies. The answer is picked by keyword in the question; mode "local" always
-returns 503.
+returns 503. Every answer carries a canned trace: the tools of its route ran, the others
+were skipped, and the check and chart steps ran only for an answered question.
 
 Run it:
     uv run uvicorn orchestrator.mock_server:app --host 127.0.0.1 --port 8000
@@ -16,11 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import TypeAdapter
 
 from orchestrator.api_contract import (
+    TRACE_ORDER,
     AskRequest,
     AskResponse,
     ErrorDetail,
     HealthComponents,
     HealthResponse,
+    TraceStep,
 )
 from orchestrator.http_guards import ASK_PATH, add_request_guards
 from orchestrator.llm import LOCAL_NOT_CONFIGURED
@@ -32,6 +35,19 @@ REQUIRED_KEYS = frozenset((*KEYWORDS, NO_MATCH_KEY))
 ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:8501"]
 MS_PER_SECOND = 1000
 STATUS_LOCAL_UNAVAILABLE = 503
+# Typical milliseconds per step of a live answer, shown in the canned traces.
+CANNED_STEP_MS = {
+    "plan": 900,
+    "rag": 450,
+    "sql": 40,
+    "anomaly": 35,
+    "kg": 120,
+    "write": 1800,
+    "check": 6,
+    "chart": 1,
+}
+TOOL_STEPS = frozenset({"rag", "sql", "anomaly", "kg"})
+AFTER_ANSWER_STEPS = frozenset({"check", "chart"})
 
 
 def _load_responses() -> dict[str, AskResponse]:
@@ -46,7 +62,27 @@ def _load_responses() -> dict[str, AskResponse]:
     return responses
 
 
-RESPONSES = _load_responses()
+def _ran(step: str, reply: AskResponse) -> bool:
+    if step in TOOL_STEPS:
+        return step in reply.route
+    return step not in AFTER_ANSWER_STEPS or reply.outcome == "answered"
+
+
+def _canned_trace(reply: AskResponse) -> list[TraceStep]:
+    """A trace in the fixed order: plan and write ran, the route's tools ran and the others were
+    skipped, and check and chart ran only for an answered reply."""
+    return [
+        TraceStep(step=step, ms=CANNED_STEP_MS[step], status="ok")
+        if _ran(step, reply)
+        else TraceStep(step=step, ms=0, status="skipped")
+        for step in TRACE_ORDER
+    ]
+
+
+RESPONSES = {
+    key: reply.model_copy(update={"trace": _canned_trace(reply)})
+    for key, reply in _load_responses().items()
+}
 
 app = FastAPI(title="SovereignFin-3M mock API", version="0.1.0")
 add_request_guards(app)

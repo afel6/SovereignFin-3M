@@ -3,10 +3,17 @@
 Every state value is a JSON primitive, list or dict, so any checkpointer can store it.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
-from orchestrator.api_contract import ChartValue, Mode, Outcome, Source
+from orchestrator.api_contract import (
+    ChartValue,
+    Mode,
+    Outcome,
+    Source,
+    TraceStatus,
+    TraceStepName,
+)
 
 
 class Evidence(TypedDict):
@@ -106,7 +113,13 @@ class AskState(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class RunContext:
-    """Per-run settings, never checkpointed; deadline is an absolute time.monotonic() value."""
+    """Per-run settings, never checkpointed; deadline is an absolute time.monotonic() value.
+
+    `trace` collects (milliseconds, status) per trace step name as the graph's steps finish.
+    """
 
     mode: Mode
     deadline: float
+    trace: dict[TraceStepName, tuple[int, TraceStatus]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
