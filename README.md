@@ -16,6 +16,29 @@ University team project, in active development. The HTTP contract and mock serve
 
 **Planned:** local LLM mode with Ollama, and the full RAG / relational-deep-learning / knowledge-graph engines.
 
+## Demo — mock server
+
+Start the mock server, then ask it a question. It picks a canned answer by keyword (`revenue`, `late`, `anomal`):
+
+```bash
+uv run uvicorn orchestrator.mock_server:app --port 8000
+curl -s http://127.0.0.1:8000/health
+curl -s -X POST http://127.0.0.1:8000/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "Did revenue grow year over year?", "mode": "cloud"}'
+```
+
+```json
+{
+  "answer": "Sample answer: ACME reports that revenue grew year over year, driven mainly by subscription sales. The figures in this mock response are illustrative only.",
+  "outcome": "answered",
+  "route": ["rag"],
+  "mode": "cloud"
+}
+```
+
+Try `late` for late payments by vendor, and `anomal` for the top anomaly scores — both return a chart in the response.
+
 ## How it fits together
 
 ```mermaid
