@@ -118,6 +118,7 @@ def test_invalid_question_never_sent(api, question):
         "ftp://localhost",
         "http://",
         "http://localhost:abc",
+        "http://localhost:9000/api",
         "http://localhost?",
         "http://name:password@localhost",
         "https://localhost?token=value",
@@ -169,6 +170,16 @@ def test_invalid_settings_never_sent(api, thread_id):
 def test_unavailable_with_empty_detail(api, detail):
     def respond(request):
         return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, json={"detail": detail})
+
+    with connection.create_client(transport=httpx.MockTransport(respond)) as client:
+        assert api.ask(client, "Question?", "cloud") == api.ApiError(
+            "The API is unavailable.", HTTPStatus.SERVICE_UNAVAILABLE
+        )
+
+
+def test_unavailable_with_non_json_detail(api):
+    def respond(request):
+        return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, text="<html>Unavailable</html>")
 
     with connection.create_client(transport=httpx.MockTransport(respond)) as client:
         assert api.ask(client, "Question?", "cloud") == api.ApiError(
