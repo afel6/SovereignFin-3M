@@ -99,29 +99,59 @@ def _fused(models: Any, store: Any, dense: list[float], sparse: Any, depth: int,
     )
 
 
-def _hybrid_ranked(models: Any, store: Any, client: Any, emb: Any, text: str, tickers: Any) -> Any:
-    """Fused dense and sparse search; the result of `_search` with hybrid=True."""
+def _checked_ranked(
+    models: Any, store: Any, client: Any, request_for: Any, dense: list[float], tickers: Any
+) -> Any:
+    """Rank `request_for(filter)` inside the ticker filter, else `request_for(None)`.
+
+    The filtered result stands when it is not empty and the best dense cosine inside the
+    filter reaches MIN_FILTERED_DENSE_SCORE (one batch call); otherwise one unfiltered call.
+    """
     storable, k = tickers
-    dense = emb.dense_query(text)
-    sparse = emb.sparse_query(text)
-    depth = max(PREFETCH_LIMIT, k)
-
-    def fused(flt: Any) -> Any:
-        return _fused(models, store, dense, sparse, depth, flt)
-
     if storable:
         flt = _ticker_filter(models, storable)
         top_dense = models.QueryRequest(
             query=[dense], using=store.DENSE_VECTOR, filter=flt, limit=1
         )
         responses = store.run_query(
-            lambda: client.query_batch_points(store.COLLECTION, [fused(flt), top_dense])
+            lambda: client.query_batch_points(store.COLLECTION, [request_for(flt), top_dense])
         )
         points, dense_top = responses[0].points, responses[1].points
         if points and dense_top and dense_top[0].score >= MIN_FILTERED_DENSE_SCORE:
             return _ranked(points, storable, k)
-    responses = store.run_query(lambda: client.query_batch_points(store.COLLECTION, [fused(None)]))
+    responses = store.run_query(
+        lambda: client.query_batch_points(store.COLLECTION, [request_for(None)])
+    )
     return _ranked(responses[0].points, storable, k)
+
+
+def _hybrid_ranked(models: Any, store: Any, client: Any, emb: Any, text: str, tickers: Any) -> Any:
+    """Fused dense and sparse search: the ranking of search()."""
+    dense = emb.dense_query(text)
+    sparse = emb.sparse_query(text)
+    depth = max(PREFETCH_LIMIT, tickers[1])
+
+    def fused(flt: Any) -> Any:
+        return _fused(models, store, dense, sparse, depth, flt)
+
+    return _checked_ranked(models, store, client, fused, dense, tickers)
+
+
+def _sparse_ranked(models: Any, store: Any, client: Any, emb: Any, text: str, tickers: Any) -> Any:
+    """BM25-only search with the ticker filter and fallback test of search().
+
+    The dense query vector is used only for that fallback test, never for the ranking.
+    """
+    dense = emb.dense_query(text)
+    sparse = emb.sparse_query(text)
+    depth = max(PREFETCH_LIMIT, tickers[1])
+
+    def request(flt: Any) -> Any:
+        return models.QueryRequest(
+            query=sparse, using=store.SPARSE_VECTOR, filter=flt, limit=depth, with_payload=True
+        )
+
+    return _checked_ranked(models, store, client, request, dense, tickers)
 
 
 def _ticker_filter(models: Any, storable: list[str]) -> Any:
@@ -151,7 +181,7 @@ def _dense_ranked(models: Any, store: Any, client: Any, emb: Any, text: str, tic
     return _ranked(run(None), storable, k)
 
 
-def _search(query: str, tickers: list[str] | None, k: int, hybrid: bool) -> list[Passage]:
+def _search(query: str, tickers: list[str] | None, k: int, ranked: Any) -> list[Passage]:
     if k < 1 or not query.strip():
         return []
     from qdrant_client import models
@@ -163,13 +193,12 @@ def _search(query: str, tickers: list[str] | None, k: int, hybrid: bool) -> list
     storable = [t for t in tickers or [] if _storable(t)]
     emb = embedding.get_embedder()
     client = store.get_client()
-    ranked = _hybrid_ranked if hybrid else _dense_ranked
     return ranked(models, store, client, emb, text, (storable, k))
 
 
 def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
     """Return the k passages most relevant to the query, optionally limited to tickers."""
-    return _search(query, tickers, k, hybrid=True)
+    return _search(query, tickers, k, _hybrid_ranked)
 
 
 def dense_search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
@@ -177,7 +206,15 @@ def dense_search(query: str, tickers: list[str] | None = None, k: int = 5) -> li
 
     The question-answering service uses search().
     """
-    return _search(query, tickers, k, hybrid=False)
+    return _search(query, tickers, k, _dense_ranked)
+
+
+def sparse_search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
+    """BM25-only search for the retrieval ablation in the evaluation.
+
+    The question-answering service uses search().
+    """
+    return _search(query, tickers, k, _sparse_ranked)
 
 
 def require_values(frame: Any, columns: Sequence[str]) -> None:

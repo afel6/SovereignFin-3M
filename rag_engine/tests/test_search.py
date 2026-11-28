@@ -283,7 +283,7 @@ def test_equal_scores_are_ordered_by_context_id_before_the_cut(
 @pytest.mark.parametrize("query", [C1, C3, "zorblax gimlet"])
 def test_search_is_the_hybrid_form_of_the_shared_search(indexed, query, tickers):
     """Catches a public search that no longer returns the hybrid result of the shared body."""
-    assert api.search(query, tickers, k=5) == api._search(query, tickers, 5, hybrid=True)
+    assert api.search(query, tickers, k=5) == api._search(query, tickers, 5, api._hybrid_ranked)
 
 
 def test_dense_search_ranks_by_the_dense_score_alone(indexed):
@@ -358,3 +358,164 @@ def test_dense_search_replaces_a_lone_surrogate_in_the_query(indexed, fake_embed
     """Catches a dense_search that sends the raw query with a lone surrogate to the embedder."""
     assert api.dense_search("zorblax \ud800 quindle", ["AAA"], k=5)
     assert fake_embedder.queries == ["zorblax � quindle"]
+
+
+def _filter_tickers(flt):
+    (condition,) = flt.must
+    assert condition.key == "ticker"
+    return condition.match.any
+
+
+def test_sparse_search_ranks_by_the_sparse_score_alone(indexed):
+    """Catches a sparse_search that fuses a dense branch, or ranks by the dense score."""
+    query = "longw0 longw20 longw35 zorblax"
+    result = api.sparse_search(query, None, k=5)
+    # Sparse: LONG matches three query terms and C1 one, all terms equally rare (3:1).
+    # Dense: C1 shares 1/2 of a window, no LONG window holds more than one query term.
+    assert _ids(result) == [indexed[LONG], indexed[C1]]
+    assert result[0].score == pytest.approx(3 * result[1].score)
+    assert _ids(api.dense_search(query, None, k=5))[0] == indexed[C1]
+
+
+@pytest.mark.parametrize("k", [5, 60])
+def test_sparse_search_sends_one_batch_of_sparse_and_dense_top1(indexed, calls, fake_embedder, k):
+    """Catches a sparse_search that drops the filter, fuses, or sends no dense top-1 request."""
+    result = api.sparse_search(C1, ["AAA"], k=k)
+    assert result[0].context_id == indexed[C1]
+    (requests,) = calls
+    sparse, top1 = requests
+    assert sparse.prefetch is None
+    assert sparse.query == fake_embedder.sparse_query(C1)
+    assert sparse.using == store.SPARSE_VECTOR
+    assert sparse.limit == max(api.PREFETCH_LIMIT, k)
+    assert sparse.with_payload is True
+    assert _filter_tickers(sparse.filter) == ["AAA"]
+    assert top1.prefetch is None
+    assert top1.query == [fake_embedder.dense_query(C1)]
+    assert top1.using == store.DENSE_VECTOR
+    assert top1.limit == 1
+    assert _filter_tickers(top1.filter) == ["AAA"]
+
+
+@pytest.mark.parametrize(
+    ("query", "tickers", "requests_sent"),
+    [
+        ("zorblax vexmire plunthak drobble wistrel", ["AAA"], 2),  # filtered hit, weak dense
+        (C2, ["AAA"], 2),  # filtered sparse result empty
+        (C2, ["ZZZ"], 2),
+        (C2, ["\ud800"], 1),
+        (C2, None, 1),
+        (C2, [], 1),
+    ],
+)
+def test_sparse_search_falls_back_to_one_unfiltered_sparse_request(
+    indexed, calls, fake_embedder, query, tickers, requests_sent
+):
+    """Catches a sparse_search that keeps a non-empty filtered result below the dense minimum."""
+    result = api.sparse_search(query, tickers, k=5)
+    assert result[0].context_id == indexed[C2]
+    assert len(calls) == requests_sent
+    (fallback,) = calls[-1]
+    assert fallback.filter is None
+    assert fallback.prefetch is None
+    assert fallback.query == fake_embedder.sparse_query(query)
+    assert fallback.using == store.SPARSE_VECTOR
+    assert fallback.limit == max(api.PREFETCH_LIMIT, 5)
+    assert fallback.with_payload is True
+
+
+def test_sparse_search_keeps_filtered_results_above_the_minimum_dense_score(
+    indexed, calls, monkeypatch
+):
+    """Catches a sparse_search that falls back although the filtered dense top score is high."""
+    monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.5)
+    result = api.sparse_search("gimlet snorvik palendra vexmire", ["AAA"], k=5)
+    assert indexed[C2] not in _ids(result)
+    assert indexed[C3] in _ids(result)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("query", "k"), [(C1, 0), (C1, -1), ("", 5), ("  \n", 5)])
+def test_sparse_search_with_no_work_returns_nothing(indexed, calls, fake_embedder, query, k):
+    """Catches a sparse_search with k<1 or a blank query that reaches the embedder or Qdrant."""
+    assert api.sparse_search(query, ["AAA"], k=k) == []
+    assert calls == []
+    assert fake_embedder.queries == []
+
+
+def test_sparse_search_replaces_a_lone_surrogate_and_embeds_both_queries(indexed, fake_embedder):
+    """Catches a raw surrogate reaching the embedder, or a missing dense query."""
+    assert api.sparse_search("zorblax \ud800 quindle", ["AAA"], k=5)
+    assert fake_embedder.queries == ["zorblax � quindle"] * 2
+
+
+def test_sparse_search_reports_the_requested_ticker(indexed):
+    """Catches a sparse_search Passage whose ticker ignores the requested ticker."""
+    found = [p for p in api.sparse_search(C3, ["BBB"], k=5) if p.context_id == indexed[C3]]
+    assert [(p.ticker, p.text, p.filing) for p in found] == [("BBB", C3, found[0].filing)]
+    assert found[0].row_ids == sorted(found[0].row_ids)
+    assert len(found[0].row_ids) == 2
+
+
+@pytest.mark.parametrize("tickers", [None, ["AAA"]])
+@pytest.mark.parametrize(("k", "expected"), [(2, ["a", "b"]), (4, ["a", "b", "c", "d"])])
+def test_sparse_search_orders_equal_scores_by_context_id_before_the_cut(
+    monkeypatch, fake_embedder, tickers, k, expected
+):
+    """Catches a sparse tie order that follows Qdrant, or a k cut made before the tie order."""
+    canned = _canned_points()
+    client = SimpleNamespace(
+        query_batch_points=lambda collection, requests: [
+            SimpleNamespace(points=canned[: r.limit]) for r in requests
+        ]
+    )
+    monkeypatch.setattr(store, "get_client", lambda: client)
+    monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.0)
+    assert _ids(api.sparse_search("zorblax quindle", tickers, k=k)) == expected
+
+
+def _assert_fused_request(request, fake_embedder, text, tickers, depth):
+    dense_branch, sparse_branch = request.prefetch
+    assert dense_branch.query == [fake_embedder.dense_query(text)]
+    assert dense_branch.using == store.DENSE_VECTOR
+    assert sparse_branch.query == fake_embedder.sparse_query(text)
+    assert sparse_branch.using == store.SPARSE_VECTOR
+    for branch in (dense_branch, sparse_branch):
+        assert branch.limit == depth
+        assert branch.prefetch is None
+        if tickers is None:
+            assert branch.filter is None
+        else:
+            assert _filter_tickers(branch.filter) == tickers
+    assert request.query == models.FusionQuery(fusion=models.Fusion.RRF)
+    assert request.limit == 2 * depth
+    assert request.filter is None
+    assert request.with_payload is True
+
+
+@pytest.mark.parametrize("k", [5, 60])
+def test_search_filtered_batch_is_fused_prefetch_plus_dense_top1(
+    indexed, calls, fake_embedder, monkeypatch, k
+):
+    """Catches a search whose prefetch, RRF, limits, filter placement or top-1 request drift."""
+    monkeypatch.setattr(api, "MIN_FILTERED_DENSE_SCORE", 0.5)
+    text = "gimlet snorvik palendra vexmire"
+    api.search(text, ["AAA"], k=k)
+    (requests,) = calls
+    fused, top1 = requests
+    _assert_fused_request(fused, fake_embedder, text, ["AAA"], max(api.PREFETCH_LIMIT, k))
+    assert top1.prefetch is None
+    assert top1.query == [fake_embedder.dense_query(text)]
+    assert top1.using == store.DENSE_VECTOR
+    assert top1.limit == 1
+    assert _filter_tickers(top1.filter) == ["AAA"]
+
+
+@pytest.mark.parametrize("k", [5, 60])
+def test_search_fallback_is_one_unfiltered_fused_request(indexed, calls, fake_embedder, k):
+    """Catches a fallback that keeps the filter in a prefetch or is not the same fused shape."""
+    api.search(C2, ["ZZZ"], k=k)
+    first, fallback = calls
+    assert len(first) == 2
+    (request,) = fallback
+    _assert_fused_request(request, fake_embedder, C2, None, max(api.PREFETCH_LIMIT, k))

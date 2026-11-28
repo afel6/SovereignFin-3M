@@ -9,6 +9,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from data_pipeline.contract.reference import CLEANED_SCHEMA
+from evaluation.retrieval import __main__ as cli
 from evaluation.retrieval.__main__ import (
     DATA_UNOPENABLE,
     DATA_UNREADABLE,
@@ -489,3 +490,143 @@ def test_rows_path_that_is_a_folder_prints_one_line_and_returns_1(tmp_path, fake
     err = capsys.readouterr().err
     assert err.splitlines() == [ROWS_UNWRITABLE]
     assert "Traceback" not in err
+
+
+PACE_INVALID = "--pace must be a finite number, 0 or more."
+
+
+class PaceSpy:
+    """Stands in for paced(): records the interval and whether the run happened inside it."""
+
+    def __init__(self):
+        self.intervals = []
+        self.active = False
+
+    def __call__(self, interval):
+        spy = self
+        spy.intervals.append(interval)
+
+        class Block:
+            def __enter__(self):
+                spy.active = True
+
+            def __exit__(self, *exc):
+                spy.active = False
+                return False
+
+        return Block()
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "-inf", "abc"])
+def test_invalid_pace_prints_the_one_line_exits_1_and_writes_nothing(
+    tmp_path, fakes, capsys, value
+):
+    """Catches accepting nan/inf/negative, a raw float() error, or writing a report anyway."""
+    path = tmp_path / "rows.csv"
+    code, out = run(tmp_path, "--skip-build", f"--pace={value}", "--rows", str(path))
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [PACE_INVALID]
+    assert not out.exists()
+    assert not path.exists()
+    assert fakes.searches == []
+
+
+def test_pace_wraps_the_whole_run_in_paced_with_the_given_interval(tmp_path, fakes, monkeypatch):
+    """Catches ignoring --pace, pacing only part of the run, or an interval changed on the way."""
+    spy = PaceSpy()
+    seen = []
+    monkeypatch.setattr(cli, "paced", spy)
+    original = fakes.search
+    monkeypatch.setattr(
+        api, "search", lambda *a, **k: (seen.append(spy.active), original(*a, **k))[1]
+    )
+    code, _ = run(tmp_path, "--skip-build", "--pace", "2.5")
+    assert code == 0
+    assert spy.intervals == [2.5]
+    assert seen and all(seen)
+    assert spy.active is False
+
+
+def test_default_pace_is_zero_so_nothing_is_paced(tmp_path, fakes, monkeypatch):
+    """Catches a non-zero default pace that would slow every run."""
+    spy = PaceSpy()
+    monkeypatch.setattr(cli, "paced", spy)
+    run(tmp_path, "--skip-build")
+    assert spy.intervals in ([], [0], [0.0])
+
+
+def test_pacing_ends_when_the_run_fails(tmp_path, fakes, monkeypatch):
+    """Catches leaving the store wrapped when a RetrievalError ends the run."""
+    original = store.run_query
+    fakes.search_error = store.RetrievalError(RETRIEVAL_ERROR)
+    code, _ = run(tmp_path, "--skip-build", "--pace", "0.5")
+    assert code == 1
+    assert store.run_query is original
+
+
+def test_settings_gives_three_prefixed_modes_in_order_and_the_unprefixed_ones(fakes):
+    """Catches a prefix applied to the wrong modes, a different order, or a prefix that sticks."""
+    queries = pandas.DataFrame(
+        {
+            "row_id": ["r1"],
+            "ticker": ["AAA"],
+            "question": [question("r1")],
+            "qgroup_id": ["g1"],
+            "context_id": ["c1"],
+            "mentions_company": [True],
+        }
+    )
+    relevant = {"g1": {"c1"}}
+    scores, rows = cli.settings(queries, relevant, fakes.search, "bm25_")
+    assert [r.mode for r in rows] == ["bm25_oracle", "bm25_on", "bm25_off"]
+    assert [r.ranks for r in rows] == [(1,), (1,), (2,)]
+    assert [s.queries for s in scores] == [1, 1, 1]
+    _, plain = cli.settings(queries, relevant, fakes.search, "")
+    assert [r.mode for r in plain] == ["oracle", "on", "off"]
+
+
+def test_row_scores_uses_the_search_it_is_given(fakes):
+    """Catches a hard-wired api.search that ignores the search argument."""
+    calls = []
+
+    def other(query, tickers=None, k=5):
+        calls.append((query, tickers, k))
+        return passages("c1")
+
+    rows = pandas.DataFrame({"question": ["q"], "ticker": ["AAA"], "qgroup_id": ["g1"]})
+    found = cli.row_scores(rows, {"g1": {"c1"}}, True, other)
+    assert calls == [("q", ["AAA"], 10)]
+    assert found == [((1.0, 1.0, 1.0, 1.0), (1,))]
+    assert fakes.searches == []
+
+
+DEV_RESULTS = "\n".join(
+    [
+        "# Retrieval evaluation: dev split",
+        "",
+        "Models: dense BAAI/bge-small-en-v1.5 + sparse Qdrant/bm25, fused with RRF.",
+        "",
+        "A retrieved passage is relevant when its context id belongs to any row of the same "
+        "question group.",
+        "",
+        "Recall@k is the share of the relevant passages in the first k results and MRR@10 is "
+        "the mean reciprocal rank of the first relevant passage within 10.",
+        "",
+        HEADER,
+        "|---|---|---|---|---|---|",
+        f"| {ORACLE} | 4 | 0.375 | 0.625 | 1.000 | 0.586 |",
+        f"| {ON} | 3 | 0.500 | 0.500 | 1.000 | 0.714 |",
+        f"| {OFF} | 3 | 0.333 | 0.833 | 1.000 | 0.667 |",
+        "",
+        "The first row uses the dataset's ticker for every question, which the system cannot "
+        "know for questions that do not name the company, so it is an upper bound. The second "
+        "and third rows compare the ticker filter on and off on the same questions.",
+        "",
+    ]
+)
+
+
+def test_results_file_is_byte_identical_to_the_committed_layout(tmp_path, fakes):
+    """Catches any change of the results file layout, line ends or wording."""
+    _, out = run(tmp_path, "--skip-build")
+    assert out.read_bytes() == DEV_RESULTS.encode("utf-8")

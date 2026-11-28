@@ -2,16 +2,20 @@
 
 import argparse
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
 from evaluation.retrieval import metrics
+from evaluation.retrieval.pacing import paced, parse_pace
 from evaluation.retrieval.rows import (
+    K_VALUES,
     MODE_OFF,
     MODE_ON,
     MODE_ORACLE,
+    MRR_K,
     RankRow,
     relevant_ranks,
     write_rows,
@@ -22,8 +26,6 @@ from rag_engine.store import RetrievalError
 REPORT_TEMPLATE = "evaluation/retrieval/results_{split}.md"
 DEFAULT_SPLITS = "evaluation/splits.csv"
 CLEANED_COLUMNS = ["row_id", "ticker", "question", "qgroup_id", "context_id", "mentions_company"]
-K_VALUES = (1, 5, 10)
-MRR_K = 10
 SEARCH_K = 10
 NOT_AVAILABLE = "n/a"
 SETTING_ORACLE = "dataset ticker (oracle filter, upper bound)"
@@ -61,7 +63,10 @@ def relevant_sets(cleaned: pd.DataFrame) -> dict[str, set[str]]:
 
 
 def row_scores(
-    rows: pd.DataFrame, relevant: dict[str, set[str]], use_filter: bool
+    rows: pd.DataFrame,
+    relevant: dict[str, set[str]],
+    use_filter: bool,
+    search: Callable[..., list] = api.search,
 ) -> list[tuple[tuple[float, ...], tuple[int, ...]]]:
     """Search each row's question (filtered by its ticker when use_filter).
 
@@ -69,7 +74,7 @@ def row_scores(
     """
     result = []
     for row in rows.itertuples(index=False):
-        found = api.search(str(row.question), [str(row.ticker)] if use_filter else None, k=SEARCH_K)
+        found = search(str(row.question), [str(row.ticker)] if use_filter else None, k=SEARCH_K)
         ranked = [passage.context_id for passage in found]
         wanted = relevant[str(row.qgroup_id)]
         scores = [metrics.recall_at_k(ranked, wanted, k) for k in K_VALUES]
@@ -161,6 +166,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--out", default=None)
     parser.add_argument("--rows", default=None)
     parser.add_argument("--skip-build", action="store_true")
+    parser.add_argument("--pace", default="0")
     return parser.parse_args(argv)
 
 
@@ -179,16 +185,17 @@ def read_queries(args: argparse.Namespace) -> tuple[pd.DataFrame, pd.DataFrame]:
     return cleaned, cleaned[cleaned["row_id"].astype(str).isin(ids)]
 
 
-def evaluate(args: argparse.Namespace) -> tuple[list[SettingScore], list[RankRow]]:
-    """Score the oracle, same-rows filter-on and filter-off settings; also return the rank rows."""
-    if not args.skip_build:
-        api.build_index(Path(args.cleaned))
-    cleaned, queries = read_queries(args)
+def settings(
+    queries: pd.DataFrame,
+    relevant: dict[str, set[str]],
+    search: Callable[..., list],
+    prefix: str,
+) -> tuple[list[SettingScore], list[RankRow]]:
+    """Score the oracle, filter-on and filter-off settings of one ranker; modes get the prefix."""
     mentioned = queries["mentions_company"].fillna(False).astype(bool).tolist()
-    relevant = relevant_sets(cleaned)
-    filtered = row_scores(queries, relevant, True)
+    filtered = row_scores(queries, relevant, True, search)
     mentions = queries[mentioned]
-    unfiltered = row_scores(mentions, relevant, False)
+    unfiltered = row_scores(mentions, relevant, False, search)
     on_found = [f for f, m in zip(filtered, mentioned, strict=True) if m]
     scores = [
         average(SETTING_ORACLE, [s for s, _ in filtered]),
@@ -196,25 +203,46 @@ def evaluate(args: argparse.Namespace) -> tuple[list[SettingScore], list[RankRow
         average(SETTING_OFF, [s for s, _ in unfiltered]),
     ]
     rows = [
-        *rank_rows(queries, relevant, MODE_ORACLE, filtered),
-        *rank_rows(mentions, relevant, MODE_ON, on_found),
-        *rank_rows(mentions, relevant, MODE_OFF, unfiltered),
+        *rank_rows(queries, relevant, f"{prefix}{MODE_ORACLE}", filtered),
+        *rank_rows(mentions, relevant, f"{prefix}{MODE_ON}", on_found),
+        *rank_rows(mentions, relevant, f"{prefix}{MODE_OFF}", unfiltered),
     ]
     return scores, rows
+
+
+def evaluate(args: argparse.Namespace) -> tuple[list[SettingScore], list[RankRow]]:
+    """Score the oracle, same-rows filter-on and filter-off settings; also return the rank rows."""
+    if not args.skip_build:
+        api.build_index(Path(args.cleaned))
+    cleaned, queries = read_queries(args)
+    return settings(queries, relevant_sets(cleaned), api.search, "")
+
+
+def missing_input(args: argparse.Namespace) -> str | None:
+    """The message for a missing cleaned or split file (cleaned checked first), else None."""
+    if not Path(args.cleaned).exists():
+        return api.CLEANED_MISSING
+    if not Path(args.splits).exists():
+        return SPLITS_MISSING
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the evaluation; print the table and write the report."""
     args = parse_args(argv)
-    out = Path(args.out or REPORT_TEMPLATE.format(split=args.split))
-    if not Path(args.cleaned).exists():
-        print(api.CLEANED_MISSING, file=sys.stderr)
+    try:
+        pace = parse_pace(args.pace)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
-    if not Path(args.splits).exists():
-        print(SPLITS_MISSING, file=sys.stderr)
+    out = Path(args.out or REPORT_TEMPLATE.format(split=args.split))
+    missing = missing_input(args)
+    if missing:
+        print(missing, file=sys.stderr)
         return 1
     try:
-        scores, rows = evaluate(args)
+        with paced(pace):
+            scores, rows = evaluate(args)
         table = render_table(scores)
     except RetrievalError as exc:
         print(str(exc), file=sys.stderr)
