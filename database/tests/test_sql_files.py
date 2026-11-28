@@ -6,6 +6,7 @@ import pytest
 
 from data_pipeline.synth import constants
 from database import queries, rebuild
+from rdl_engine import store
 
 PLACEHOLDER = re.compile(r"%\((\w+)\)s")
 COMMENT = re.compile(r"--[^\n]*")
@@ -15,6 +16,15 @@ EXPECTED_NAMES = {
     "late_payments",
     "top_transactions",
     "anomaly_summary",
+    "dash_summary",
+    "dash_flag_heatmap",
+    "dash_top_flags",
+    "dash_flag_reasons",
+    "dash_company",
+    "dash_spend_sector_month",
+    "dash_top_vendors",
+    "dash_late_rate",
+    "dash_days_to_pay",
 }
 
 
@@ -30,7 +40,7 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
-def test_query_names_are_exactly_the_five_named_queries():
+def test_query_names_are_exactly_the_named_queries():
     assert set(queries.QUERY_PARAMS) == EXPECTED_NAMES
     files = {p.stem for p in queries.QUERIES_DIR.glob("*.sql")}
     assert files == EXPECTED_NAMES
@@ -38,7 +48,15 @@ def test_query_names_are_exactly_the_five_named_queries():
 
 @pytest.mark.parametrize("name", sorted(EXPECTED_NAMES))
 def test_placeholders_match_declared_params(name):
-    assert set(PLACEHOLDER.findall(_query_text(name))) == set(queries.QUERY_PARAMS[name])
+    fixed = set(queries.FIXED_PARAMS.get(name, {}))
+    expected = set(queries.QUERY_PARAMS[name]) | fixed
+    assert set(PLACEHOLDER.findall(_query_text(name))) == expected
+
+
+def test_fixed_params_are_query_names_and_disjoint_from_declared():
+    assert set(queries.FIXED_PARAMS) <= EXPECTED_NAMES
+    for name, fixed in queries.FIXED_PARAMS.items():
+        assert not set(fixed) & set(queries.QUERY_PARAMS[name])
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED_NAMES))
@@ -94,17 +112,53 @@ def test_generator_columns_equal_copy_columns(table, columns):
     assert list(rebuild.CSV_TABLES[table]) == columns
 
 
-LIMITED = {"vendor_payments", "late_payments", "top_transactions"}
+LIMITED = {
+    "vendor_payments",
+    "late_payments",
+    "top_transactions",
+    "dash_top_flags",
+    "dash_top_vendors",
+}
 TOTAL_ROWS_WINDOW = "COUNT(*) OVER () AS total_rows"
 LIMIT_TAIL = "LIMIT %(limit)s::int"
+LIMIT_PLACEHOLDER = "LIMIT %(limit)s"
+FLAG_QUERIES = {
+    "dash_summary",
+    "dash_flag_heatmap",
+    "dash_top_flags",
+    "dash_flag_reasons",
+    "dash_company",
+}
+FLAG_RULE = "a.score >= %(min_score)s::real"
+LATE_RULE = "t.paid_on - t.due_date > %(min_days_late)s"
+MONTH_COLUMN = "date_trunc('month', t.invoice_date)::date AS month"
+REASON_KINDS = (
+    "'amount_spike'",
+    "'duplicate_invoice'",
+    "'weekend_payment'",
+    "'new_vendor_large'",
+    "'split_payment'",
+)
+CASE_BLOCK = re.compile(r"\bCASE\b.*?\bEND\b", re.DOTALL)
 
 
 def _code(name: str) -> str:
     return _squash(COMMENT.sub("", _query_text(name))).strip()
 
 
-def test_exactly_the_limited_queries_have_a_limit():
-    found = {n for n in EXPECTED_NAMES if re.search(r"\bLIMIT\b", _code(n), re.IGNORECASE)}
+def _nospace(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _latest_cte() -> str:
+    start = store.TOP_SQL.index("WITH latest AS (")
+    limit = store.TOP_SQL.index("LIMIT 1", start)
+    end = store.TOP_SQL.index(")", limit) + 1
+    return _nospace(store.TOP_SQL[start:end])
+
+
+def test_exactly_the_limited_queries_take_a_limit_parameter():
+    found = {n for n in EXPECTED_NAMES if LIMIT_PLACEHOLDER in _code(n)}
     assert found == LIMITED
 
 
@@ -114,9 +168,48 @@ def test_total_rows_window_count_only_on_limited_queries(name):
 
 
 @pytest.mark.parametrize("name", sorted(LIMITED))
-def test_total_rows_is_last_column_of_the_single_select(name):
+def test_total_rows_is_last_select_column_and_limit_ends_the_query(name):
     code = _code(name)
-    assert len(re.findall(r"\bSELECT\b", code, re.IGNORECASE)) == 1
-    select_list = re.split(r"\sFROM\s", code, maxsplit=1, flags=re.IGNORECASE)[0]
-    assert select_list.endswith("AS total_rows")
     assert code.endswith(LIMIT_TAIL)
+    assert f"{TOTAL_ROWS_WINDOW} FROM " in code
+
+
+@pytest.mark.parametrize("name", sorted(FLAG_QUERIES))
+def test_flag_queries_use_the_flag_rule_and_the_latest_version(name):
+    code = _code(name)
+    assert FLAG_RULE in code
+    assert _latest_cte() in _nospace(code)
+
+
+def test_anomaly_summary_uses_the_same_flag_rule():
+    assert FLAG_RULE in _code("anomaly_summary")
+
+
+@pytest.mark.parametrize(
+    "name", sorted(n for n in EXPECTED_NAMES if n.startswith("dash_") and n not in FLAG_QUERIES)
+)
+def test_non_flag_dash_queries_do_not_read_scores(name):
+    assert "anomaly_scores" not in _code(name)
+
+
+@pytest.mark.parametrize("name", ["dash_company", "dash_late_rate", "late_payments"])
+def test_late_rule_is_shared(name):
+    assert LATE_RULE in _code(name)
+
+
+def _case_block(name: str) -> str:
+    match = CASE_BLOCK.search(_code(name))
+    assert match, name
+    return match.group(0)
+
+
+def test_reason_case_blocks_are_identical_and_name_every_kind():
+    block = _case_block("dash_top_flags")
+    assert block == _case_block("dash_flag_reasons")
+    for kind in REASON_KINDS:
+        assert kind in block
+
+
+@pytest.mark.parametrize("name", ["dash_flag_heatmap", "dash_spend_sector_month", "dash_late_rate"])
+def test_month_column_is_the_invoice_month(name):
+    assert MONTH_COLUMN in _code(name)

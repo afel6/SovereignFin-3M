@@ -1,5 +1,6 @@
 """Unit tests of parameter validation and run_named against a fake connection."""
 
+import copy
 import threading
 import traceback
 from datetime import date, datetime
@@ -9,6 +10,7 @@ import psycopg
 import pytest
 
 from database import queries
+from orchestrator import routing
 
 WIDE = {"ticker": "AAPL", "start_date": None, "end_date": None, "limit": 5}
 FAKE_PASSWORD = "pw" + "-" + "hunter2"
@@ -16,7 +18,16 @@ FAKE_URL = "postgresql://sf_reader:" + FAKE_PASSWORD + "@db.example.invalid:5432
 BAD_ESCAPE_PASSWORD = "pw" + "%zz" + "-hunter2"
 WAIT_LIMIT_SECONDS = 60
 TINY_LIMIT_SECONDS = 0.05
-NULLABLE = ("late_payments", "top_transactions", "anomaly_summary")
+NULLABLE = ("late_payments", "top_transactions", "anomaly_summary", "dash_top_flags")
+NO_PARAM_DASH = (
+    "dash_summary",
+    "dash_flag_heatmap",
+    "dash_flag_reasons",
+    "dash_spend_sector_month",
+    "dash_top_vendors",
+    "dash_late_rate",
+    "dash_days_to_pay",
+)
 
 
 def _params(name, **override):
@@ -26,6 +37,9 @@ def _params(name, **override):
         "late_payments": {**WIDE, "min_days_late": 0},
         "top_transactions": dict(WIDE),
         "anomaly_summary": {"ticker": "AAPL", "min_score": 0.5},
+        "dash_top_flags": {"limit": 5, "ticker": "AAPL"},
+        "dash_company": {"ticker": "AAPL"},
+        **{n: {} for n in NO_PARAM_DASH},
     }[name]
     return {**base, **override}
 
@@ -102,6 +116,42 @@ def test_min_score_accepted(value):
 @pytest.mark.parametrize("value", [-0.01, 1.01, float("nan"), float("inf"), True])
 def test_min_score_rejected(value):
     _bad("anomaly_summary", min_score=value)
+
+
+@pytest.mark.parametrize("name", NO_PARAM_DASH)
+def test_no_param_dash_queries_take_no_keys(name):
+    assert queries.validate_params(name, {}) == {}
+    with pytest.raises(queries.QueryParamsError, match="limit"):
+        queries.validate_params(name, {"limit": 5})
+
+
+@pytest.mark.parametrize("value", [0, 501, True, "5"])
+def test_dash_top_flags_limit_rejected(value):
+    _bad("dash_top_flags", limit=value)
+
+
+@pytest.mark.parametrize("value", [1, 500])
+def test_dash_top_flags_limit_bounds_pass(value):
+    assert queries.validate_params("dash_top_flags", _params("dash_top_flags", limit=value))
+
+
+def test_dash_company_ticker_must_be_a_string():
+    _bad("dash_company", ticker=None)
+    _bad("dash_company", ticker=5)
+
+
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("dash_summary", {"min_score": 0.1}),
+        ("dash_late_rate", {"min_days_late": 0}),
+        ("dash_days_to_pay", {"bucket_days": 1}),
+        ("dash_top_vendors", {"limit": 5}),
+    ],
+)
+def test_fixed_values_cannot_come_from_the_caller(name, params):
+    with pytest.raises(queries.QueryParamsError):
+        queries.validate_params(name, params)
 
 
 def test_input_mapping_is_not_mutated():
@@ -250,3 +300,39 @@ def test_elapsed_check_after_fetch_without_cancel(install, monkeypatch):
         queries.run_named("company_overview", {"ticker": "AAPL"})
     assert "cancel" not in conn.events
     assert conn.events[-1] == "close"
+
+
+@pytest.mark.parametrize(
+    ("name", "given", "bound"),
+    [
+        (
+            "dash_top_flags",
+            {"limit": 5, "ticker": None},
+            {"limit": 5, "ticker": None, "min_score": 0.5},
+        ),
+        (
+            "dash_company",
+            {"ticker": "INTU"},
+            {"ticker": "INTU", "min_score": 0.5, "min_days_late": 15},
+        ),
+        ("dash_top_vendors", {}, {"limit": 100}),
+        ("dash_days_to_pay", {}, {"bucket_days": 5}),
+        ("dash_late_rate", {}, {"min_days_late": 15}),
+        ("dash_spend_sector_month", {}, {}),
+        ("dash_summary", {}, {"min_score": 0.5}),
+    ],
+)
+def test_run_named_binds_the_fixed_values(install, name, given, bound):
+    conn = install(FakeConn())
+    fixed_before = copy.deepcopy(queries.FIXED_PARAMS)
+    given_before = copy.deepcopy(given)
+    queries.run_named(name, given)
+    assert conn.params == bound
+    assert conn.sql == (queries.QUERIES_DIR / f"{name}.sql").read_text(encoding="utf-8")
+    assert queries.FIXED_PARAMS == fixed_before
+    assert given == given_before
+
+
+def test_thresholds_match_the_agent():
+    assert queries.FLAG_MIN_SCORE == routing.ANOMALY_FLAG_SCORE
+    assert queries.LATE_MIN_DAYS == routing.DEFAULT_MIN_DAYS_LATE

@@ -23,6 +23,12 @@ MIN_SCORE_UPPER = 1.0
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TIMEOUT_MESSAGE = f"The database query took longer than {STATEMENT_TIMEOUT_SECONDS} seconds."
 UNAVAILABLE_MESSAGE = "The database is unavailable."
+# Dashboard rules: flagged = anomaly score at least FLAG_MIN_SCORE;
+# late = paid more than LATE_MIN_DAYS days after the due date.
+FLAG_MIN_SCORE = 0.5
+LATE_MIN_DAYS = 15
+DAYS_TO_PAY_BUCKET_DAYS = 5
+TOP_VENDORS_LIMIT = 100
 
 QUERY_PARAMS: dict[str, frozenset[str]] = {
     "company_overview": frozenset({"ticker"}),
@@ -30,9 +36,32 @@ QUERY_PARAMS: dict[str, frozenset[str]] = {
     "late_payments": frozenset({"ticker", "start_date", "end_date", "min_days_late", "limit"}),
     "top_transactions": frozenset({"ticker", "start_date", "end_date", "limit"}),
     "anomaly_summary": frozenset({"ticker", "min_score"}),
+    "dash_summary": frozenset(),
+    "dash_flag_heatmap": frozenset(),
+    "dash_top_flags": frozenset({"limit", "ticker"}),
+    "dash_flag_reasons": frozenset(),
+    "dash_company": frozenset({"ticker"}),
+    "dash_spend_sector_month": frozenset(),
+    "dash_top_vendors": frozenset(),
+    "dash_late_rate": frozenset(),
+    "dash_days_to_pay": frozenset(),
 }
 # Queries whose ticker may be None (all companies).
-NULLABLE_TICKER = frozenset({"late_payments", "top_transactions", "anomaly_summary"})
+NULLABLE_TICKER = frozenset(
+    {"late_payments", "top_transactions", "anomaly_summary", "dash_top_flags"}
+)
+_FLAG = {"min_score": FLAG_MIN_SCORE}
+# Values a query binds itself; callers never pass them.
+FIXED_PARAMS: dict[str, dict[str, object]] = {
+    "dash_summary": _FLAG,
+    "dash_flag_heatmap": _FLAG,
+    "dash_top_flags": _FLAG,
+    "dash_flag_reasons": _FLAG,
+    "dash_company": {**_FLAG, "min_days_late": LATE_MIN_DAYS},
+    "dash_top_vendors": {"limit": TOP_VENDORS_LIMIT},
+    "dash_late_rate": {"min_days_late": LATE_MIN_DAYS},
+    "dash_days_to_pay": {"bucket_days": DAYS_TO_PAY_BUCKET_DAYS},
+}
 
 
 class QueryError(Exception):
@@ -149,7 +178,7 @@ def _execute(conn: psycopg.Connection, sql_text: str, params: dict[str, object])
 
 def run_named(name: str, params: Mapping[str, object]) -> list[dict]:
     """Run a named query with validated parameters and return its rows as dicts."""
-    values = validate_params(name, params)
+    values = {**validate_params(name, params), **FIXED_PARAMS.get(name, {})}
     sql_text = (QUERIES_DIR / f"{name}.sql").read_text(encoding="utf-8")
     url = os.environ.get("DATABASE_URL")
     if not url:
