@@ -25,6 +25,8 @@ EXPECTED_NAMES = {
     "dash_top_vendors",
     "dash_late_rate",
     "dash_days_to_pay",
+    "dash_flag_windows",
+    "dash_exhibit",
 }
 
 
@@ -128,10 +130,16 @@ FLAG_QUERIES = {
     "dash_top_flags",
     "dash_flag_reasons",
     "dash_company",
+    "dash_flag_windows",
+    "dash_exhibit",
 }
 FLAG_RULE = "a.score >= %(min_score)s::real"
 LATE_RULE = "t.paid_on - t.due_date > %(min_days_late)s"
 MONTH_COLUMN = "date_trunc('month', t.invoice_date)::date AS month"
+EVENT_DATE = "COALESCE(t.paid_on, t.invoice_date)"
+EVENT_MONTH_COLUMN = f"date_trunc('month', {EVENT_DATE})::date AS month"
+DATE_LITERAL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+REASON_CASE_QUERIES = {"dash_top_flags", "dash_flag_reasons", "dash_exhibit"}
 REASON_KINDS = (
     "'amount_spike'",
     "'duplicate_invoice'",
@@ -197,19 +205,36 @@ def test_late_rule_is_shared(name):
     assert LATE_RULE in _code(name)
 
 
-def _case_block(name: str) -> str:
-    match = CASE_BLOCK.search(_code(name))
-    assert match, name
-    return match.group(0)
+def _case_blocks(name: str) -> list[str]:
+    return CASE_BLOCK.findall(_code(name))
 
 
 def test_reason_case_blocks_are_identical_and_name_every_kind():
-    block = _case_block("dash_top_flags")
-    assert block == _case_block("dash_flag_reasons")
+    block = _case_blocks("dash_top_flags")[0]
     for kind in REASON_KINDS:
         assert kind in block
+    holders = {n for n in EXPECTED_NAMES if _case_blocks(n)}
+    assert holders == REASON_CASE_QUERIES
+    for name in sorted(holders):
+        assert _case_blocks(name) == [block], name
 
 
-@pytest.mark.parametrize("name", ["dash_flag_heatmap", "dash_spend_sector_month", "dash_late_rate"])
+@pytest.mark.parametrize("name", ["dash_spend_sector_month", "dash_late_rate"])
 def test_month_column_is_the_invoice_month(name):
     assert MONTH_COLUMN in _code(name)
+
+
+def test_heatmap_month_is_the_event_month():
+    code = _code("dash_flag_heatmap")
+    assert EVENT_MONTH_COLUMN in code
+    assert MONTH_COLUMN not in code
+
+
+@pytest.mark.parametrize("name", ["dash_flag_windows", "dash_exhibit"])
+def test_window_queries_use_the_event_date(name):
+    assert EVENT_DATE in _code(name)
+
+
+@pytest.mark.parametrize("name", sorted(n for n in EXPECTED_NAMES if n.startswith("dash_")))
+def test_dash_queries_hold_no_date_literal(name):
+    assert not DATE_LITERAL.search(_code(name))

@@ -2,6 +2,7 @@
 
 import copy
 import threading
+import time
 import traceback
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -28,6 +29,19 @@ NO_PARAM_DASH = (
     "dash_late_rate",
     "dash_days_to_pay",
 )
+DAY = date(2023, 10, 1)
+WINDOW_BOUNDS = {
+    key: DAY
+    for key in (
+        "train_start",
+        "train_end",
+        "validation_start",
+        "validation_end",
+        "test_start",
+        "test_end",
+    )
+}
+EXHIBIT = {"test_start": DAY, "test_end": DAY, "window_days": 3}
 
 
 def _params(name, **override):
@@ -39,6 +53,8 @@ def _params(name, **override):
         "anomaly_summary": {"ticker": "AAPL", "min_score": 0.5},
         "dash_top_flags": {"limit": 5, "ticker": "AAPL"},
         "dash_company": {"ticker": "AAPL"},
+        "dash_flag_windows": dict(WINDOW_BOUNDS),
+        "dash_exhibit": dict(EXHIBIT),
         **{n: {} for n in NO_PARAM_DASH},
     }[name]
     return {**base, **override}
@@ -147,6 +163,8 @@ def test_dash_company_ticker_must_be_a_string():
         ("dash_late_rate", {"min_days_late": 0}),
         ("dash_days_to_pay", {"bucket_days": 1}),
         ("dash_top_vendors", {"limit": 5}),
+        ("dash_flag_windows", {**WINDOW_BOUNDS, "min_score": 0.1}),
+        ("dash_exhibit", {**EXHIBIT, "min_score": 0.1}),
     ],
 )
 def test_fixed_values_cannot_come_from_the_caller(name, params):
@@ -285,6 +303,9 @@ def test_slow_fetch_times_out_and_timer_cancels_while_fetching(install, monkeypa
 
     def slow(conn):
         assert conn.cancelled.wait(WAIT_LIMIT_SECONDS)
+        # The timer thread can wake a few milliseconds before the limit on the monotonic clock
+        # (Windows lock waits); the fetch modelled here goes on past the limit.
+        time.sleep(TINY_LIMIT_SECONDS)
 
     conn = install(FakeConn(fetch=slow))
     with pytest.raises(queries.QueryTimeoutError):
@@ -308,8 +329,15 @@ def test_elapsed_check_after_fetch_without_cancel(install, monkeypatch):
         (
             "dash_top_flags",
             {"limit": 5, "ticker": None},
-            {"limit": 5, "ticker": None, "min_score": 0.5},
+            {"limit": 5, "ticker": None, "kind": None, "min_score": 0.5},
         ),
+        (
+            "dash_top_flags",
+            {"limit": 25, "ticker": None, "kind": "split_payment"},
+            {"limit": 25, "ticker": None, "kind": "split_payment", "min_score": 0.5},
+        ),
+        ("dash_flag_windows", WINDOW_BOUNDS, {**WINDOW_BOUNDS, "min_score": 0.5}),
+        ("dash_exhibit", EXHIBIT, {**EXHIBIT, "min_score": 0.5}),
         (
             "dash_company",
             {"ticker": "INTU"},

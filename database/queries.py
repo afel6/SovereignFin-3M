@@ -29,6 +29,9 @@ FLAG_MIN_SCORE = 0.5
 LATE_MIN_DAYS = 15
 DAYS_TO_PAY_BUCKET_DAYS = 5
 TOP_VENDORS_LIMIT = 100
+# Model-window bounds (rdl_engine.data.WINDOWS, bound by the caller): a start may be None.
+WINDOW_START_PARAMS = frozenset({"train_start", "validation_start", "test_start"})
+WINDOW_END_PARAMS = frozenset({"train_end", "validation_end", "test_end"})
 
 QUERY_PARAMS: dict[str, frozenset[str]] = {
     "company_overview": frozenset({"ticker"}),
@@ -38,14 +41,18 @@ QUERY_PARAMS: dict[str, frozenset[str]] = {
     "anomaly_summary": frozenset({"ticker", "min_score"}),
     "dash_summary": frozenset(),
     "dash_flag_heatmap": frozenset(),
-    "dash_top_flags": frozenset({"limit", "ticker"}),
+    "dash_top_flags": frozenset({"limit", "ticker", "kind"}),
     "dash_flag_reasons": frozenset(),
     "dash_company": frozenset({"ticker"}),
     "dash_spend_sector_month": frozenset(),
     "dash_top_vendors": frozenset(),
     "dash_late_rate": frozenset(),
     "dash_days_to_pay": frozenset(),
+    "dash_flag_windows": WINDOW_START_PARAMS | WINDOW_END_PARAMS,
+    "dash_exhibit": frozenset({"test_start", "test_end", "window_days"}),
 }
+# Parameters a caller may leave out, with the value used in their place.
+OPTIONAL_PARAMS: dict[str, dict[str, object]] = {"dash_top_flags": {"kind": None}}
 # Queries whose ticker may be None (all companies).
 NULLABLE_TICKER = frozenset(
     {"late_payments", "top_transactions", "anomaly_summary", "dash_top_flags"}
@@ -61,6 +68,8 @@ FIXED_PARAMS: dict[str, dict[str, object]] = {
     "dash_top_vendors": {"limit": TOP_VENDORS_LIMIT},
     "dash_late_rate": {"min_days_late": LATE_MIN_DAYS},
     "dash_days_to_pay": {"bucket_days": DAYS_TO_PAY_BUCKET_DAYS},
+    "dash_flag_windows": _FLAG,
+    "dash_exhibit": _FLAG,
 }
 
 
@@ -105,6 +114,18 @@ def _date(key: str, value: object) -> date | None:
     raise QueryParamsError(f"Parameter {key} must be a date or YYYY-MM-DD.")
 
 
+def _bound(key: str, value: object) -> date | None:
+    if value is None and key in WINDOW_END_PARAMS:
+        raise QueryParamsError(f"Parameter {key} must be a date or YYYY-MM-DD.")
+    return _date(key, value)
+
+
+def _text(key: str, value: object) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    raise QueryParamsError(f"Parameter {key} must be a string or null.")
+
+
 def _int(key: str, value: object, low: int | None, high: int | None) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise QueryParamsError(f"Parameter {key} must be an integer.")
@@ -129,20 +150,30 @@ def _convert(name: str, params: Mapping[str, object]) -> dict[str, object]:
             out[key] = _ticker(name, value)
         elif key in ("start_date", "end_date"):
             out[key] = _date(key, value)
+        elif key in WINDOW_START_PARAMS or key in WINDOW_END_PARAMS:
+            out[key] = _bound(key, value)
         elif key == "limit":
             out[key] = _int(key, value, 1, MAX_LIMIT)
         elif key == "min_days_late":
             out[key] = _int(key, value, None, None)
+        elif key == "window_days":
+            out[key] = _int(key, value, 0, None)
+        elif key == "kind":
+            out[key] = _text(key, value)
         else:
             out[key] = _score(value)
     return out
 
 
 def validate_params(name: str, params: Mapping[str, object]) -> dict[str, object]:
-    """Check the name and parameters; return the converted parameters as a new dict."""
+    """Check the name and parameters; return the converted parameters as a new dict.
+
+    An omitted optional parameter (OPTIONAL_PARAMS) takes its default value.
+    """
     expected = QUERY_PARAMS.get(name) if isinstance(name, str) else None
     if expected is None:
         raise UnknownQueryError("Unknown query name.")
+    params = {**OPTIONAL_PARAMS.get(name, {}), **params}
     keys = set(params)
     missing, extra = sorted(expected - keys), sorted(map(str, keys - expected))
     if missing or extra:

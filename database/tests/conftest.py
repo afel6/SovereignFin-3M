@@ -9,6 +9,7 @@ from psycopg.conninfo import make_conninfo
 from data_pipeline.synth.generator import generate
 from data_pipeline.synth.output import write_outputs
 from database import rebuild
+from database.tests.dash_seed import build_facts
 
 TEST_DATABASE = "sovereignfin_test"
 CONNECT_TIMEOUT_SECONDS = 10
@@ -40,6 +41,11 @@ def built(env, tmp_path_factory):
         "owner": make_conninfo(admin, user="sf_owner", password=env["SF_OWNER_PASSWORD"], **base),
         "csv": {t: _read_csv(data_dir / f"{t}.csv") for t in rebuild.CSV_TABLES},
     }
+
+
+@pytest.fixture(scope="session")
+def facts(built):
+    return build_facts(built["csv"])
 
 
 @pytest.fixture
