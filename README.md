@@ -8,6 +8,27 @@ Local-first financial intelligence engine (university team project). A LangGraph
 
 The LLM is a free hosted OpenAI-compatible API by default (NVIDIA build API); a local mode (Ollama) is planned. Embeddings, Qdrant, PostgreSQL and the graph model run locally. Data stays on the machine except the question and the retrieved snippets, which are sent to the configured LLM provider.
 
+## Status
+
+University team project, in active development. The HTTP contract and mock server work now; the engines are being built behind it. There are no published benchmark results yet — see [evaluation/](evaluation/) for the metrics and benchmark harness.
+
+**What works now:** the repository layout, contracts, local gate (`scripts/gate.py`), and a mock server with canned answers matching the HTTP contract.
+
+**Planned:** local LLM mode with Ollama, and the full RAG / relational-deep-learning / knowledge-graph engines.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    User["Analyst question"] --> Supervisor["LangGraph supervisor<br/>orchestrator/"]
+    Supervisor --> RAG["Agentic RAG<br/>rag_engine/ · Qdrant<br/>SEC 10-K snippets"]
+    Supervisor --> RDL["Relational deep learning<br/>rdl_engine/ · PyTorch Geometric<br/>PostgreSQL"]
+    Supervisor --> KG["Knowledge-graph retrieval<br/>atlas_kv/"]
+    RAG --> Answer["Answer + sources"]
+    RDL --> Answer
+    KG --> Answer
+```
+
 ## Repository layout
 
 | Folder | Contents |
