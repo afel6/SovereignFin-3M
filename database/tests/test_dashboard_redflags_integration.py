@@ -1,42 +1,43 @@
 """Integration tests of the red-flag queries: model windows, the exhibit and top flags per kind.
 
 The `seeded` fixture writes dash_seed's scores, then gives a few invoices a role around the
-exhibit (the anchor, a tied split flag, two decoys, an unflagged and an unscored neighbour).
+exhibit (the anchor, a tied split flag, two decoys, an unflagged and an unscored neighbour) and
+adds one unscored invoice to the anchor's cluster with the highest txn_id and an earlier date.
 Expected values come from the same scores, held in Python; the model windows come from
 rdl_engine.data.WINDOWS, the split the GBDT training uses.
 """
 
-import time
 from datetime import timedelta
 
 import psycopg
 import pytest
 
 from database.tests.dash_seed import (
+    EXHIBIT_PARAMS,
     FLAG_SCORE,
     INTU,
     LATEST,
     MAX_LIMIT,
     OLDER,
-    QUERY_LIMIT_SECONDS,
     RAW_REASON,
-    REASON_SETS,
-    SCORE_MODULUS,
     SPLIT_REASON,
+    TEST,
     WEEKEND_REASON,
+    WINDOW_DAYS,
+    WINDOW_LABELS,
     delete_scores,
+    flagged_rows,
     group_by,
     kinds_of,
     run_query,
     seed_scores,
+    seeded_scores,
+    window_bounds,
 )
 from rdl_engine.data import WINDOWS
 
 pytestmark = pytest.mark.integration
 
-LABELS = {"train": "train", "val": "validation", "test": "test"}
-TEST = next(w for w in WINDOWS if w.name == "test")
-WINDOW_DAYS = 3
 TOP_BY_KIND = 25
 STORED_KINDS = (
     "amount_spike",
@@ -62,14 +63,12 @@ UPSERT_OLDER = (
     "VALUES (%s, %s, %s, %s, 1, now() - interval '1 day') ON CONFLICT (txn_id, model_version) "
     "DO UPDATE SET score = EXCLUDED.score, reasons = EXCLUDED.reasons"
 )
-
-
-def _bounds(windows=WINDOWS):
-    out = {}
-    for w in windows:
-        out[f"{LABELS[w.name]}_start"] = w.start
-        out[f"{LABELS[w.name]}_end"] = w.end
-    return out
+INSERT_COPY = (
+    "INSERT INTO transactions (txn_id, company_id, vendor_id, invoice_number, invoice_date, "
+    "due_date, paid_on, amount, payment_method) SELECT %s, company_id, vendor_id, %s, %s, %s, "
+    "NULL, amount, payment_method FROM transactions WHERE txn_id = %s"
+)
+DELETE_TXN = "DELETE FROM transactions WHERE txn_id = %s"
 
 
 def _in(day, start, end):
@@ -124,16 +123,26 @@ def _pick_roles(facts):
         "other_kind": _only((r for r in lower if _in_test(r)), max),
         "unflagged": neighbours[0],
         "unscored": neighbours[1],
-        "cluster": cluster,
+    }
+
+
+def _late_entry(facts, anchor):
+    """An unpaid invoice of the anchor's company and vendor: a day earlier, the highest txn_id."""
+    day = anchor["invoice_date"] - timedelta(days=1)
+    return {
+        **anchor,
+        "txn_id": max(r["txn_id"] for r in facts) + 1,
+        "invoice_number": f"{anchor['invoice_number']}-B",
+        "invoice_date": day,
+        "due_date": day,
+        "paid_on": None,
+        "event_date": day,
     }
 
 
 def _role_scores(facts, roles):
     """The latest version's (score, reasons) per invoice after the roles; unscored is absent."""
-    scores = {
-        r["txn_id"]: (r["h"] / SCORE_MODULUS, REASON_SETS[r["txn_id"] % len(REASON_SETS)])
-        for r in facts
-    }
+    scores = seeded_scores(facts)
     for role in ("anchor", "tie", "outside"):
         scores[roles[role]["txn_id"]] = (TOP_SCORE, [SPLIT_REASON])
     scores[roles["other_kind"]["txn_id"]] = (TOP_SCORE, [WEEKEND_REASON])
@@ -155,26 +164,22 @@ def _apply_roles(conn, roles, scores):
 @pytest.fixture(scope="module")
 def seeded(built, facts):
     roles = _pick_roles(facts)
+    anchor = roles["anchor"]
+    late = _late_entry(facts, anchor)
+    roles = {**roles, "late_entry": late, "cluster": _cluster_of([*facts, late])}
     scores = _role_scores(facts, roles)
+    copied = (late["txn_id"], late["invoice_number"], late["invoice_date"], late["due_date"])
     with psycopg.connect(built["owner"], autocommit=True) as conn:
         try:
             seed_scores(conn, facts)
             _apply_roles(conn, roles, scores)
+            conn.execute(INSERT_COPY, (*copied, anchor["txn_id"]))
             yield {"roles": roles, "scores": scores}
         finally:
-            delete_scores(conn)
-
-
-def _flagged(facts, scores, kind=None, ticker=None):
-    rows = [
-        r
-        for r in facts
-        if r["txn_id"] in scores
-        and scores[r["txn_id"]][0] >= FLAG_SCORE
-        and ticker in (None, r["ticker"])
-        and (kind is None or kind in kinds_of(scores[r["txn_id"]][1]))
-    ]
-    return sorted(rows, key=lambda r: (-scores[r["txn_id"]][0], r["txn_id"]))
+            try:
+                delete_scores(conn)
+            finally:
+                conn.execute(DELETE_TXN, (late["txn_id"],))
 
 
 def _ids(rows):
@@ -188,15 +193,18 @@ def _summary():
 def test_empty_scores_give_zero_windows_and_no_exhibit(built, reader_url):
     with psycopg.connect(built["owner"]) as conn:
         assert conn.execute("SELECT count(*) FROM anomaly_scores").fetchone()[0] == 0
-    rows = run_query("dash_flag_windows", **_bounds())
+    rows = run_query("dash_flag_windows", **window_bounds())
     assert rows == [
-        {"window": LABELS[w.name], "start": w.start, "end": w.end, "invoices": 0, "flagged": 0}
+        {
+            "window": WINDOW_LABELS[w.name],
+            "start": w.start,
+            "end": w.end,
+            "invoices": 0,
+            "flagged": 0,
+        }
         for w in WINDOWS
     ]
-    exhibit = run_query(
-        "dash_exhibit", test_start=TEST.start, test_end=TEST.end, window_days=WINDOW_DAYS
-    )
-    assert exhibit == []
+    assert run_query("dash_exhibit", **EXHIBIT_PARAMS) == []
     assert run_query("dash_top_flags", limit=TOP_BY_KIND, ticker=None, kind="split_payment") == []
 
 
@@ -220,9 +228,9 @@ def _expected_windows(facts, scores, bounds):
 
 
 def test_windows_count_scored_and_flagged_per_training_window(facts, reader_url, seeded):
-    rows = run_query("dash_flag_windows", **_bounds())
+    rows = run_query("dash_flag_windows", **window_bounds())
     assert list(rows[0]) == WINDOW_COLUMNS
-    assert rows == _expected_windows(facts, seeded["scores"], _bounds())
+    assert rows == _expected_windows(facts, seeded["scores"], window_bounds())
     assert [r["window"] for r in rows[:3]] == ["train", "validation", "test"]
     summary = _summary()
     assert sum(r["flagged"] for r in rows) == summary["flagged_count"]
@@ -230,7 +238,7 @@ def test_windows_count_scored_and_flagged_per_training_window(facts, reader_url,
 
 
 def test_windows_report_the_invoices_outside_every_window(facts, reader_url, seeded):
-    bounds = _bounds()
+    bounds = window_bounds()
     bounds["train_start"] = bounds["validation_start"]
     bounds["test_end"] = bounds["test_start"]
     as_text = {k: v.isoformat() for k, v in bounds.items()}
@@ -247,7 +255,7 @@ def test_windows_report_the_invoices_outside_every_window(facts, reader_url, see
 @pytest.mark.parametrize("kind", STORED_KINDS)
 def test_top_flags_per_kind(facts, reader_url, seeded, kind):
     scores = seeded["scores"]
-    expected = _flagged(facts, scores, kind=kind)
+    expected = flagged_rows(facts, scores, kind=kind)
     rows = run_query("dash_top_flags", limit=TOP_BY_KIND, ticker=None, kind=kind)
     assert _ids(rows) == _ids(expected[:TOP_BY_KIND])
     assert {r["total_rows"] for r in rows} == {len(expected)}
@@ -260,7 +268,7 @@ def test_top_flags_per_kind(facts, reader_url, seeded, kind):
 
 
 def test_top_flags_kind_matches_raw_text_and_nothing_else(facts, reader_url, seeded):
-    expected = _flagged(facts, seeded["scores"], kind=RAW_REASON)
+    expected = flagged_rows(facts, seeded["scores"], kind=RAW_REASON)
     rows = run_query("dash_top_flags", limit=MAX_LIMIT, ticker=None, kind=RAW_REASON)
     assert _ids(rows) == _ids(expected[:MAX_LIMIT])
     assert {r["total_rows"] for r in rows} == {len(expected)}
@@ -268,7 +276,7 @@ def test_top_flags_kind_matches_raw_text_and_nothing_else(facts, reader_url, see
 
 
 def test_top_flags_kind_and_ticker_together(facts, reader_url, seeded):
-    expected = _flagged(facts, seeded["scores"], kind="weekend_payment", ticker=INTU)
+    expected = flagged_rows(facts, seeded["scores"], kind="weekend_payment", ticker=INTU)
     rows = run_query("dash_top_flags", limit=MAX_LIMIT, ticker=INTU, kind="weekend_payment")
     assert _ids(rows) == _ids(expected[:MAX_LIMIT])
     assert {r["total_rows"] for r in rows} == {len(expected)}
@@ -277,7 +285,7 @@ def test_top_flags_kind_and_ticker_together(facts, reader_url, seeded):
 
 @pytest.mark.parametrize("ticker", [None, INTU])
 def test_kind_none_returns_the_unfiltered_rows(facts, reader_url, seeded, ticker):
-    expected = _flagged(facts, seeded["scores"], ticker=ticker)
+    expected = flagged_rows(facts, seeded["scores"], ticker=ticker)
     omitted = run_query("dash_top_flags", limit=MAX_LIMIT, ticker=ticker)
     assert run_query("dash_top_flags", limit=MAX_LIMIT, ticker=ticker, kind=None) == omitted
     assert _ids(omitted) == _ids(expected[:MAX_LIMIT])
@@ -314,6 +322,9 @@ def test_exhibit_rows_are_the_anchor_cluster(reader_url, seeded):
     assert unscored["reason_kinds"] == []
     unflagged = by_id[roles["unflagged"]["txn_id"]]
     assert (unflagged["flagged"], unflagged["reason_kinds"]) == (False, ["split_payment"])
+    late, ids = roles["late_entry"]["txn_id"], _ids(rows)
+    assert late == max(ids)
+    assert ids.index(late) < ids.index(anchor["txn_id"])
 
 
 def test_exhibit_anchor_is_the_top_split_flag_in_the_test_window(reader_url, seeded):
@@ -336,16 +347,15 @@ def test_exhibit_without_a_split_flag_in_the_window_is_empty(facts, reader_url, 
     assert _exhibit(start=None, end=before_all) == []
 
 
-TIMED = [
-    ("dash_flag_windows", _bounds()),
-    ("dash_exhibit", {"test_start": TEST.start, "test_end": TEST.end, "window_days": WINDOW_DAYS}),
-    ("dash_top_flags", {"limit": TOP_BY_KIND, "ticker": None, "kind": "split_payment"}),
-]
-
-
-@pytest.mark.parametrize(("name", "params"), TIMED, ids=[t[0] for t in TIMED])
-def test_each_red_flag_query_answers_within_the_limit(reader_url, seeded, name, params):
-    started = time.monotonic()
-    rows = run_query(name, **params)
-    assert time.monotonic() - started < QUERY_LIMIT_SECONDS
-    assert rows
+def test_exhibit_passes_over_split_invoices_that_are_not_flagged(facts, reader_url, seeded):
+    scores = seeded["scores"]
+    flagged_days = {r["event_date"] for r in flagged_rows(facts, scores, kind="split_payment")}
+    quiet_days = sorted(
+        r["event_date"]
+        for r in facts
+        if r["txn_id"] in scores
+        and "split_payment" in kinds_of(scores[r["txn_id"]][1])
+        and r["event_date"] not in flagged_days
+    )
+    assert quiet_days, "every day with a split-payment invoice also has a flagged one"
+    assert _exhibit(start=quiet_days[0], end=quiet_days[0]) == []

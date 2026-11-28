@@ -1,7 +1,7 @@
 """Integration tests of the dashboard named queries against the rebuilt test database.
 
-Expected values are computed in Python from the generated CSV rows and the seeding formula of
-dash_seed (the `dash_scores` fixture); the cross-checks compare with anomaly_summary and
+Expected values are computed in Python from the generated CSV rows and dash_seed's seeded scores
+(the `dash_scores` fixture yields them); the cross-checks compare with anomaly_summary and
 late_payments.
 """
 
@@ -14,21 +14,23 @@ import pytest
 
 from database import queries
 from database.tests.dash_seed import (
+    EXHIBIT_PARAMS,
     INTU,
-    KINDS,
     LATEST,
     MAX_LIMIT,
     QUERY_LIMIT_SECONDS,
     RAW_REASON,
-    REASON_SETS,
-    SCORE_MODULUS,
     amount_sum,
     delete_scores,
     flagged_rows,
     group_by,
+    kinds_of,
     month_of,
     run_query,
     seed_scores,
+    seeded_score,
+    seeded_scores,
+    window_bounds,
 )
 
 pytestmark = pytest.mark.integration
@@ -75,7 +77,7 @@ def dash_scores(built, facts):
     with psycopg.connect(built["owner"], autocommit=True) as conn:
         try:
             seed_scores(conn, facts)
-            yield
+            yield seeded_scores(facts)
         finally:
             delete_scores(conn)
 
@@ -104,7 +106,7 @@ def test_empty_scores_give_zero_flags_and_no_flag_rows(built, facts, reader_url)
 
 
 def test_summary_known_values(facts, reader_url, dash_scores):
-    flagged = flagged_rows(facts)
+    flagged = flagged_rows(facts, dash_scores)
     rows = run_query("dash_summary")
     assert len(rows) == 1
     assert list(rows[0]) == COLUMNS["dash_summary"]
@@ -140,9 +142,11 @@ def test_flagged_count_matches_anomaly_summary_and_heatmap(facts, reader_url, da
 def test_flag_heatmap_cells_by_event_month(facts, reader_url, dash_scores):
     rows = run_query("dash_flag_heatmap")
     assert list(rows[0]) == COLUMNS["dash_flag_heatmap"]
-    cells = group_by(flagged_rows(facts), lambda r: (r["ticker"], month_of(r["event_date"])))
+    cells = group_by(
+        flagged_rows(facts, dash_scores), lambda r: (r["ticker"], month_of(r["event_date"]))
+    )
     invoice_cells = group_by(
-        flagged_rows(facts), lambda r: (r["ticker"], month_of(r["invoice_date"]))
+        flagged_rows(facts, dash_scores), lambda r: (r["ticker"], month_of(r["invoice_date"]))
     )
     assert {k: len(v) for k, v in cells.items()} != {k: len(v) for k, v in invoice_cells.items()}
     expected = {k: (len(v), amount_sum(v)) for k, v in cells.items()}
@@ -165,13 +169,13 @@ def _top_flag_expected(row):
         "due_date": row["due_date"],
         "paid_on": row["paid_on"],
         "amount": row["amount"],
-        "reasons": REASON_SETS[row["txn_id"] % len(REASON_SETS)],
-        "reason_kinds": KINDS[row["txn_id"] % len(REASON_SETS)],
+        "reasons": seeded_score(row["txn_id"])[1],
+        "reason_kinds": kinds_of(seeded_score(row["txn_id"])[1]),
     }
 
 
 def _check_top_flag(row, expected, total):
-    assert row["score"] == pytest.approx(expected["h"] / SCORE_MODULUS, abs=1e-6)
+    assert row["score"] == pytest.approx(seeded_score(expected["txn_id"])[0], abs=1e-6)
     assert row["total_rows"] == total
     wanted = _top_flag_expected(expected)
     assert {k: row[k] for k in wanted} == wanted
@@ -180,14 +184,14 @@ def _check_top_flag(row, expected, total):
 def test_top_flags_are_the_highest_scores_first(facts, reader_url, dash_scores):
     rows = run_query("dash_top_flags", limit=10, ticker=None)
     assert list(rows[0]) == COLUMNS["dash_top_flags"]
-    flagged = flagged_rows(facts)
+    flagged = flagged_rows(facts, dash_scores)
     assert [r["txn_id"] for r in rows] == [r["txn_id"] for r in flagged[:10]]
     for row, expected in zip(rows, flagged, strict=False):
         _check_top_flag(row, expected, len(flagged))
 
 
 def test_top_flags_for_one_ticker(facts, reader_url, dash_scores):
-    flagged = flagged_rows(facts, INTU)
+    flagged = flagged_rows(facts, dash_scores, ticker=INTU)
     rows = run_query("dash_top_flags", limit=MAX_LIMIT, ticker=INTU)
     expected = flagged[:MAX_LIMIT]
     assert [r["txn_id"] for r in rows] == [r["txn_id"] for r in expected]
@@ -197,12 +201,12 @@ def test_top_flags_for_one_ticker(facts, reader_url, dash_scores):
 
 
 def _kinds_of(row):
-    return set(KINDS[row["txn_id"] % len(REASON_SETS)]) or {None}
+    return set(kinds_of(seeded_score(row["txn_id"])[1])) or {None}
 
 
 def test_flag_reasons_count_each_invoice_once_per_kind(facts, reader_url, dash_scores):
     per_kind = defaultdict(list)
-    for row in flagged_rows(facts):
+    for row in flagged_rows(facts, dash_scores):
         for kind in _kinds_of(row):
             per_kind[kind].append(row)
     stated = sorted((k for k in per_kind if k is not None), key=lambda k: (-len(per_kind[k]), k))
@@ -218,10 +222,10 @@ def _mean_days(rows):
     return (Decimal(sum(paid)) / Decimal(len(paid))).quantize(Decimal("0.01"), ROUND_HALF_UP)
 
 
-def _company_expected(facts, companies):
+def _company_expected(facts, scores, companies):
     rows = [r for r in facts if r["ticker"] == INTU]
     late = [r for r in rows if _is_late(r)]
-    flagged = flagged_rows(facts, INTU)
+    flagged = flagged_rows(facts, scores, ticker=INTU)
     company = next(c for c in companies if c["ticker"] == INTU)
     return {
         "ticker": INTU,
@@ -246,7 +250,7 @@ def test_company_known_values(built, facts, reader_url, dash_scores):
     rows = run_query("dash_company", ticker=INTU)
     assert len(rows) == 1
     assert list(rows[0]) == COLUMNS["dash_company"]
-    assert rows[0] == _company_expected(facts, built["csv"]["companies"])
+    assert rows[0] == _company_expected(facts, dash_scores, built["csv"]["companies"])
     assert run_query("dash_company", ticker="ZZZZ") == []
 
 
@@ -348,11 +352,15 @@ def test_days_to_pay_buckets(facts, reader_url, dash_scores):
 
 TIMED = [(name, {}) for name in NO_PARAMS] + [
     ("dash_top_flags", {"limit": MAX_LIMIT, "ticker": None}),
+    ("dash_top_flags", {"limit": MAX_LIMIT, "ticker": None, "kind": "split_payment"}),
     ("dash_company", {"ticker": INTU}),
+    ("dash_flag_windows", window_bounds()),
+    ("dash_exhibit", EXHIBIT_PARAMS),
 ]
+TIMED_IDS = [name + ("_by_kind" if "kind" in params else "") for name, params in TIMED]
 
 
-@pytest.mark.parametrize(("name", "params"), TIMED, ids=[t[0] for t in TIMED])
+@pytest.mark.parametrize(("name", "params"), TIMED, ids=TIMED_IDS)
 def test_each_query_answers_within_the_limit(reader_url, dash_scores, name, params):
     started = time.monotonic()
     rows = queries.run_named(name, params)

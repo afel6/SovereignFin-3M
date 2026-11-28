@@ -1,7 +1,8 @@
 """Shared facts and score seeding of the dashboard integration tests (full-size test database).
 
-Every generated invoice gets a latest-version score `flag_h(txn_id) / SCORE_MODULUS` and the reasons
-`REASON_SETS[txn_id % len(REASON_SETS)]`; the first OLDER_COUNT invoices also get an older version.
+Every generated invoice gets the latest-version score and reasons `seeded_score(txn_id)`; the
+first OLDER_COUNT invoices also get an older version. The model windows are rdl_engine.data.WINDOWS,
+the split the GBDT training uses.
 """
 
 from collections import defaultdict
@@ -9,15 +10,19 @@ from datetime import date
 from decimal import Decimal
 
 from database import queries
+from rdl_engine.data import WINDOWS
 
 LATEST, OLDER = "dash-latest", "dash-older"
 OLDER_COUNT = 1000
 SCORE_MODULUS, SCORE_MULTIPLIER = 1000, 37
-FLAG_H = 500
 FLAG_SCORE = 0.5
 MAX_LIMIT = 500
 INTU = "INTU"
 QUERY_LIMIT_SECONDS = 5
+WINDOW_LABELS = {"train": "train", "val": "validation", "test": "test"}
+TEST = next(w for w in WINDOWS if w.name == "test")
+WINDOW_DAYS = 3
+EXHIBIT_PARAMS = {"test_start": TEST.start, "test_end": TEST.end, "window_days": WINDOW_DAYS}
 RAW_REASON = "A reason in another wording"
 WEEKEND_REASON = "Paid on a weekend"
 SPLIT_REASON = (
@@ -76,8 +81,24 @@ def group_by(rows, key):
     return groups
 
 
-def flag_h(txn_id):
-    return (txn_id * SCORE_MULTIPLIER) % SCORE_MODULUS
+def window_bounds(windows=WINDOWS):
+    """The dash_flag_windows parameters for the given model windows."""
+    out = {}
+    for w in windows:
+        out[f"{WINDOW_LABELS[w.name]}_start"] = w.start
+        out[f"{WINDOW_LABELS[w.name]}_end"] = w.end
+    return out
+
+
+def seeded_score(txn_id):
+    """The latest version's (score, reasons) that seed_scores writes for an invoice."""
+    score = (txn_id * SCORE_MULTIPLIER) % SCORE_MODULUS / SCORE_MODULUS
+    return score, REASON_SETS[txn_id % len(REASON_SETS)]
+
+
+def seeded_scores(facts):
+    """A new {txn_id: (score, reasons)} map of the latest version as seed_scores writes it."""
+    return {r["txn_id"]: seeded_score(r["txn_id"]) for r in facts}
 
 
 def kinds_of(reasons):
@@ -102,7 +123,6 @@ def _fact(row, company, vendor):
         "paid_on": paid,
         "event_date": paid or invoice_date,
         "amount": Decimal(row["amount"]),
-        "h": flag_h(txn_id),
     }
 
 
@@ -116,9 +136,17 @@ def build_facts(csv_tables):
     ]
 
 
-def flagged_rows(facts, ticker=None):
-    rows = [r for r in facts if r["h"] >= FLAG_H and ticker in (None, r["ticker"])]
-    return sorted(rows, key=lambda r: (-r["h"], r["txn_id"]))
+def flagged_rows(facts, scores, kind=None, ticker=None):
+    """The invoices a {txn_id: (score, reasons)} map flags, highest score first (ties: txn_id)."""
+    rows = [
+        r
+        for r in facts
+        if r["txn_id"] in scores
+        and scores[r["txn_id"]][0] >= FLAG_SCORE
+        and ticker in (None, r["ticker"])
+        and (kind is None or kind in kinds_of(scores[r["txn_id"]][1]))
+    ]
+    return sorted(rows, key=lambda r: (-scores[r["txn_id"]][0], r["txn_id"]))
 
 
 def seed_scores(conn, facts):
@@ -127,8 +155,8 @@ def seed_scores(conn, facts):
     with conn.cursor().copy(COPY_SCORES) as copy:
         copy.set_types(SCORE_TYPES)
         for r in facts:
-            reasons = REASON_SETS[r["txn_id"] % len(REASON_SETS)]
-            copy.write_row((r["txn_id"], LATEST, r["h"] / SCORE_MODULUS, reasons, 1))
+            score, reasons = seeded_score(r["txn_id"])
+            copy.write_row((r["txn_id"], LATEST, score, reasons, 1))
         for txn_id in ids[:OLDER_COUNT]:
             copy.write_row((txn_id, OLDER, 1.0, [WEEKEND_REASON], 1))
     conn.execute(
