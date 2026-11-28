@@ -118,7 +118,7 @@ def keys(pairs) -> list[tuple[str, str]]:
 
 def test_pending_lists_system_before_baseline_and_baseline_only_for_tenk() -> None:
     """Fails if the baseline is asked on sql or anomaly, or the order differs."""
-    pairs = runner.pending(QUESTIONS, [], runner.ARMS, frozenset())
+    pairs = runner.pending(QUESTIONS, [], ("system", "baseline"), frozenset())
     assert keys(pairs) == [
         ("tenk-1", "system"),
         ("tenk-1", "baseline"),
@@ -136,7 +136,7 @@ def test_pending_follows_the_arms_given() -> None:
     assert keys(pairs) == [("tenk-1", "baseline"), ("tenk-3", "baseline")]
 
 
-@pytest.mark.parametrize("error", ["", "http", "bad_output"])
+@pytest.mark.parametrize("error", ["", "bad_output"])
 def test_pending_treats_a_row_without_a_retryable_error_as_done(error) -> None:
     """Fails if an answered or permanently failed pair is asked again."""
     runs = [row(id="tenk-1", arm="system", error=error)]
@@ -144,9 +144,9 @@ def test_pending_treats_a_row_without_a_retryable_error_as_done(error) -> None:
     assert pairs == []
 
 
-@pytest.mark.parametrize("error", ["rate_limited", "timeout"])
+@pytest.mark.parametrize("error", ["rate_limited", "timeout", "http"])
 def test_pending_asks_a_retryable_error_again(error) -> None:
-    """Fails if a rate_limited or timeout row counts as done."""
+    """Fails if a rate_limited, timeout or http row counts as done (RETRY_ERRORS has all three)."""
     runs = [row(id="tenk-1", arm="system", outcome="error", error=error)]
     assert keys(runner.pending([q(1)], runs, ("system",), frozenset())) == [("tenk-1", "system")]
 
@@ -162,11 +162,71 @@ def test_pending_uses_the_last_row_of_a_pair() -> None:
 def test_pending_keeps_the_arms_apart() -> None:
     """Fails if a system row marks the baseline done."""
     runs = [row(id="tenk-1", arm="system")]
-    assert keys(runner.pending([q(1)], runs, runner.ARMS, frozenset())) == [("tenk-1", "baseline")]
+    both = ("system", "baseline")
+    assert keys(runner.pending([q(1)], runs, both, frozenset())) == [("tenk-1", "baseline")]
 
 
 def test_pending_asks_redo_ids_again_on_every_arm_and_only_those() -> None:
     """Fails if a redo id is skipped, or another id is redone."""
-    runs = [row(id=f"tenk-{n}", arm=arm) for n in (1, 3) for arm in runner.ARMS]
-    pairs = runner.pending([q(1), q(3)], runs, runner.ARMS, frozenset({"tenk-3"}))
+    both = ("system", "baseline")
+    runs = [row(id=f"tenk-{n}", arm=arm) for n in (1, 3) for arm in both]
+    pairs = runner.pending([q(1), q(3)], runs, both, frozenset({"tenk-3"}))
     assert keys(pairs) == [("tenk-3", "system"), ("tenk-3", "baseline")]
+
+
+ALL_KINDS = [
+    q(1),
+    q(2, "two_source"),
+    q(3, "sql"),
+    q(4, "anomaly"),
+    q(5, "heldout_sql"),
+    q(6, "heldout_anomaly"),
+]
+
+
+def arm_ids(arm: str) -> list[str]:
+    pairs = runner.pending(ALL_KINDS, [], runner.ARMS, frozenset())
+    return [question.id for question, a in pairs if a == arm]
+
+
+def test_pending_plans_the_system_arm_for_every_kind() -> None:
+    """Fails if system skips a kind (e.g. a tenk-only or sql-less filter)."""
+    assert arm_ids("system") == [x.id for x in ALL_KINDS]
+
+
+def test_pending_plans_the_baseline_for_tenk_and_two_source_only() -> None:
+    """Fails if the baseline stays tenk-only or also takes sql, anomaly or held-out kinds."""
+    assert arm_ids("baseline") == ["tenk-1", "two_source-2"]
+
+
+@pytest.mark.parametrize("arm", ["system_guard_off", "system_dense"])
+def test_pending_plans_the_ablation_arms_for_tenk_only(arm) -> None:
+    """Fails if an ablation arm is planned on two_source (as baseline is) or any non-tenk kind."""
+    assert arm_ids(arm) == ["tenk-1"]
+
+
+def test_pending_orders_by_question_then_arm_in_arms_order() -> None:
+    """Fails if pairs are grouped by arm, or the arms follow the order given, not ARMS."""
+    scrambled = ("system_dense", "baseline", "system_guard_off", "system")
+    pairs = runner.pending([q(1), q(2, "two_source"), q(3)], [], scrambled, frozenset())
+    assert keys(pairs) == [
+        ("tenk-1", "system"),
+        ("tenk-1", "baseline"),
+        ("tenk-1", "system_guard_off"),
+        ("tenk-1", "system_dense"),
+        ("two_source-2", "system"),
+        ("two_source-2", "baseline"),
+        ("tenk-3", "system"),
+        ("tenk-3", "baseline"),
+        ("tenk-3", "system_guard_off"),
+        ("tenk-3", "system_dense"),
+    ]
+
+
+def test_pending_keeps_an_ablation_arm_apart_from_the_system_arm() -> None:
+    """Fails if a system row marks system_guard_off or system_dense done."""
+    runs = [row(id="tenk-1", arm="system")]
+    pairs = runner.pending(
+        [q(1)], runs, ("system", "system_guard_off", "system_dense"), frozenset()
+    )
+    assert keys(pairs) == [("tenk-1", "system_guard_off"), ("tenk-1", "system_dense")]

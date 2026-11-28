@@ -128,9 +128,9 @@ def bench(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Bench:
 
         return call
 
-    def build_graphs(checkpointer):
-        b.calls.append(("build", checkpointer))
-        return b.graphs
+    def build_graphs(checkpointer, **options):
+        b.calls.append(("build", checkpointer, options))
+        return b.graphs if not options else ("graphs", tuple(sorted(options.items())))
 
     def search(*args, **kwargs):
         b.calls.append(("search", args, kwargs))
@@ -163,7 +163,7 @@ def bench(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Bench:
 def test_run_with_nothing_pending_builds_nothing(bench) -> None:
     """Fails if graphs are built, the warm-up runs or the version is read for no ask."""
     seed(bench.path, [row(id="tenk-1", arm="system"), row(id="tenk-1", arm="baseline")])
-    counts = runner.run([q(1)], bench.path)
+    counts = runner.run([q(1)], bench.path, arms=("system", "baseline"))
     assert counts == runner.RunCounts(0, 2, 0)
     assert bench.calls == []
 
@@ -174,7 +174,7 @@ def test_run_counts_skipped_pairs_and_asks_only_the_rest(bench) -> None:
         bench.path,
         [row(id="tenk-1", arm="system"), row(id="tenk-1", arm="baseline"), row(id="tenk-2")],
     )
-    counts = runner.run([q(1), q(2)], bench.path)
+    counts = runner.run([q(1), q(2)], bench.path, arms=("system", "baseline"))
     assert counts == runner.RunCounts(1, 3, 0)
     assert [(c[1], c[3]) for c in bench.asks()] == [("baseline", "text-tenk-2")]
 
@@ -201,14 +201,14 @@ def test_run_does_not_build_graphs_when_only_baseline_asks_are_pending(bench) ->
 
 def test_run_does_not_ask_the_baseline_on_sql_or_anomaly(bench) -> None:
     """Fails if the baseline runs on a non-tenk question."""
-    runner.run([q(1, "sql"), q(2, "anomaly")], bench.path)
+    runner.run([q(1, "sql"), q(2, "anomaly")], bench.path, arms=("system", "baseline"))
     assert bench.asks("baseline") == []
     assert [c[3] for c in bench.asks("system")] == ["text-sql-1", "text-anomaly-2"]
 
 
 def test_run_asks_in_order_and_appends_each_row_once(bench) -> None:
     """Fails if the order differs or a row is appended twice."""
-    counts = runner.run([q(1), q(2, "sql")], bench.path)
+    counts = runner.run([q(1), q(2, "sql")], bench.path, arms=("system", "baseline"))
     rows = runner.read_runs(bench.path)
     assert counts == runner.RunCounts(3, 0, 0)
     assert [(r["id"], r["arm"]) for r in rows] == [
@@ -366,12 +366,15 @@ def test_run_raises_a_storm_after_three_rate_limited_rows_and_keeps_them(bench) 
     "kinds",
     [
         ["rate_limited", "rate_limited", "", "rate_limited", "rate_limited"],
-        ["rate_limited", "timeout", "rate_limited", "rate_limited"],
-        ["rate_limited", "rate_limited", "http", "rate_limited", "rate_limited"],
+        ["rate_limited", "timeout", "bad_output", "rate_limited", "http"],
+        ["rate_limited", "rate_limited", "bad_output", "timeout", "http"],
     ],
 )
 def test_run_raises_no_storm_when_the_rate_limited_rows_are_not_consecutive(bench, kinds) -> None:
-    """Fails if rate_limited rows are counted without a break in between."""
+    """Fails if retryable rows are counted across a row that is not retryable (bad_output is final).
+
+    A bad_output error stays final; the storm counts consecutive RETRY_ERRORS only.
+    """
     for n, kind in enumerate(kinds, start=1):
         bench.script[("system", f"text-tenk-{n}")] = err(kind) if kind else OK
     counts = runner.run([q(n) for n in range(1, len(kinds) + 1)], bench.path, arms=("system",))
@@ -420,3 +423,81 @@ def test_run_restores_the_llm_hooks_after_a_normal_run(bench) -> None:
     original = (llm._attempt, llm._sleep)
     runner.run([q(1)], bench.path, arms=("system",))
     assert (llm._attempt, llm._sleep) == original
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ["http", "timeout", "rate_limited"],
+        ["http", "http", "http"],
+        ["timeout", "timeout", "timeout"],
+        ["rate_limited", "http", "timeout"],
+    ],
+)
+def test_run_raises_the_storm_after_three_consecutive_retryable_errors_of_any_kind(
+    bench, kinds
+) -> None:
+    """Fails if the storm only counts rate_limited, or needs the same kind three times.
+
+    Three consecutive asks whose error is in RETRY_ERRORS stop the run.
+    """
+    for n, kind in enumerate(kinds, start=1):
+        bench.script[("system", f"text-tenk-{n}")] = err(kind)
+    with pytest.raises(llm.LLMError) as caught:
+        runner.run([q(n) for n in range(1, 6)], bench.path, arms=("system",))
+    assert (caught.value.kind, str(caught.value)) == ("rate_limited", runner.RATE_LIMIT_STORM)
+    assert len(bench.asks()) == 3
+    assert [r["error"] for r in runner.read_runs(bench.path)] == kinds
+
+
+def test_run_bad_output_resets_the_storm_count(bench) -> None:
+    """Fails if a bad_output error does not reset the count (two retryable, then two more)."""
+    kinds = ["http", "timeout", "bad_output", "http", "timeout"]
+    for n, kind in enumerate(kinds, start=1):
+        bench.script[("system", f"text-tenk-{n}")] = err(kind)
+    counts = runner.run([q(n) for n in range(1, 6)], bench.path, arms=("system",))
+    assert counts == runner.RunCounts(5, 0, 5)
+
+
+def test_run_asks_http_pairs_again_on_the_next_run(bench) -> None:
+    """Fails if an http row counts as done on resume (RETRY_ERRORS gained "http")."""
+    bench.script[("system", "text-tenk-1")] = err("http")
+    runner.run([q(1)], bench.path, arms=("system",))
+    bench.script.clear()
+    counts = runner.run([q(1)], bench.path, arms=("system",))
+    assert counts == runner.RunCounts(1, 0, 0)
+
+
+def builds(bench: Bench) -> list[dict]:
+    return sorted((c[2] for c in bench.calls if c[0] == "build"), key=lambda o: sorted(o.items()))
+
+
+def test_run_builds_the_graphs_once_per_pending_system_arm_with_its_options(bench) -> None:
+    """Fails if an arm is built with the wrong options, built twice, or one arm is not built."""
+    runner.run([q(1), q(2)], bench.path, arms=runner.ARMS)
+    assert builds(bench) == [{}, {"guard": "off"}, {"retrieval": "dense"}]
+    assert all(c[1] is None for c in bench.calls if c[0] == "build")
+
+
+def test_run_gives_each_system_arm_the_graphs_built_with_its_own_options(bench) -> None:
+    """Fails if an ablation arm is asked with the plain system graphs."""
+    runner.run([q(1)], bench.path, arms=runner.ARMS)
+    assert [(c[1], c[2]) for c in bench.asks()] == [
+        ("system", bench.graphs),
+        ("baseline", None),
+        ("system", ("graphs", (("guard", "off"),))),
+        ("system", ("graphs", (("retrieval", "dense"),))),
+    ]
+
+
+def test_run_does_not_build_an_arm_with_nothing_pending(bench) -> None:
+    """Fails if graphs are built for an arm whose pairs are all done (system_dense here)."""
+    seed(bench.path, [row(id="tenk-1", arm="system_dense")])
+    runner.run([q(1)], bench.path, arms=runner.ARMS)
+    assert builds(bench) == [{}, {"guard": "off"}]
+
+
+def test_run_builds_only_the_system_graphs_when_no_ablation_pair_is_planned(bench) -> None:
+    """Fails if ablation graphs are built although the only question is sql (tenk-only arms)."""
+    runner.run([q(1, "sql")], bench.path, arms=runner.ARMS)
+    assert builds(bench) == [{}]

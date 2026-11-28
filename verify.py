@@ -7,14 +7,21 @@ the headline point estimates and counts listed in CLAIMS (the README results tab
 state them) and prints one PASS or FAIL line per claim. Differences, confidence intervals,
 standard deviations, p-values and targets stay with the report code.
 The exit code is 0 only when every claim passes. `python verify.py --list` prints the claims
-without reading any file.
+without reading any file, verify_rules.py included. Pending claims (PENDING_CLAIMS, for rows a
+later live run adds) are recomputed and printed after the claims, as PENDING lines; they are
+not counted and never change the exit code.
+The pending-claim rules live in verify_rules.py beside it and load only when pending values are
+computed (`python verify.py` loads them before it prints anything; `--list` never does);
+importing this file needs nothing else.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import functools
 import gzip
+import importlib.util
 import json
 import math
 import re
@@ -25,16 +32,39 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+RULES_NAME = "verify_rules"
+RULES_MISSING = "verify: verify_rules.py is missing beside verify.py."
+RULES_UNREADABLE = "verify: verify_rules.py beside verify.py cannot be read."
+RULES_BROKEN = "verify: verify_rules.py beside verify.py cannot be loaded."
+
+
+@functools.cache
+def _rules():
+    """Load verify_rules.py from the folder of this file, whatever sys.path holds."""
+    path = Path(__file__).resolve().with_name(f"{RULES_NAME}.py")
+    spec = importlib.util.spec_from_file_location(RULES_NAME, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(str(path))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("verify", sys.modules[__name__])  # the rules import their shared names
+    sys.modules[RULES_NAME] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(RULES_NAME, None)
+        raise
+    return module
+
+
+def pending_values(root: Path) -> dict[str, str]:
+    """Recompute the pending claims from the files under root (rules loaded on first use)."""
+    return _rules().pending_values(root)
+
 
 MISSING = "missing"
 UNREADABLE = "unreadable"
-MS_PER_S = 1000.0
-RECALL_K = 5
-P50, P95 = 50, 95
 NUMERIC_TOLERANCE = 0.01
 ID_SEPARATOR = ";"
-RANK_SEPARATOR = ";"
-MODE_ORACLE, MODE_ON, MODE_OFF = "oracle", "on", "off"
 UNROUTED_RELATION = "pays_late_to"
 SCALES = {"thousand": 1e3, "million": 1e6, "billion": 1e9}
 MARKER_RE = re.compile(r"\[E?\d+(?:\s*,\s*E?\d+)*\]")
@@ -43,6 +73,38 @@ NUMBER_RE = re.compile(
     r"(?:(?P<pct>%)|\s*\b(?P<scale>thousand|million|billion)\b)?",
     re.IGNORECASE,
 )
+
+TODO = "TODO"
+
+RUNS = "evaluation/core/runs.csv"
+OUTCOMES = "evaluation/kg/outcomes.jsonl"
+OUTCOMES_NEXT = "evaluation/kg/outcomes_next.jsonl"
+QROWS = "evaluation/retrieval/rows_test.csv"
+DROWS = "evaluation/rdl/rows_test.csv.gz"
+QUESTIONS = "evaluation/core/questions.csv"
+QUESTIONS_TWO = "evaluation/core/questions_two_source.csv"
+QUESTIONS_HELDOUT = "evaluation/core/questions_heldout.csv"
+
+ARMS = ("system", "baseline", "system_guard_off", "system_dense")
+TWO_SOURCE_PARTS = ("tenk_part_right", "tenk_part_cited", "erp_part_right", "erp_part_cited")
+
+
+MISMATCHES = "kg_recomputed.stored_flag_mismatches"
+KG_PENDING = tuple(
+    (group, arm, key)
+    for group, key in (
+        ("retrieval", "evidence_hit"),
+        ("live", "answer_hit"),
+        ("live_without_pays_late_to", "answer_hit"),
+    )
+    for arm in ("kg_on", "kg_off")
+)
+
+MS_PER_S = 1000.0
+RECALL_K = 5
+P50, P95 = 50, 95
+RANK_SEPARATOR = ";"
+MODE_ORACLE, MODE_ON, MODE_OFF = "oracle", "on", "off"
 SCOPE_NOTE = (
     "Point estimates and counts only: confidence intervals, standard deviations and p-values "
     "are not recomputed here and stay with the report code "
@@ -61,11 +123,11 @@ class Claim:
     slide: str | None
 
 
-RUNS = "evaluation/core/runs.csv"
-OUTCOMES = "evaluation/kg/outcomes.jsonl"
-QROWS = "evaluation/retrieval/rows_test.csv"
-DROWS = "evaluation/rdl/rows_test.csv.gz"
-QUESTIONS = "evaluation/core/questions.csv"
+PENDING_NOTE = (
+    "Pending claims are recomputed and printed but not counted; their expected values are "
+    "filled in after the next live run, when they join the claims above."
+)
+
 
 RA = "Retrieval, 10-K test split"
 AD = "Anomaly detection, test AUPRC"
@@ -118,7 +180,116 @@ CLAIMS: tuple[Claim, ...] = (
 )
 # fmt: on
 
-INPUTS: tuple[str, ...] = (RUNS, OUTCOMES, QROWS, DROWS, QUESTIONS)
+INPUTS: tuple[str, ...] = (
+    RUNS,
+    OUTCOMES,
+    OUTCOMES_NEXT,
+    QROWS,
+    DROWS,
+    QUESTIONS,
+    QUESTIONS_TWO,
+    QUESTIONS_HELDOUT,
+)
+
+
+def pending_names() -> list[tuple[str, str]]:
+    out = [("core.10k.numeric_questions_strict", QUESTIONS)]
+    for arm in ARMS:
+        out += [(f"core.10k.{arm}.{m}", RUNS) for m in ("numeric_match_strict", "hedged")]
+        out.append((f"core.10k.{arm}.citation_precision", RUNS))
+    out += [(f"core.10k.{a}.citation_correct", RUNS) for a in ("system_guard_off", "system_dense")]
+    out.append(("core.sql_list.system.total_correct", RUNS))
+    out.append(("two_source.questions", QUESTIONS_TWO))
+    for arm in ("system", "baseline"):
+        parts = (*TWO_SOURCE_PARTS, "both_right_and_cited")
+        out += [(f"two_source.{arm}.{m}", RUNS) for m in parts]
+    out.append(("heldout.companies", QUESTIONS_HELDOUT))
+    for tail in (
+        "sql.system.numeric_match",
+        "sql.system.citation_correct",
+        "sql_list.system.precision",
+        "sql_list.system.recall",
+        "sql_list.system.total_correct",
+        "anomaly.system.citation_correct",
+    ):
+        out.append((f"heldout.{tail}", RUNS))
+    out += [(f"kg_recomputed.{g}.{a}.{k}", OUTCOMES_NEXT) for g, a, k in KG_PENDING]
+    out.append((MISMATCHES, OUTCOMES_NEXT))
+    return out
+
+
+READ_ERRORS = (
+    OSError,
+    ValueError,
+    KeyError,
+    ZeroDivisionError,
+    OverflowError,
+    RecursionError,
+    EOFError,
+    zlib.error,
+    csv.Error,
+)
+
+
+def _mean(values: Sequence[float]) -> float:
+    return sum(values) / len(values)
+
+
+# ---------------------------------------------------------------- readers
+
+
+def _complete(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
+    """The rows, refused when one has fewer or more fields than the header."""
+    out = []
+    for row in rows:
+        if None in row or None in row.values():
+            raise ValueError("a row does not match the header")
+        out.append(row)
+    return out
+
+
+def _csv_rows(path: Path) -> list[dict[str, str]]:
+    with open(path, encoding="utf-8", newline="") as handle:
+        return _complete(csv.DictReader(handle))
+
+
+def _gz_csv_rows(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = _complete(reader)
+        return list(reader.fieldnames or ()), rows
+
+
+def _json_rows(path: Path) -> list[dict]:
+    rows = []
+    with open(path, encoding="utf-8", newline="") as handle:
+        for line in handle:
+            if line.strip():
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError("not an object")
+                rows.append(row)
+    return rows
+
+
+def _int(text: str | None) -> int:
+    return int(float(text or 0))
+
+
+def _kg_count(rows: Iterable[dict], level: str, arm: str, key: str, skip: str | None) -> str:
+    group = [
+        r
+        for r in rows
+        if r["level"] == level and r["arm"] == arm and (skip is None or r["relation"] != skip)
+    ]
+    if not group:
+        raise KeyError(level)
+    return f"{sum(1 for r in group if r[key] is True)}/{len(group)}"
+
+
+PENDING_CLAIMS: tuple[Claim, ...] = tuple(
+    Claim(name, TODO, source, None, None) for name, source in pending_names()
+)
 
 
 # ---------------------------------------------------------------- metrics
@@ -173,51 +344,6 @@ def average_precision(labels: Sequence[int], scores: Sequence[float]) -> float:
 def recall_at_k(ranks: Sequence[int], relevant: int, k: int) -> float:
     """Share of the relevant items found within the first k results."""
     return sum(1 for r in ranks if r <= k) / relevant
-
-
-def _mean(values: Sequence[float]) -> float:
-    return sum(values) / len(values)
-
-
-# ---------------------------------------------------------------- readers
-
-
-def _complete(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
-    """The rows, refused when one has fewer or more fields than the header."""
-    out = []
-    for row in rows:
-        if None in row or None in row.values():
-            raise ValueError("a row does not match the header")
-        out.append(row)
-    return out
-
-
-def _csv_rows(path: Path) -> list[dict[str, str]]:
-    with open(path, encoding="utf-8", newline="") as handle:
-        return _complete(csv.DictReader(handle))
-
-
-def _gz_csv_rows(path: Path) -> tuple[list[str], list[dict[str, str]]]:
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        rows = _complete(reader)
-        return list(reader.fieldnames or ()), rows
-
-
-def _json_rows(path: Path) -> list[dict]:
-    rows = []
-    with open(path, encoding="utf-8", newline="") as handle:
-        for line in handle:
-            if line.strip():
-                row = json.loads(line)
-                if not isinstance(row, dict):
-                    raise ValueError("not an object")
-                rows.append(row)
-    return rows
-
-
-def _int(text: str | None) -> int:
-    return int(float(text or 0))
 
 
 # ---------------------------------------------------------------- core
@@ -286,17 +412,6 @@ def core_values(root: Path) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- knowledge graph
-
-
-def _kg_count(rows: Iterable[dict], level: str, arm: str, key: str, skip: str | None) -> str:
-    group = [
-        r
-        for r in rows
-        if r["level"] == level and r["arm"] == arm and (skip is None or r["relation"] != skip)
-    ]
-    if not group:
-        raise KeyError(level)
-    return f"{sum(1 for r in group if r[key] is True)}/{len(group)}"
 
 
 def kg_values(root: Path) -> dict[str, str]:
@@ -370,17 +485,6 @@ SOURCES: tuple[tuple[str, Callable[[Path], dict[str, str]]], ...] = (
     (QROWS, retrieval_values),
     (DROWS, rdl_values),
 )
-READ_ERRORS = (
-    OSError,
-    ValueError,
-    KeyError,
-    ZeroDivisionError,
-    OverflowError,
-    RecursionError,
-    EOFError,
-    zlib.error,
-    csv.Error,
-)
 
 
 def measure(root: Path) -> dict[str, str]:
@@ -397,14 +501,21 @@ def measure(root: Path) -> dict[str, str]:
     return got
 
 
-def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Verify the headline results from per-row files.")
     parser.add_argument("--list", action="store_true", help="print the claims and exit")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+    args = _parser().parse_args(argv)
     if args.list:
         for c in CLAIMS:
             print(f"{c.name}  expected={c.expected}  source={c.source}")
+        for c in PENDING_CLAIMS:
+            print(f"{c.name}  expected={c.expected}  source={c.source}  pending")
         print(SCOPE_NOTE)
+        print(PENDING_NOTE)
         return 0
     got = measure(root)
     failed = 0
@@ -414,6 +525,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         failed += 0 if ok else 1
         word = "PASS" if ok else "FAIL"
         print(f"{word} {c.name} expected={c.expected} got={value} source={c.source}")
+    pending = pending_values(root)
+    for c in PENDING_CLAIMS:
+        value = pending[c.name].encode("ascii", "backslashreplace").decode()
+        print(f"PENDING {c.name} expected={c.expected} got={value} source={c.source}")
     if failed:
         print(f"verify: {failed} of {len(CLAIMS)} claims fail")
     else:
@@ -421,5 +536,21 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     return 1 if failed else 0
 
 
+def _cli() -> int:
+    if not _parser().parse_args().list:
+        try:
+            _rules()
+        except FileNotFoundError:
+            print(RULES_MISSING, file=sys.stderr)
+            return 2
+        except OSError:
+            print(RULES_UNREADABLE, file=sys.stderr)
+            return 2
+        except Exception:  # noqa: BLE001 - any failure of the rules file is reported, not shown
+            print(RULES_BROKEN, file=sys.stderr)
+            return 2
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_cli())

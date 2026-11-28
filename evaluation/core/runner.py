@@ -33,9 +33,16 @@ RUN_COLUMNS = (
     "started_at",
     "code_version",
 )
-ARMS = ("system", "baseline")
-RETRY_ERRORS = frozenset({"rate_limited", "timeout"})
-MAX_RATE_LIMITED_IN_ROW = 3
+ARMS = ("system", "baseline", "system_guard_off", "system_dense")
+SYSTEM_ARMS: dict[str, dict[str, str]] = {
+    "system": {},
+    "system_guard_off": {"guard": "off"},
+    "system_dense": {"retrieval": "dense"},
+}
+BASELINE_KINDS = frozenset({"tenk", "two_source"})
+TENK_ONLY_ARMS = frozenset({"system_guard_off", "system_dense"})
+RETRY_ERRORS = frozenset({"rate_limited", "timeout", "http"})
+MAX_SERVICE_FAILURES_IN_ROW = 3
 # At least 60/40 s for the 40 requests/minute free-tier limit reported for the NVIDIA build
 # API, doubled so other work can share the key.
 DEFAULT_DELAY_S = 3.0
@@ -220,13 +227,24 @@ def append_run(path: Path, row: Mapping[str, str]) -> None:
 
 
 def _planned(questions: Sequence[Question], arm_names: Sequence[str]) -> list[tuple[Question, str]]:
-    """Every (question, arm) pair the selection covers; the baseline only on tenk questions."""
+    """Every (question, arm) pair the selection covers, in question order, arms in ARMS order."""
     return [
         (question, arm)
         for question in questions
         for arm in ARMS
-        if arm in arm_names and (arm == "system" or question.kind == "tenk")
+        if arm in arm_names and arm_covers(arm, question.kind)
     ]
+
+
+def arm_covers(arm: str, kind: str) -> bool:
+    """Whether an arm is planned for a question kind."""
+    if arm == "system":
+        return True
+    if arm == "baseline":
+        return kind in BASELINE_KINDS
+    if arm in TENK_ONLY_ARMS:
+        return kind == "tenk"
+    return False
 
 
 def pending(
@@ -235,7 +253,7 @@ def pending(
     arm_names: Sequence[str],
     redo_ids: frozenset[str] | set[str],
 ) -> list[tuple[Question, str]]:
-    """The (question, arm) pairs still to ask, in question order, system before baseline."""
+    """The (question, arm) pairs still to ask, in question order, arms in ARMS order."""
     last = {(r["id"], r["arm"]): r for r in runs}
     todo = []
     for question, arm in _planned(questions, arm_names):
@@ -255,11 +273,11 @@ class RunCounts:
     errors: int
 
 
-def _ask(arm: str, graphs: object, question: Question) -> arms.ArmResult:
+def _ask(arm: str, graphs_by_arm: Mapping[str, object], question: Question) -> arms.ArmResult:
     """Ask one arm with a fresh deadline."""
     deadline = _monotonic() + arms.ASK_DEADLINE_S
-    if arm == "system":
-        return arms.ask_system(graphs, question.question, deadline)
+    if arm in SYSTEM_ARMS:
+        return arms.ask_system(graphs_by_arm[arm], question.question, deadline)
     return arms.ask_baseline(question.question, deadline)
 
 
@@ -306,7 +324,11 @@ def run(
     skipped = len(_planned(questions, arms)) - len(todo)
     if not todo:
         return RunCounts(0, skipped, 0)
-    graphs = graph.build_graphs(None) if any(a == "system" for _, a in todo) else None
+    graphs = {
+        arm: graph.build_graphs(None, **SYSTEM_ARMS[arm])
+        for arm in SYSTEM_ARMS
+        if any(a == arm for _, a in todo)
+    }
     rag_api.search(WARM_UP_QUERY, None, 1)
     errors = storm = 0
     with llm_hooks(Pacer(delay_s, _monotonic, _sleep)) as recorder:
@@ -319,7 +341,7 @@ def run(
             elapsed = _perf_counter() - started
             append_run(runs_path, _row(question, arm, result, recorder.snapshot(), elapsed, meta))
             errors += bool(result.error)
-            storm = storm + 1 if result.error == "rate_limited" else 0
-            if storm >= MAX_RATE_LIMITED_IN_ROW:
+            storm = storm + 1 if result.error in RETRY_ERRORS else 0
+            if storm >= MAX_SERVICE_FAILURES_IN_ROW:
                 raise llm.LLMError("rate_limited", RATE_LIMIT_STORM)
     return RunCounts(len(todo), skipped, errors)

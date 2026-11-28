@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import csv
 import dataclasses
 import gzip
+import importlib.util
+import io
 import math
 import re
 import shutil
@@ -28,9 +31,12 @@ from rdl_engine import metrics as rdl_metrics
 REPO = Path(__file__).resolve().parent.parent
 RUNS = "evaluation/core/runs.csv"
 OUTCOMES = "evaluation/kg/outcomes.jsonl"
+OUTCOMES_NEXT = "evaluation/kg/outcomes_next.jsonl"
 QROWS = "evaluation/retrieval/rows_test.csv"
 DROWS = "evaluation/rdl/rows_test.csv.gz"
 QUESTIONS = "evaluation/core/questions.csv"
+QUESTIONS_TWO = "evaluation/core/questions_two_source.csv"
+QUESTIONS_HELDOUT = "evaluation/core/questions_heldout.csv"
 NUMBER = r"[+-]?\d+(?:\.\d+)?(?:/\d+)?"
 
 RA = "Retrieval, 10-K test split"
@@ -81,8 +87,55 @@ EXPECTED_CLAIMS = [
     ("rdl.test.gnn.auprc", "0.974", DROWS, AD, "B2 GNN"),
     ("rdl.test.rules.auprc", "0.168", DROWS, AD, "B0 rules"),
 ]
-INPUT_FILES = (RUNS, OUTCOMES, QROWS, DROWS, QUESTIONS)
+INPUT_FILES = (RUNS, OUTCOMES, QROWS, DROWS, QUESTIONS, QUESTIONS_TWO, QUESTIONS_HELDOUT)
 TOTAL = len(EXPECTED_CLAIMS)
+PENDING_NOTE_TEXT = (
+    "Pending claims are recomputed and printed but not counted; their expected values are "
+    "filled in after the next live run, when they join the claims above."
+)
+ARM4 = ("system", "baseline", "system_guard_off", "system_dense")
+TWO_PARTS = ("tenk_part_right", "tenk_part_cited", "erp_part_right", "erp_part_cited")
+# Every pending claim name with its source, in table order.
+PENDING_EXPECTED = [
+    ("core.10k.numeric_questions_strict", QUESTIONS),
+    *[
+        (f"core.10k.{arm}.{m}", RUNS)
+        for arm in ARM4
+        for m in ("numeric_match_strict", "hedged", "citation_precision")
+    ],
+    ("core.10k.system_guard_off.citation_correct", RUNS),
+    ("core.10k.system_dense.citation_correct", RUNS),
+    ("core.sql_list.system.total_correct", RUNS),
+    ("two_source.questions", QUESTIONS_TWO),
+    *[
+        (f"two_source.{arm}.{m}", RUNS)
+        for arm in ("system", "baseline")
+        for m in (*TWO_PARTS, "both_right_and_cited")
+    ],
+    ("heldout.companies", QUESTIONS_HELDOUT),
+    *[
+        (f"heldout.{t}", RUNS)
+        for t in (
+            "sql.system.numeric_match",
+            "sql.system.citation_correct",
+            "sql_list.system.precision",
+            "sql_list.system.recall",
+            "sql_list.system.total_correct",
+            "anomaly.system.citation_correct",
+        )
+    ],
+    *[
+        (f"kg_recomputed.{g}.{a}.{k}", OUTCOMES_NEXT)
+        for g, k in (
+            ("retrieval", "evidence_hit"),
+            ("live", "answer_hit"),
+            ("live_without_pays_late_to", "answer_hit"),
+        )
+        for a in ("kg_on", "kg_off")
+    ],
+    ("kg_recomputed.stored_flag_mismatches", OUTCOMES_NEXT),
+]
+PENDING_NAMES = [n for n, _ in PENDING_EXPECTED]
 LATENCY_NAMES = [
     c[0] for c in EXPECTED_CLAIMS if c[0].endswith(("p50_ms", "p95_ms", "p95_excl_429_s"))
 ]
@@ -126,6 +179,25 @@ def run_main(root: Path, capsys) -> tuple[int, dict[str, str], str]:
     return code, lines, captured.out
 
 
+def pending_got(out: str) -> dict[str, str]:
+    """PENDING output lines -> claim name -> printed got value."""
+    found = {}
+    for line in out.splitlines():
+        match = re.fullmatch(r"PENDING (\S+) expected=TODO got=(\S+) source=\S+", line)
+        if match:
+            found[match.group(1)] = match.group(2)
+    return found
+
+
+def verify_output(root: Path) -> str:
+    """Run verify.main on root and return what it printed (exit code not asserted)."""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        verify.main([], root=root)
+    assert "Traceback" not in buffer.getvalue()
+    return buffer.getvalue()
+
+
 def table_rows(text: str) -> list[list[str]]:
     """Cells of every markdown table row (not the separator line)."""
     rows = []
@@ -155,7 +227,9 @@ def core_expected(name: str, scored: list, summaries: dict) -> str:
     group = summaries[(kind, parts[2])]
     metric = parts[3]
     if metric == "numeric_match":
-        return f"{group.numeric_match_rate:.3f}"
+        # lenient_match is the project number the 31 legacy verify claims are checked
+        # against (any number within 1% of the stored gold, hedges allowed).
+        return f"{group.lenient_match_rate:.3f}"
     if metric == "citation_correct" and kind == "tenk":
         return f"{group.citation_correct_rate:.3f}"
     if metric == "citation_correct":
@@ -200,24 +274,25 @@ def rdl_rows() -> list[dict[str, str]]:
 
 def test_verify_imports_only_the_standard_library() -> None:
     """verify.py uses the standard library only. Fails if verify imports numpy or evaluation.*."""
-    tree = ast.parse((REPO / "verify.py").read_text(encoding="utf-8"))
     names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names.update(a.name.split(".")[0] for a in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            assert node.level == 0, "relative import"
-            names.add((node.module or "").split(".")[0])
+    for name in ("verify.py", "verify_rules.py"):
+        tree = ast.parse((REPO / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                assert node.level == 0, "relative import"
+                names.add((node.module or "").split(".")[0])
     assert names
-    assert all(n in sys.stdlib_module_names or n == "__future__" for n in names), names
+    assert all(n in sys.stdlib_module_names or n in {"__future__", "verify"} for n in names), names
 
 
 def test_claims_table_equals_expected_rows_in_order() -> None:
-    """CLAIMS: 31 rows exactly, unique names; INPUTS = the 4 sources + questions.csv."""
+    """CLAIMS: 31 rows exactly, unique names; INPUTS = the 4 sources + the 3 question files."""
     assert [dataclasses.astuple(c) for c in verify.CLAIMS] == EXPECTED_CLAIMS
     assert len({c.name for c in verify.CLAIMS}) == TOTAL == 31
-    assert set(verify.INPUTS) == set(INPUT_FILES)
-    assert len(verify.INPUTS) == len(INPUT_FILES)
+    assert set(verify.INPUTS) == {*INPUT_FILES, OUTCOMES_NEXT}
+    assert len(verify.INPUTS) == len(INPUT_FILES) + 1
 
 
 NUMERIC_STRINGS = [
@@ -354,13 +429,26 @@ def test_kg_claims_equal_results_md_counts(measured) -> None:
 
 
 def test_main_prints_one_pass_line_per_claim_then_summary(capsys) -> None:
-    """Output: PASS lines in CLAIMS order, summary line, exit 0, ASCII."""
+    """Output: 31 PASS lines, one PENDING line per pending claim in table order, then
+    the unchanged summary line last, exit 0, ASCII.
+
+    Fails if pending lines are missing, reordered, counted as claims, or printed after the summary.
+    """
     code = verify.main([], root=verify.ROOT)
     out = capsys.readouterr().out
     assert code == 0
     assert out.isascii()
+    lines = out.splitlines()
     want = [f"PASS {c[0]} expected={c[1]} got={c[1]} source={c[2]}" for c in EXPECTED_CLAIMS]
-    assert out.splitlines() == [*want, "verify: all 31 claims pass"]
+    assert lines[:TOTAL] == want
+    assert sum(1 for line in lines if line.startswith("PASS ")) == 31
+    assert lines[-1] == "verify: all 31 claims pass"
+    middle = lines[TOTAL:-1]
+    assert len(middle) == len(PENDING_EXPECTED)
+    for line, (name, source) in zip(middle, PENDING_EXPECTED, strict=True):
+        assert re.fullmatch(
+            rf"PENDING {re.escape(name)} expected=TODO got=\S+ source={source}", line
+        )
 
 
 def readme_results() -> list[list[str]]:
@@ -416,13 +504,21 @@ def test_slide_rows_state_every_claim_value_of_their_label() -> None:
 
 
 def test_list_prints_claims_and_the_scope_note_without_reading_files(tmp_path, capsys) -> None:
-    """--list: one line per claim, the confidence-interval note, exit 0, no file read."""
+    """--list: the 31 claim lines, one "pending" line per pending claim, SCOPE_NOTE, then
+    PENDING_NOTE; exit 0, no file read.
+
+    Fails if the pending lines come after the notes, lack the "pending" suffix, or a note is
+    missing or reworded.
+    """
     code = verify.main(["--list"], root=tmp_path)
     lines = capsys.readouterr().out.splitlines()
     assert code == 0
     assert lines[:TOTAL] == [f"{c[0]}  expected={c[1]}  source={c[2]}" for c in EXPECTED_CLAIMS]
-    assert len(lines) == TOTAL + 1
-    assert "confidence intervals" in lines[-1]
+    pending = [f"{n}  expected=TODO  source={s}  pending" for n, s in PENDING_EXPECTED]
+    assert lines[TOTAL : TOTAL + len(pending)] == pending
+    assert len(lines) == TOTAL + len(pending) + 2
+    assert "confidence intervals" in lines[-2]
+    assert lines[-1] == PENDING_NOTE_TEXT
 
 
 def test_corrupted_off_ranks_fail_only_the_filter_off_claim(tmp_path, capsys) -> None:
@@ -437,6 +533,7 @@ def test_corrupted_off_ranks_fail_only_the_filter_off_claim(tmp_path, capsys) ->
     assert " got=0.000 " in lines[target]
     assert [n for n, line in lines.items() if line.startswith("FAIL")] == [target]
     assert out.splitlines()[-1] == "verify: 1 of 31 claims fail"
+    assert len(pending_got(out)) == len(PENDING_EXPECTED)  # pending lines still printed on a FAIL
 
 
 def test_mixed_code_versions_fail_code_version_claim(tmp_path, capsys) -> None:
@@ -562,6 +659,7 @@ def test_stranger_run_in_a_folder_with_only_verify_and_inputs(tmp_path) -> None:
     """python -I -S verify.py works with the standard library alone and passes."""
     root = copy_inputs(tmp_path)
     shutil.copyfile(REPO / "verify.py", root / "verify.py")
+    shutil.copyfile(REPO / "verify_rules.py", root / "verify_rules.py")
     done = subprocess.run(
         [sys.executable, "-I", "-S", "verify.py"],
         cwd=root,
@@ -573,3 +671,77 @@ def test_stranger_run_in_a_folder_with_only_verify_and_inputs(tmp_path) -> None:
     )
     assert done.returncode == 0, done.stderr[-500:]
     assert done.stdout.splitlines()[-1] == "verify: all 31 claims pass"
+    assert len(pending_got(done.stdout)) == len(PENDING_EXPECTED)
+
+
+def test_missing_rules_file_gives_one_friendly_line_and_exit_2(tmp_path) -> None:
+    """Without verify_rules.py beside it, verify.py says so in one stderr line, no traceback."""
+    shutil.copyfile(REPO / "verify.py", tmp_path / "verify.py")
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "verify.py"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=300,
+        check=False,
+    )
+    assert done.returncode == 2
+    assert done.stderr.splitlines() == ["verify: verify_rules.py is missing beside verify.py."]
+    assert done.stdout == ""
+
+
+def run_lone_verify(folder, *args):
+    return subprocess.run(
+        [sys.executable, "-I", "-S", "verify.py", *args],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=300,
+        check=False,
+    )
+
+
+def test_rules_file_that_is_a_directory_gives_the_cannot_be_read_line(tmp_path) -> None:
+    shutil.copyfile(REPO / "verify.py", tmp_path / "verify.py")
+    (tmp_path / "verify_rules.py").mkdir()
+    done = run_lone_verify(tmp_path)
+    assert done.returncode == 2
+    assert done.stderr.splitlines() == ["verify: verify_rules.py beside verify.py cannot be read."]
+    assert done.stdout == ""
+
+
+def test_rules_file_with_a_syntax_error_gives_the_cannot_be_loaded_line(tmp_path) -> None:
+    shutil.copyfile(REPO / "verify.py", tmp_path / "verify.py")
+    (tmp_path / "verify_rules.py").write_text("def (:", encoding="utf-8")
+    done = run_lone_verify(tmp_path)
+    assert done.returncode == 2
+    assert done.stderr.splitlines() == [
+        "verify: verify_rules.py beside verify.py cannot be loaded."
+    ]
+    assert done.stdout == ""
+
+
+def test_list_needs_no_rules_file_and_prints_the_same_lines(tmp_path) -> None:
+    shutil.copyfile(REPO / "verify.py", tmp_path / "verify.py")
+    alone = run_lone_verify(tmp_path, "--list")
+    full = run_lone_verify(REPO, "--list")
+    assert alone.returncode == 0, alone.stderr[-500:]
+    assert alone.stdout == full.stdout
+    assert alone.stderr == ""
+
+
+def test_verify_imports_alone_from_a_folder_with_only_verify(tmp_path) -> None:
+    """Loading verify.py by path needs no verify_rules.py (the explorer does this)."""
+    shutil.copyfile(REPO / "verify.py", tmp_path / "verify.py")
+    spec = importlib.util.spec_from_file_location("lone_verify", tmp_path / "verify.py")
+    lone = importlib.util.module_from_spec(spec)
+    sys.modules["lone_verify"] = lone
+    try:
+        spec.loader.exec_module(lone)
+    finally:
+        del sys.modules["lone_verify"]
+    assert len(lone.CLAIMS) == 31
+    assert lone.numeric_match("It was $1.2 billion", 1.2e9)
+    assert lone.PENDING_CLAIMS

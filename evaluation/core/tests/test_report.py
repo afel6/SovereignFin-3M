@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.core import questions, report
+from evaluation.core import metrics, questions, report
 from evaluation.core.runner import RUN_COLUMNS
 
 PNG_SIGNATURE = b"\x89PNG"
@@ -21,17 +21,25 @@ def make_q(
     gold_number=None,
     gold_answer="",
     gold_ids=(),
+    ticker="AAA",
+    source="test",
+    part_b_answer="",
+    part_b_number=None,
+    part_b_ids=(),
 ) -> questions.Question:
     return questions.Question(
         id=qid,
         kind=kind,
         question=f"Question {qid}?",
-        ticker="AAA",
+        ticker=ticker,
         gold_answer=gold_answer,
         gold_number=gold_number,
         gold_ids=tuple(gold_ids),
-        source="test",
-        db_snapshot="" if kind == "tenk" else "model@snap",
+        source=source,
+        db_snapshot="" if kind in ("tenk", "two_source") else "model@snap",
+        part_b_answer=part_b_answer,
+        part_b_number=part_b_number,
+        part_b_ids=tuple(part_b_ids),
     )
 
 
@@ -47,6 +55,11 @@ def make_row(
     backoff=0,
     llm="fm|sm",
     version="abc1234",
+    route="",
+    warnings="",
+    started_at="",
+    attempts=1,
+    rate_limited=0,
 ) -> dict[str, str]:
     return {
         "id": qid,
@@ -56,14 +69,14 @@ def make_row(
         "error": error,
         "answer": answer,
         "cited_ids": ";".join(cited),
-        "route": "",
-        "warnings": "",
+        "route": route,
+        "warnings": warnings,
         "latency_ms": str(latency),
         "backoff_429_ms": str(backoff),
-        "llm_attempts": "1",
-        "rate_limited_attempts": "0",
+        "llm_attempts": str(attempts),
+        "rate_limited_attempts": str(rate_limited),
         "llm": llm,
-        "started_at": "",
+        "started_at": started_at,
         "code_version": version,
     }
 
@@ -214,45 +227,7 @@ def test_latency_excluding_429_subtracts_the_backoff(tmp_path):
     assert int(out["latency_excl_429_ms"]) == 3000
 
 
-# --- bootstrap --------------------------------------------------------------------------
-
-
-def test_bootstrap_numeric_counts_an_errored_ask_as_a_miss_in_every_tenk_numeric_pair():
-    qs = {
-        "t1": make_q("t1", gold_number=1.0),
-        "t2": make_q("t2", gold_number=1.0),
-        "t3": make_q("t3", gold_number=1.0),
-        "t4": make_q("t4"),
-        "t5": make_q("t5", gold_number=1.0),
-        "t6": make_q("t6", gold_number=1.0),
-        "s1": make_q("s1", kind="sql", gold_number=1.0),
-    }
-    rows = [
-        make_row("t1", answer="1"),
-        make_row("t1", arm="baseline", answer="1"),
-        make_row("t2", answer="1"),
-        make_row("t2", arm="baseline", outcome="error", error="timeout"),
-        make_row("t3", answer="1"),
-        make_row("t4", answer="1"),
-        make_row("t4", arm="baseline", answer="1"),
-        make_row("t5", answer="1"),
-        make_row("t5", arm="baseline", outcome="not_found"),
-        make_row("t6", outcome="error", error="timeout"),
-        make_row("t6", arm="baseline", answer="1"),
-        make_row("s1", kind="sql", answer="1"),
-        make_row("s1", arm="baseline", kind="sql", answer="1"),
-    ]
-    scored = [report.score(qs[r["id"]], r) for r in rows]
-    result = report.bootstrap_numeric(scored)
-    # pairs t1, t2, t5, t6: system 1,1,1,0 (t6 errored) and baseline 1,0,0,1 (t2 errored)
-    assert result.n == 4
-    assert result.diff == pytest.approx(0.75 - 0.5)
-
-
-def test_bootstrap_numeric_without_pairs_is_empty():
-    result = report.bootstrap_numeric([])
-    assert result.n == 0
-
+# --- compare / bootstrap (new tests are appended below) -----
 
 # --- results.md -------------------------------------------------------------------------
 
@@ -315,121 +290,11 @@ def test_empty_rates_show_n_a_not_nan(tmp_path):
     assert not NAN_RE.search(md)
 
 
-def test_method_section_names_seed_models_and_every_code_version(tmp_path):
-    qs = [make_q("t1", gold_number=1.0), make_q("t2", gold_number=1.0)]
-    rows = [
-        make_row("t1", answer="1", llm="fastm|strongm", version="abc1234"),
-        make_row("t2", answer="1", llm="fastm|strongm", version="def5678"),
-    ]
-    run_report(tmp_path, qs, rows)
-    md = md_of(tmp_path)
-    for text in ("20261125", "fastm|strongm", "abc1234", "def5678"):
-        assert text in md
-
-
-def test_progress_line_counts_latest_rows_of_planned_asks(tmp_path):
-    qs = [make_q("t1", gold_number=1.0), make_q("t2", gold_number=1.0), make_q("s1", kind="sql")]
-    rows = [
-        make_row("t1", outcome="error", error="timeout"),
-        make_row("t1", answer="1"),
-        make_row("t1", arm="baseline", answer="1"),
-        make_row("s1", kind="sql", answer="1"),
-        make_row("ghost", answer="1"),
-    ]
-    run_report(tmp_path, qs, rows)
-    lines = [ln for ln in md_of(tmp_path).splitlines() if "progress" in ln.lower()]
-    assert any(re.search(r"\b3\b", ln) and re.search(r"\b5\b", ln) for ln in lines)
-
-
-def test_rate_limited_rows_are_counted_in_the_whole_log(tmp_path):
-    qs = [make_q("t1", gold_number=1.0), make_q("t2", gold_number=1.0)]
-    rows = [
-        make_row("t1", outcome="error", error="rate_limited"),
-        make_row("t1", answer="1"),
-        make_row("t2", outcome="error", error="rate_limited"),
-        make_row("t2", answer="1"),
-    ]
-    run_report(tmp_path, qs, rows)
-    lines = [ln for ln in md_of(tmp_path).splitlines() if re.search(r"rate.limited", ln, re.I)]
-    assert any(re.search(r"\b2\b", ln) for ln in lines)
-
-
-def test_latest_rate_limited_row_is_not_counted_as_done(tmp_path):
-    qs = [make_q("t1", gold_number=1.0), make_q("t2", gold_number=1.0)]
-    rows = [make_row("t1", answer="1"), make_row("t2", outcome="error", error="rate_limited")]
-    run_report(tmp_path, qs, rows)
-    lines = [ln for ln in md_of(tmp_path).splitlines() if "Progress" in ln]
-    assert "1 of 4 planned" in lines[0]
-
-
-def test_note_says_equals_when_the_difference_is_exactly_zero(tmp_path):
-    qs = [make_q(f"t{i}", gold_number=100.0, gold_answer="100") for i in range(4)]
-    rows = []
-    for i in range(4):
-        rows.append(make_row(f"t{i}", answer="100"))
-        rows.append(make_row(f"t{i}", arm="baseline", answer="100"))
-    run_report(tmp_path, qs, rows)
-    text = md_of(tmp_path)
-    assert "System numeric match equals the baseline (1.000)" in text
-    assert "equal than" not in text
-
-
 def test_infinite_number_in_runs_is_a_friendly_error(tmp_path):
     runs_path = tmp_path / "runs.csv"
     write_runs(runs_path, [make_row("t1", latency="inf")])
     with pytest.raises(ValueError, match="cannot be read"):
         report.write_report([make_q("t1")], runs_path, tmp_path)
-
-
-def test_notes_md_is_appended_under_reading_the_rows(tmp_path):
-    (tmp_path / "notes.md").write_text("\n  Hand-written remark.  \n\n", encoding="utf-8")
-    run_report(tmp_path, [make_q("t1")], [make_row("t1")])
-    text = md_of(tmp_path)
-    assert "## Reading the rows\n\nHand-written remark.\n" in text
-    assert text.index("## Notes") < text.index("## Reading the rows")
-
-
-def test_no_notes_md_means_no_reading_heading(tmp_path):
-    run_report(tmp_path, [make_q("t1")], [make_row("t1")])
-    assert "Reading the rows" not in md_of(tmp_path)
-
-
-def test_note_trades_recall_when_system_has_fewer_wrong_and_more_not_found(tmp_path):
-    qs = [make_q(f"t{i}", gold_number=100.0, gold_answer="100") for i in range(4)]
-    rows = []
-    for i in range(4):
-        sys_row = (
-            make_row(f"t{i}", answer="100") if i < 2 else make_row(f"t{i}", outcome="not_found")
-        )
-        base_row = make_row(f"t{i}", arm="baseline", answer="100" if i < 2 else "999")
-        rows.extend([sys_row, base_row])
-    run_report(tmp_path, qs, rows)
-    assert "trades recall for fewer wrong numbers" in md_of(tmp_path)
-
-
-def test_note_has_no_recall_trade_when_system_is_not_safer(tmp_path):
-    qs = [make_q(f"t{i}", gold_number=100.0, gold_answer="100") for i in range(4)]
-    rows = []
-    for i in range(4):
-        rows.append(make_row(f"t{i}", answer="999"))
-        rows.append(make_row(f"t{i}", arm="baseline", answer="100"))
-    run_report(tmp_path, qs, rows)
-    assert "trades recall" not in md_of(tmp_path)
-
-
-def test_note_says_whether_the_interval_excludes_zero(tmp_path):
-    qs = [make_q(f"t{i}", gold_number=100.0, gold_answer="100") for i in range(30)]
-    clear = []
-    same = []
-    for i in range(30):
-        clear.append(make_row(f"t{i}", answer="100"))
-        clear.append(make_row(f"t{i}", arm="baseline", answer="999"))
-        same.append(make_row(f"t{i}", answer="100"))
-        same.append(make_row(f"t{i}", arm="baseline", answer="100"))
-    run_report(tmp_path, qs, clear)
-    assert "excludes 0" in md_of(tmp_path)
-    run_report(tmp_path, qs, same)
-    assert "excludes 0" not in md_of(tmp_path)
 
 
 def rich_dataset():
@@ -445,19 +310,6 @@ def rich_dataset():
     rows.append(make_row("s1", kind="sql", answer="3", cited=("g",), latency=4000, backoff=500))
     rows.append(make_row("a1", kind="anomaly", answer="9", latency=7000))
     return qs, rows
-
-
-def test_results_md_has_three_tables_and_the_three_images(tmp_path):
-    qs, rows = rich_dataset()
-    run_report(tmp_path, qs, rows)
-    md = md_of(tmp_path)
-    separators = [ln for ln in md.splitlines() if re.fullmatch(r"\|[\s:|-]+\|", ln.strip())]
-    assert len(separators) >= 3
-    for name in CHART_NAMES:
-        assert name in md
-    assert re.search(r"bootstrap", md, re.I)
-    assert not NAN_RE.search(md)
-    assert "\r" not in md
 
 
 def test_write_report_writes_files_and_three_png_charts(tmp_path):
@@ -479,3 +331,191 @@ def test_only_system_sql_rows_still_produce_report_and_charts(tmp_path):
     for name in CHART_NAMES:
         assert (tmp_path / name).read_bytes().startswith(PNG_SIGNATURE)
     assert "n/a" in md_of(tmp_path)
+
+
+# --- compare / bootstrap ----------------------------------------------------------------
+
+CORE_DIR = Path(__file__).resolve().parents[1]
+ALL_ARMS = ("system", "baseline", "system_guard_off", "system_dense")
+
+
+def score_rows(qs, rows):
+    by_id = {q.id: q for q in qs}
+    return [report.score(by_id[r["id"]], r) for r in rows]
+
+
+def tenk_qs(*ids, gold="1"):
+    return [make_q(i, gold_number=float(gold), gold_answer=gold, gold_ids=("g",)) for i in ids]
+
+
+def test_compare_pairs_only_ids_with_both_arms_and_counts_discordants():
+    """Fails if pairs are the union of ids, or only_a/only_b/p_value are mixed up or recomputed.
+
+    A pair = a question id with a row in both arms; only_a/only_b = discordant
+    counts; p_value = metrics.mcnemar_exact; sql and two_source rows are not 10-K pairs."""
+    qs = tenk_qs("t1", "t2", "t3", "t4", "t5", "t6", "t7")
+    qs += [
+        make_q("s1", kind="sql", gold_number=1.0, gold_answer="1"),
+        make_q("w1", kind="two_source", gold_answer="1"),
+    ]
+    sys_answers = {"t1": "1", "t2": "1", "t3": "1", "t4": "1", "t5": "9", "t6": "1"}
+    base_answers = {"t1": "1", "t2": "9", "t3": "9", "t4": "9", "t5": "1", "t7": "1"}
+    rows = [make_row(i, answer=a) for i, a in sys_answers.items()]
+    rows += [make_row(i, arm="baseline", answer=a) for i, a in base_answers.items()]
+    for extra, kind in (("s1", "sql"), ("w1", "two_source")):
+        rows += [make_row(extra, kind=kind, answer="1")]
+        rows += [make_row(extra, arm="baseline", kind=kind, answer="9")]
+    result = report.compare(score_rows(qs, rows), "system", "baseline", "numeric_match")
+    a = [True, True, True, True, False]
+    b = [True, False, False, False, True]
+    assert (result.only_a, result.only_b) == (3, 1)
+    assert result.p_value == pytest.approx(0.625)
+    assert result.boot == metrics.paired_bootstrap(a, b)
+    assert result.boot.n == 5
+    assert (result.metric, result.arm_a, result.arm_b) == ("numeric_match", "system", "baseline")
+
+
+def test_compare_numeric_skips_pairs_without_a_strict_gold_but_citation_keeps_them():
+    """Fails if numeric_match pairs include rows whose strict gold is None, or if the
+    citation_correct metric drops them (spec: citation correct over all 10-K pairs)."""
+    qs = tenk_qs("t1")
+    qs.append(make_q("t2", gold_number=1.0, gold_answer="On page S-1", gold_ids=("g",)))
+    rows = [make_row(i, answer="1", cited=("g",)) for i in ("t1", "t2")]
+    rows += [make_row(i, arm="baseline", answer="1") for i in ("t1", "t2")]
+    scored = score_rows(qs, rows)
+    numeric = report.compare(scored, "system", "baseline", "numeric_match")
+    citation = report.compare(scored, "system", "baseline", "citation_correct")
+    assert numeric.boot.n == 1
+    assert (citation.boot.n, citation.only_a, citation.only_b) == (2, 2, 0)
+
+
+@pytest.mark.parametrize("arm_b", ["baseline", "system_guard_off", "system_dense"])
+def test_compare_counts_an_errored_ask_as_a_miss_for_every_arm(arm_b):
+    """Fails if an errored ask is dropped from the pairs (n would be 1) or counted as a hit.
+
+    An errored ask is a miss in every paired bootstrap."""
+    qs = tenk_qs("t1", "t2", "t3")
+    rows = [make_row("t1", answer="1"), make_row("t1", arm=arm_b, answer="1")]
+    rows += [make_row("t2", answer="1"), make_row("t2", arm=arm_b, outcome="error", error="http")]
+    rows += [
+        make_row("t3", outcome="error", error="timeout"),
+        make_row("t3", arm=arm_b, answer="1"),
+    ]
+    result = report.compare(score_rows(qs, rows), "system", arm_b, "numeric_match")
+    assert result.boot.n == 3
+    assert (result.only_a, result.only_b) == (1, 1)
+    assert result.boot.diff == pytest.approx(0.0)
+
+
+def test_bootstrap_numeric_equals_the_system_baseline_numeric_comparison():
+    """Fails if bootstrap_numeric uses other pairs than compare(system, baseline, numeric).
+
+    Also an errored ask counts as a miss: pairs t1,t2,t5,t6 (t4 has no strict gold, s1 is sql)."""
+    qs = [make_q(f"t{i}", gold_number=1.0, gold_answer="1") for i in (1, 2, 3, 5, 6)]
+    qs += [make_q("t4"), make_q("s1", kind="sql", gold_number=1.0, gold_answer="1")]
+    rows = [
+        make_row("t1", answer="1"),
+        make_row("t1", arm="baseline", answer="1"),
+        make_row("t2", answer="1"),
+        make_row("t2", arm="baseline", outcome="error", error="timeout"),
+        make_row("t3", answer="1"),
+        make_row("t4", answer="1"),
+        make_row("t4", arm="baseline", answer="1"),
+        make_row("t5", answer="1"),
+        make_row("t5", arm="baseline", outcome="not_found"),
+        make_row("t6", outcome="error", error="timeout"),
+        make_row("t6", arm="baseline", answer="1"),
+        make_row("s1", kind="sql", answer="1"),
+        make_row("s1", arm="baseline", kind="sql", answer="1"),
+    ]
+    scored = score_rows(qs, rows)
+    result = report.bootstrap_numeric(scored)
+    assert result == report.compare(scored, "system", "baseline", "numeric_match").boot
+    assert result.n == 4
+    assert result.diff == pytest.approx(0.75 - 0.5)
+
+
+def test_bootstrap_numeric_without_pairs_is_empty():
+    result = report.bootstrap_numeric([])
+    assert result.n == 0
+
+
+# --- results.md structure and generated content -----------------------------------------
+
+
+def section_of(md: str, keyword: str) -> str:
+    for part in re.split(r"(?m)^## ", md)[1:]:
+        title, _, body = part.partition("\n")
+        if keyword.lower() in title.lower():
+            return body
+    raise AssertionError(f"no section named like {keyword!r}")
+
+
+def table_rows(text: str) -> list[dict[str, str]]:
+    lines = [ln for ln in text.splitlines() if ln.startswith("|")]
+    lines = [ln for ln in lines if not re.fullmatch(r"\|[\s:|-]+\|", ln)]
+    split = [[c.strip() for c in ln.strip("|").split("|")] for ln in lines]
+    return [dict(zip(split[0], row, strict=True)) for row in split[1:]] if split else []
+
+
+def test_arm_colors_are_the_four_spec_colors():
+    from evaluation.core import charts
+
+    assert charts.ARM_COLORS == {
+        "system": "#2a78d6",
+        "baseline": "#eb6834",
+        "system_guard_off": "#1baf7a",
+        "system_dense": "#eda100",
+    }
+
+
+def test_charts_draw_all_four_arms_and_six_kinds_without_a_key_error(tmp_path):
+    """Fails with a KeyError (or a missing PNG) when a chart meets the new arms and kinds."""
+    from evaluation.core import charts
+
+    kinds = ("tenk", "two_source", "sql", "anomaly", "heldout_sql", "heldout_anomaly")
+    qs = [make_q(f"{k}-1", kind=k, gold_number=1.0, gold_answer="1") for k in kinds]
+    rows = [make_row(q.id, arm=a, kind=q.kind, answer="1") for q in qs for a in ALL_ARMS]
+    scored = score_rows(qs, rows)
+    paths = charts.draw(report.summarize(scored), scored, tmp_path)
+    assert [Path(p).name for p in paths] == list(CHART_NAMES)
+    for path in paths:
+        assert Path(path).read_bytes().startswith(PNG_SIGNATURE)
+
+
+# --- committed rows (read only) ---------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def committed():
+    from evaluation.core import runner
+
+    qs = questions.read_questions(CORE_DIR / "questions.csv")
+    scored = report.score_all(qs, runner.read_runs(CORE_DIR / "runs.csv"))
+    tenk = {s.arm: s for s in report.summarize(scored) if s.kind == "tenk"}
+    return scored, tenk
+
+
+def test_committed_tenk_lenient_match_reproduces_the_published_rates(committed):
+    """Fails if the lenient rule changes (identifier golds dropped, hedges rejected)."""
+    _, tenk = committed
+    assert f"{tenk['system'].lenient_match_rate:.3f}" == "0.925"
+    assert f"{tenk['baseline'].lenient_match_rate:.3f}" == "0.887"
+
+
+def test_committed_tenk_citation_precision_is_the_pooled_ratio(committed):
+    """Fails if precision is a mean of per-row ratios instead of sum(cited_gold)/sum(cited_n)."""
+    scored, tenk = committed
+    for arm, hits, cited in (("system", 108, 151), ("baseline", 99, 130)):
+        rows = [s for s in scored if s.kind == "tenk" and s.arm == arm]
+        assert (sum(r.cited_gold for r in rows), sum(r.cited_n for r in rows)) == (hits, cited)
+        assert tenk[arm].citation_precision == pytest.approx(hits / cited)
+
+
+def test_committed_strict_numeric_n_and_the_only_hedged_row(committed):
+    """Fails if the identifier golds keep a strict gold (n above 75) or another row is hedged."""
+    scored, tenk = committed
+    assert tenk["system"].numeric_n == 75
+    assert tenk["baseline"].numeric_n == 75
+    hedged = {(s.arm, s.id) for s in scored if s.hedged}
+    assert hedged == {("system", "tenk-3187-036ca17011e0")}

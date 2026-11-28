@@ -37,7 +37,23 @@ def test_constants():
     assert questions.N_NUMERIC == 80
     assert questions.N_TEXT == 40
     assert questions.MAX_NUMERIC_GOLD_WORDS == 20
-    assert questions.KINDS == ("tenk", "sql", "anomaly")
+    assert questions.KINDS == (
+        "tenk",
+        "sql",
+        "anomaly",
+        "two_source",
+        "heldout_sql",
+        "heldout_anomaly",
+    )
+    assert questions.SQL_KINDS == ("sql", "heldout_sql")
+    assert questions.ANOMALY_KINDS == ("anomaly", "heldout_anomaly")
+    assert questions.TWO_SOURCE_COLUMNS == (
+        *questions.QUESTION_COLUMNS,
+        "part_b_answer",
+        "part_b_number",
+        "part_b_ids",
+    )
+    assert questions.DUPLICATE_ID == "The question id {id} appears in two question files."
     assert questions.ID_SEPARATOR == ";"
     assert questions.QUESTION_COLUMNS == (
         "id",
@@ -97,6 +113,77 @@ def test_gold_number_word_limit():
     assert len(ok.split()) == questions.MAX_NUMERIC_GOLD_WORDS
     assert questions.gold_number(ok) == 5.0
     assert questions.gold_number(too_long) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "On page S-1",
+        "Page S-1",
+        "2033-34 season",
+        "ASU 2021-08",
+        "Long-term: Aa1, Short-term: P-1",
+        "HIV-1",
+        "On page S-1 [1]",
+    ],
+)
+def test_gold_number_identifier_answers_have_no_number(answer):
+    """Fails if the identifier check is skipped."""
+    assert questions.gold_number(answer) is None
+    assert questions.gold_number(answer, scale=False) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "number"),
+    [
+        ("$1,289,636", 1289636.0),
+        ("590 thousand", 590000.0),
+        ("decreased by 18 percent", 18.0),
+        ("Approximately 25%", 25.0),
+    ],
+)
+def test_gold_number_plain_quantities_keep_their_number(answer, number):
+    """Fails if the identifier check is too broad (any digit or comma)."""
+    assert questions.gold_number(answer) == number
+
+
+def test_part_b_defaults():
+    item = make_question()
+    assert (item.part_b_answer, item.part_b_number, item.part_b_ids) == ("", None, ())
+
+
+# --- committed core questions ---------------------------------------------------
+
+CORE_FILE = REPO_ROOT / "evaluation" / "core" / "questions.csv"
+IDENTIFIER_IDS = {
+    "tenk-3910-b2084a81fe34",
+    "tenk-6285-3128e1deb584",
+    "tenk-6287-dd666be3f7ca",
+    "tenk-6279-272f29e4eb86",
+    "tenk-6289-206a14ceae21",
+}
+
+
+def test_committed_identifier_rows_have_no_gold_number():
+    """Fails if an identifier row ("On page S-1") still scores as a number."""
+    rows = {q.id: q for q in questions.read_questions(CORE_FILE)}
+    assert IDENTIFIER_IDS <= rows.keys()
+    for qid in IDENTIFIER_IDS:
+        assert questions.gold_number(rows[qid].gold_answer) is None
+
+
+def test_every_other_committed_tenk_row_keeps_its_stored_gold_number():
+    """Fails if the identifier rule drops a real number from another row."""
+    for q in questions.read_questions(CORE_FILE):
+        if q.kind == "tenk" and q.id not in IDENTIFIER_IDS:
+            assert questions.gold_number(q.gold_answer) == q.gold_number, q.id
+
+
+def test_core_file_is_rewritten_byte_identical(tmp_path):
+    """Fails if the plain header or number formatting changes on write."""
+    out = tmp_path / "copy.csv"
+    questions.write_questions(out, questions.read_questions(CORE_FILE))
+    assert out.read_bytes() == CORE_FILE.read_bytes()
 
 
 # --- sample_tenk -------------------------------------------------------------
@@ -171,6 +258,19 @@ def test_sample_tenk_builds_questions_numeric_then_text_sorted():
     assert q.gold_number == questions.gold_number(row["answer"])
     assert q.gold_ids == (row["context_id"],)
     assert q.db_snapshot == ""
+
+
+def test_sample_tenk_identifier_answer_is_drawn_numeric_and_written_without_number():
+    """Fails if the pool uses the strict parse (pool too small) or keeps the number."""
+    rows = [("i100", "g-i", "On page S-1", True), *pool_rows("n", 2, True)]
+    cleaned = make_cleaned(rows + pool_rows("t", 2, False))
+    result = questions.sample_tenk(
+        cleaned, make_splits(cleaned), n_numeric=3, n_text=2, seed=questions.SEED
+    )
+    by_source = {q.source: q for q in result}
+    assert [q.source for q in result[:3]] == sorted(["i100", "n100", "n101"])
+    assert by_source["i100"].gold_number is None
+    assert by_source["n100"].gold_number is not None
 
 
 def test_sample_tenk_filters_split_mentions_and_qgroup():
@@ -386,6 +486,7 @@ def test_read_questions_missing_file(tmp_path):
         questions.QUESTION_COLUMNS[:-1],
         (*questions.QUESTION_COLUMNS, "extra"),
         tuple(reversed(questions.QUESTION_COLUMNS)),
+        (*questions.QUESTION_COLUMNS, "part_b_answer", "part_b_number", "part_b_other"),
     ],
 )
 def test_read_questions_bad_header(tmp_path, header):
@@ -420,6 +521,86 @@ def test_read_questions_keeps_file_order(tmp_path):
     path = tmp_path / "q.csv"
     raw_csv(path, [raw_row(id="q3"), raw_row(id="q1"), raw_row(id="q2")])
     assert [q.id for q in questions.read_questions(path)] == ["q3", "q1", "q2"]
+
+
+def two_source_item(**over):
+    fields = {
+        "id": "two-vendors-AAPL",
+        "kind": "two_source",
+        "question": "Q? And ERP?",
+        "ticker": "AAPL",
+        "gold_answer": "Revenue was 5.",
+        "gold_number": 5.0,
+        "gold_ids": ("ctx-1",),
+        "source": "tenk-a",
+        "db_snapshot": "m@1",
+        "part_b_answer": "AAPL has 12 vendors.",
+        "part_b_number": 12.0,
+        "part_b_ids": ("company_overview:AAPL", "x"),
+    }
+    fields.update(over)
+    return questions.Question(**fields)
+
+
+def test_two_source_file_round_trips_part_b(tmp_path):
+    """Fails if part_b fields are dropped or the ids are not split on ;."""
+    path = tmp_path / "two.csv"
+    items = [two_source_item(), two_source_item(id="two-x", part_b_number=None, part_b_ids=())]
+    questions.write_questions(path, items)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == ",".join(questions.TWO_SOURCE_COLUMNS)
+    back = questions.read_questions(path)
+    assert back == items
+    assert back[0].part_b_ids == ("company_overview:AAPL", "x")
+    assert back[1].part_b_number is None
+
+
+def test_one_two_source_question_makes_the_whole_file_two_source(tmp_path):
+    path = tmp_path / "mixed.csv"
+    questions.write_questions(path, [make_question(), two_source_item()])
+    header = path.read_text(encoding="utf-8").splitlines()[0]
+    assert header == ",".join(questions.TWO_SOURCE_COLUMNS)
+
+
+def test_two_source_row_under_the_plain_header_is_a_bad_row(tmp_path):
+    """Fails if a two_source row is accepted without part_b columns."""
+    path = tmp_path / "q.csv"
+    raw_csv(path, [raw_row(id="q1"), raw_row(id="q2", kind="two_source")])
+    with pytest.raises(ValueError) as error:
+        questions.read_questions(path)
+    assert str(error.value) == questions.QUESTIONS_BAD_ROW.format(line=3)
+
+
+@pytest.mark.parametrize("kind", ["heldout_sql", "heldout_anomaly"])
+def test_heldout_kinds_are_accepted_under_the_plain_header(tmp_path, kind):
+    path = tmp_path / "q.csv"
+    raw_csv(path, [raw_row(kind=kind)])
+    assert questions.read_questions(path)[0].kind == kind
+
+
+# --- read_question_files -----------------------------------------------------
+
+
+def test_read_question_files_concatenates_in_order(tmp_path):
+    first, second = tmp_path / "a.csv", tmp_path / "b.csv"
+    raw_csv(first, [raw_row(id="q3"), raw_row(id="q1")])
+    raw_csv(second, [raw_row(id="q2")])
+    assert [q.id for q in questions.read_question_files([first, second])] == ["q3", "q1", "q2"]
+    assert [q.id for q in questions.read_question_files([second, first])] == ["q2", "q3", "q1"]
+
+
+def test_read_question_files_duplicate_id_across_files(tmp_path):
+    """Fails if the same id in two files is accepted."""
+    first, second = tmp_path / "a.csv", tmp_path / "b.csv"
+    raw_csv(first, [raw_row(id="q1")])
+    raw_csv(second, [raw_row(id="q2"), raw_row(id="q1")])
+    with pytest.raises(ValueError) as error:
+        questions.read_question_files([first, second])
+    assert str(error.value) == "The question id q1 appears in two question files."
+
+
+def test_read_question_files_empty_list(tmp_path):
+    assert questions.read_question_files([]) == []
 
 
 # --- real data ---------------------------------------------------------------

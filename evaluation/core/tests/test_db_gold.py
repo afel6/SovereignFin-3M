@@ -340,6 +340,41 @@ def test_check_snapshot_raises_when_changed(monkeypatch, kind):
     assert str(error.value) == db_gold.DB_CHANGED
 
 
+@pytest.mark.parametrize("kind", ["two_source", "heldout_sql", "heldout_anomaly"])
+def test_check_snapshot_covers_every_kind_with_a_snapshot(monkeypatch, kind):
+    """Fails if the filter lists only the sql and anomaly kinds."""
+    monkeypatch.setattr(db_gold, "snapshot_tag", lambda conn: "model-v3@20260102")
+    items = [tenk_question(id=f"{kind}-1", kind=kind, db_snapshot=TAG)]
+    with pytest.raises(ValueError) as error:
+        db_gold.check_snapshot(object(), items)
+    assert str(error.value) == db_gold.DB_CHANGED
+
+
+@pytest.mark.parametrize("kind", ["two_source", "heldout_sql", "heldout_anomaly"])
+def test_check_snapshot_passes_for_every_kind_when_tags_match(monkeypatch, kind):
+    monkeypatch.setattr(db_gold, "snapshot_tag", lambda conn: TAG)
+    items = [tenk_question(id=f"{kind}-1", kind=kind, db_snapshot=TAG)]
+    assert db_gold.check_snapshot(object(), items) is None
+
+
+def test_check_snapshot_checks_a_tenk_question_that_has_a_snapshot(monkeypatch):
+    """Fails if the filter looks at the kind instead of the snapshot value."""
+    monkeypatch.setattr(db_gold, "snapshot_tag", lambda conn: "model-v3@20260102")
+    with pytest.raises(ValueError):
+        db_gold.check_snapshot(object(), [tenk_question(db_snapshot=TAG)])
+
+
+def test_sql_questions_reuse_the_sql_golds():
+    """Fails if the questions compute their gold apart from sql_golds."""
+    facts = make_facts()
+    golds = db_gold.sql_golds(facts)
+    assert set(golds) == {"vendors", "unpaid", "spend", "largest", "late"}
+    for question in db_gold.sql_questions(facts, TAG):
+        number, ids, answer, source = golds[question.id.split("-")[1]]
+        assert (question.gold_number, question.gold_ids) == (number, ids)
+        assert (question.gold_answer, question.source) == (answer, source)
+
+
 def test_check_snapshot_raises_when_any_one_differs(monkeypatch):
     monkeypatch.setattr(db_gold, "snapshot_tag", lambda conn: TAG)
     items = db_gold.sql_questions(make_facts(), TAG)

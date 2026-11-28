@@ -15,7 +15,7 @@ import rag_engine.api as rag_api
 import rdl_engine.api as rdl_api
 from database.queries import QueryError
 from evaluation.core import __main__ as cli
-from evaluation.core import arms, db_gold, report, runner
+from evaluation.core import arms, db_gold, report, runner, scoring
 from evaluation.core import questions as qmod
 from orchestrator import llm
 from rag_engine.store import RetrievalError
@@ -616,3 +616,24 @@ def test_dry_run_on_a_latin1_questions_file_prints_one_friendly_line(
     assert captured.err == qmod.QUESTIONS_NOT_UTF8 + "\n"
     assert "codec" not in captured.err
     assert captured.out == ""
+
+
+@pytest.mark.parametrize("bad", ["inf", "1e999", "nan", "text"])
+def test_report_with_an_unreadable_attempt_count_is_one_stderr_line(qfile, tmp_path, capsys, bad):
+    """Fails if a non-finite or text attempt count gives a traceback or is read as 0."""
+    out = tmp_path / "out"
+    out.mkdir()
+    row = {
+        "id": "tenk-1", "kind": "tenk", "arm": "system", "outcome": "answered", "error": "",
+        "answer": "5", "cited_ids": "c1", "route": "", "warnings": "", "latency_ms": "1000",
+        "backoff_429_ms": "0", "llm_attempts": bad, "rate_limited_attempts": "0",
+        "llm": "fm|sm", "started_at": "", "code_version": "abc1234",
+    }  # fmt: skip
+    with (out / "runs.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=runner.RUN_COLUMNS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerow(row)
+    assert cli.main(["report", "--questions", str(qfile), "--out-dir", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert one_line(captured.err) == scoring.BAD_NUMBER

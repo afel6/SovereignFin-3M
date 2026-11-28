@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import random
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,12 @@ SEED = 20261125
 N_NUMERIC = 80
 N_TEXT = 40
 MAX_NUMERIC_GOLD_WORDS = 20
-KINDS = ("tenk", "sql", "anomaly")
+KINDS = ("tenk", "sql", "anomaly", "two_source", "heldout_sql", "heldout_anomaly")
+SQL_KINDS = ("sql", "heldout_sql")
+ANOMALY_KINDS = ("anomaly", "heldout_anomaly")
+# A digit glued to a letter ("S-1" reads as 1, "IQ8", "HIV-1") or joined by a hyphen to a letter
+# or digit ("2033-34", "ASU 2021-08"): such an answer names an identifier, not a quantity.
+IDENTIFIER_RE = re.compile(r"[A-Za-z]\d|[A-Za-z0-9]-\d")
 QUESTION_COLUMNS = (
     "id",
     "kind",
@@ -28,6 +34,8 @@ QUESTION_COLUMNS = (
     "source",
     "db_snapshot",
 )
+TWO_SOURCE_COLUMNS = (*QUESTION_COLUMNS, "part_b_answer", "part_b_number", "part_b_ids")
+TWO_SOURCE_KIND = "two_source"
 ID_SEPARATOR = ";"
 CLEANED_COLUMNS = (
     "row_id",
@@ -49,6 +57,7 @@ QUESTIONS_NOT_UTF8 = (
 )
 QUESTIONS_BAD_HEADER = "The questions file has an unexpected header."
 QUESTIONS_BAD_ROW = "The questions file has a bad row at line {line}."
+DUPLICATE_ID = "The question id {id} appears in two question files."
 
 
 @dataclass(frozen=True)
@@ -64,10 +73,21 @@ class Question:
     gold_ids: tuple[str, ...]
     source: str
     db_snapshot: str
+    part_b_answer: str = ""
+    part_b_number: float | None = None
+    part_b_ids: tuple[str, ...] = ()
 
 
 def gold_number(answer: str, *, scale: bool = True) -> float | None:
-    """Return the single non-year number of a short answer, else None."""
+    """Return the single non-year number of a short answer, else None.
+
+    An answer that names an identifier (IDENTIFIER_RE) has no numeric gold."""
+    if IDENTIFIER_RE.search(strip_markers(answer)):
+        return None
+    return _single_number(answer, scale=scale)
+
+
+def _single_number(answer: str, *, scale: bool = True) -> float | None:
     numbers = parse_numbers(strip_markers(answer), scale=scale)
     values = {n.value for n in numbers if not n.is_year}
     if len(values) == 1 and len(answer.split()) <= MAX_NUMERIC_GOLD_WORDS:
@@ -117,7 +137,9 @@ def sample_tenk(
     test_ids = splits.loc[splits["split"] == TEST_SPLIT, "row_id"]
     rows = cleaned[cleaned["row_id"].isin(test_ids) & (cleaned["mentions_company"] == True)]  # noqa: E712
     rows = rows.sort_values("row_id").drop_duplicates("qgroup_id", keep="first")
-    is_numeric = rows["answer"].map(lambda a: gold_number(str(a)) is not None)
+    # The pools ignore the identifier rule, so the seeded draw keeps the committed 120 rows;
+    # an identifier answer drawn as numeric is written with no numeric gold.
+    is_numeric = rows["answer"].map(lambda a: _single_number(str(a)) is not None)
     picks = [
         _pick(rows[is_numeric], n_numeric, seed, "numeric"),
         _pick(rows[~is_numeric], n_text, seed, "text"),
@@ -136,9 +158,9 @@ def shuffle(questions: Sequence[Question], seed: int = SEED) -> list[Question]:
     return ordered
 
 
-def _row_values(q: Question) -> list[str]:
+def _row_values(q: Question, columns: Sequence[str]) -> list[str]:
     number = "" if q.gold_number is None else repr(float(q.gold_number))
-    return [
+    values = [
         q.id,
         q.kind,
         q.question,
@@ -149,17 +171,34 @@ def _row_values(q: Question) -> list[str]:
         q.source,
         q.db_snapshot,
     ]
+    if tuple(columns) == TWO_SOURCE_COLUMNS:
+        part_b = "" if q.part_b_number is None else repr(float(q.part_b_number))
+        values += [q.part_b_answer, part_b, ID_SEPARATOR.join(q.part_b_ids)]
+    return values
 
 
 def write_questions(path: Path, questions: Sequence[Question]) -> None:
-    """Write the questions to a CSV file, creating its folder."""
+    """Write the questions to a CSV file, creating its folder.
+
+    The two-source header is used only when a question has the two_source kind."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    two_source = any(q.kind == TWO_SOURCE_KIND for q in questions)
+    columns = TWO_SOURCE_COLUMNS if two_source else QUESTION_COLUMNS
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(QUESTION_COLUMNS)
+        writer.writerow(columns)
         for q in questions:
-            writer.writerow(_row_values(q))
+            writer.writerow(_row_values(q, columns))
+
+
+def _parse_number(text: str, bad: ValueError) -> float | None:
+    if text == "":
+        return None
+    try:
+        return float(text)
+    except ValueError as error:
+        raise bad from error
 
 
 def _parse_row(row: dict[str, str], line: int, seen: set[str]) -> Question:
@@ -167,13 +206,11 @@ def _parse_row(row: dict[str, str], line: int, seen: set[str]) -> Question:
     qid, text = row["id"], row["question"]
     if not qid or not text or row["kind"] not in KINDS or qid in seen:
         raise bad
-    number: float | None = None
-    if row["gold_number"] != "":
-        try:
-            number = float(row["gold_number"])
-        except ValueError as error:
-            raise bad from error
+    if row["kind"] == TWO_SOURCE_KIND and "part_b_number" not in row:
+        raise bad
+    number = _parse_number(row["gold_number"], bad)
     ids = tuple(row["gold_ids"].split(ID_SEPARATOR)) if row["gold_ids"] else ()
+    part_b_ids = row.get("part_b_ids", "")
     return Question(
         id=qid,
         kind=row["kind"],
@@ -184,6 +221,9 @@ def _parse_row(row: dict[str, str], line: int, seen: set[str]) -> Question:
         gold_ids=ids,
         source=row["source"],
         db_snapshot=row["db_snapshot"],
+        part_b_answer=row.get("part_b_answer", ""),
+        part_b_number=_parse_number(row.get("part_b_number", ""), bad),
+        part_b_ids=tuple(part_b_ids.split(ID_SEPARATOR)) if part_b_ids else (),
     )
 
 
@@ -198,19 +238,33 @@ def read_questions(path: Path) -> list[Question]:
         raise ValueError(QUESTIONS_NOT_UTF8) from error
 
 
+def read_question_files(paths: Sequence[Path]) -> list[Question]:
+    """Read each file in order and concatenate; an id in two files is an error."""
+    out: list[Question] = []
+    seen: set[str] = set()
+    for path in paths:
+        for question in read_questions(path):
+            if question.id in seen:
+                raise ValueError(DUPLICATE_ID.format(id=question.id))
+            seen.add(question.id)
+            out.append(question)
+    return out
+
+
 def _read_rows(path: Path) -> list[Question]:
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.reader(handle)
         header = next(reader, None)
-        if header is None or tuple(header) != QUESTION_COLUMNS:
+        columns = tuple(header) if header is not None else ()
+        if columns not in (QUESTION_COLUMNS, TWO_SOURCE_COLUMNS):
             raise ValueError(QUESTIONS_BAD_HEADER)
         out: list[Question] = []
         seen: set[str] = set()
         for fields in reader:
             line = reader.line_num
-            if len(fields) != len(QUESTION_COLUMNS):
+            if len(fields) != len(columns):
                 raise ValueError(QUESTIONS_BAD_ROW.format(line=line))
-            question = _parse_row(dict(zip(QUESTION_COLUMNS, fields, strict=True)), line, seen)
+            question = _parse_row(dict(zip(columns, fields, strict=True)), line, seen)
             seen.add(question.id)
             out.append(question)
     return out

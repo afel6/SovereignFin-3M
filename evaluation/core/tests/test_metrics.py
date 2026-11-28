@@ -286,3 +286,151 @@ def test_bootstrap_result_is_frozen():
     result = metrics.Bootstrap(0.1, 0.0, 0.2, 5)
     with pytest.raises(dataclasses.FrozenInstanceError):
         result.diff = 1.0  # type: ignore[misc]
+
+
+# --- Number.unit -------------------------------------------------------------
+
+
+def units(text):
+    return [n.unit for n in metrics.parse_numbers(text)]
+
+
+def test_number_unit_defaults_to_plain():
+    assert metrics.Number(1.0, False).unit == "plain"
+    assert (metrics.UNIT_PERCENT, metrics.UNIT_MONEY, metrics.UNIT_PLAIN) == (
+        "percent",
+        "money",
+        "plain",
+    )
+
+
+def test_unit_percent_money_and_plain():
+    """Fails if every number is typed plain, or a percent is typed money."""
+    assert units("up 18%") == ["percent"]
+    assert units("$5") == ["money"]
+    assert units("590 thousand") == ["money"]
+    assert units("12 branches") == ["plain"]
+
+
+def test_unit_of_a_bare_year_is_plain():
+    assert units("in 2023") == ["plain"]
+
+
+# --- hedged ------------------------------------------------------------------
+
+HEDGE = (
+    "One source states the amount was $230,203 [1]. Another source reports $333,073 million [2]."
+)
+
+
+def test_hedged_gold_beside_a_conflicting_figure_with_cue_words():
+    """Fails if the second figure is not seen as conflicting."""
+    assert metrics.hedged(HEDGE, 230203.0) is True
+
+
+def test_hedged_needs_the_cue_words():
+    """Fails if two figures alone count as a hedge."""
+    plain = "The amount was $230,203 [1]. It also reports $333,073 million [2]."
+    assert metrics.hedged(plain, 230203.0) is False
+
+
+def test_hedged_other_figure_equal_to_an_others_gold_is_not_a_conflict():
+    """Fails if the `others` golds are ignored."""
+    assert metrics.hedged(HEDGE, 230203.0, others=(333073e6,)) is False
+
+
+def test_hedged_percent_beside_a_money_figure_is_not_a_conflict():
+    """Fails if units are not compared."""
+    text = "One source states $230,203. Another source reports 12%."
+    assert metrics.hedged(text, 230203.0) is False
+
+
+def test_hedged_without_the_gold_figure_is_false():
+    """Fails if a hedge is reported when the gold is absent."""
+    text = "One source states $1,000. Another source reports $2,000."
+    assert metrics.hedged(text, 230203.0) is False
+
+
+# --- wilson ------------------------------------------------------------------
+
+
+def test_wilson_all_hits_has_high_one_and_known_low():
+    """Fails if the interval is clipped wrongly or uses the normal approximation."""
+    low, high = metrics.wilson(15, 15)
+    assert high == pytest.approx(1.0, abs=1e-9)
+    assert low == pytest.approx(0.796, abs=1e-3)
+
+
+def test_wilson_no_trials_is_nan():
+    low, high = metrics.wilson(0, 0)
+    assert math.isnan(low)
+    assert math.isnan(high)
+
+
+def test_wilson_zero_hits_has_low_zero():
+    low, high = metrics.wilson(0, 15)
+    assert low == pytest.approx(0.0, abs=1e-9)
+    assert high == pytest.approx(0.204, abs=1e-3)
+
+
+# --- mcnemar_exact -----------------------------------------------------------
+
+
+def test_mcnemar_exact_is_the_two_sided_exact_binomial():
+    """Fails if a chi-square approximation or a one-sided p is used."""
+    expected = 2 * sum(math.comb(23, i) for i in range(8)) / 2**23
+    assert metrics.mcnemar_exact(16, 7) == expected
+    assert metrics.mcnemar_exact(16, 7) == 0.0931396484375
+    assert metrics.mcnemar_exact(7, 16) == expected
+
+
+def test_mcnemar_exact_without_discordant_pairs_is_one():
+    assert metrics.mcnemar_exact(0, 0) == 1.0
+
+
+def test_mcnemar_exact_is_capped_at_one():
+    """Fails if a balanced split doubles to above 1."""
+    assert metrics.mcnemar_exact(5, 5) == 1.0
+
+
+# --- quantities --------------------------------------------------------------
+
+
+def quantity_values(text, **kw):
+    return [n.value for n in metrics.quantities(text, **kw)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["paid on 2023-10-18", "INV-000447", "see S-1", "the IQ8 plan", "the 10-K filing"],
+)
+def test_quantities_leave_out_numbers_inside_an_identifier(text):
+    """Fails if a date part, invoice number, form name or letter-glued number counts."""
+    assert quantity_values(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("down -5 points", [5.0]),
+        ("revenue $1,289,636", [1289636.0]),
+        ("margin 25%", [25.0]),
+        ("18 percent", [18.0]),
+    ],
+)
+def test_quantities_keep_real_quantities(text, want):
+    """Fails if a signed number, money, percent or a number before a word is dropped."""
+    assert quantity_values(text) == want
+
+
+def test_quantity_match_ignores_a_number_inside_a_date():
+    """Fails if the 18 of a date matches a gold of 18."""
+    assert metrics.quantity_match("paid on 2023-10-18", 18) is False
+    assert metrics.numeric_match("paid on 2023-10-18", 18) is True
+    assert metrics.quantity_match("paid 18 days late on 2023-10-18", 18) is True
+
+
+def test_hedged_ignores_numbers_inside_a_date():
+    """Fails if a date part is read as the conflicting figure."""
+    text = "One source says 40 on 2023-10-18, another source says 40."
+    assert metrics.hedged(text, 40.0) is False

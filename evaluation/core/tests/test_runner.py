@@ -23,9 +23,14 @@ def test_constants_follow_the_spec() -> None:
         "latency_ms", "backoff_429_ms", "llm_attempts", "rate_limited_attempts", "llm",
         "started_at", "code_version",
     )  # fmt: skip
-    assert runner.ARMS == ("system", "baseline")
-    assert runner.RETRY_ERRORS == frozenset({"rate_limited", "timeout"})
-    assert runner.MAX_RATE_LIMITED_IN_ROW == 3
+    assert runner.ARMS == ("system", "baseline", "system_guard_off", "system_dense")
+    assert runner.SYSTEM_ARMS == {
+        "system": {},
+        "system_guard_off": {"guard": "off"},
+        "system_dense": {"retrieval": "dense"},
+    }
+    assert runner.RETRY_ERRORS == frozenset({"rate_limited", "timeout", "http"})
+    assert runner.MAX_SERVICE_FAILURES_IN_ROW == 3
     assert runner.DEFAULT_DELAY_S == 3.0
     assert runner.WARM_UP_QUERY == "total net sales"
 

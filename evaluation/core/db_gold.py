@@ -142,7 +142,7 @@ def snapshot_tag(conn: psycopg.Connection) -> str:
 
 def check_snapshot(conn: psycopg.Connection, questions: Sequence[Question]) -> None:
     """Raise when a database question was sampled from an older snapshot."""
-    tags = {q.db_snapshot for q in questions if q.kind in ("sql", "anomaly")}
+    tags = {q.db_snapshot for q in questions if q.db_snapshot}
     if tags and tags != {snapshot_tag(conn)}:
         raise ValueError(DB_CHANGED)
 
@@ -215,8 +215,11 @@ def _question(
     )
 
 
-def sql_questions(facts: CompanyFacts, tag: str) -> list[Question]:
-    """Build the five database questions of one company."""
+GoldTuple = tuple[float | None, tuple[str, ...], str, str]
+
+
+def sql_golds(facts: CompanyFacts) -> dict[str, GoldTuple]:
+    """Return (number, ids, answer sentence, source) of each database intent."""
     t, n = facts.ticker, facts.name
     overview = (f"company_overview:{t}",)
     late_ids = tuple(f"late_payments:{t}:{v}" for v in facts.late_vendor_ids)
@@ -254,17 +257,21 @@ def sql_questions(facts: CompanyFacts, tag: str) -> list[Question]:
             "vendors paid more than 15 days after the due date in 2023",
         ),
     }
+    return golds
+
+
+def sql_questions(facts: CompanyFacts, tag: str) -> list[Question]:
+    """Build the five database questions of one company."""
+    golds = sql_golds(facts)
     return [
         _question(facts, tag, "sql", key, text, *golds[key][:3], golds[key][3])
         for key, text in _SQL_TEMPLATES
     ]
 
 
-def anomaly_questions(facts: CompanyFacts, tag: str) -> list[Question]:
-    """Build the three anomaly questions of one company."""
+def anomaly_gold(facts: CompanyFacts) -> GoldTuple:
+    """Return (number, ids, answer sentence, source) of the anomaly intent."""
     ids = facts.top_anomaly_ids
-    if not ids:
-        return []
     if len(ids) == 1:
         answer = (
             f"The top anomaly of {facts.name} is transaction {ids[0]}, "
@@ -276,10 +283,16 @@ def anomaly_questions(facts: CompanyFacts, tag: str) -> list[Question]:
             f"one of them is {ids[0]}."
         )
     source = "highest anomaly score of the latest model version"
+    return facts.top_anomaly_amount, ids, answer, source
+
+
+def anomaly_questions(facts: CompanyFacts, tag: str) -> list[Question]:
+    """Build the three anomaly questions of one company."""
+    if not facts.top_anomaly_ids:
+        return []
+    number, ids, answer, source = anomaly_gold(facts)
     return [
-        _question(
-            facts, tag, "anomaly", str(i), text, facts.top_anomaly_amount, ids, answer, source
-        )
+        _question(facts, tag, "anomaly", str(i), text, number, ids, answer, source)
         for i, text in enumerate(_ANOMALY_TEMPLATES, start=1)
     ]
 

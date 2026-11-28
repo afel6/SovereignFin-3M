@@ -118,6 +118,7 @@ source = [
     "evaluation",
     "frontend",
     "verify",
+    "verify_rules",
 ]
 omit = [
     "*/tests/*",

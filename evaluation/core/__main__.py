@@ -21,7 +21,20 @@ DEFAULT_SPLITS = REPO_ROOT / "evaluation" / "splits.csv"
 DRY_RUN_DIR_NAME = "sovereignfin-core-dry-run"
 PROVIDER_ENV = "SF_LLM_PROVIDER"
 STUB_PROVIDER = "stub"
-ARM_CHOICES = ("both", "system", "baseline")
+DEFAULT_TWO_SOURCE = DEFAULT_QUESTIONS.with_name("questions_two_source.csv")
+DEFAULT_HELDOUT = DEFAULT_QUESTIONS.with_name("questions_heldout.csv")
+DEFAULT_QUESTION_FILES = (DEFAULT_QUESTIONS, DEFAULT_TWO_SOURCE, DEFAULT_HELDOUT)
+SET_CHOICES = ("core", "two_source", "heldout")
+ARM_GROUPS = {
+    "both": ("system", "baseline"),
+    "system": ("system",),
+    "baseline": ("baseline",),
+    "system_guard_off": ("system_guard_off",),
+    "system_dense": ("system_dense",),
+    "ablation": ("system_guard_off", "system_dense"),
+    "all": ("system", "baseline", "system_guard_off", "system_dense"),
+}
+ARM_CHOICES = tuple(ARM_GROUPS)
 RUNS_FILE = "runs.csv"
 RESULTS_FILE = "results.md"
 UNKNOWN_IDS = "Some --ids are not in the questions file: {ids}."
@@ -37,9 +50,11 @@ def _parser() -> argparse.ArgumentParser:
     sample = sub.add_parser("sample", help="sample the question set")
     sample.add_argument("--cleaned", type=Path, default=DEFAULT_CLEANED)
     sample.add_argument("--splits", type=Path, default=DEFAULT_SPLITS)
-    sample.add_argument("--out", type=Path, default=DEFAULT_QUESTIONS)
+    sample.add_argument("--set", dest="question_set", choices=SET_CHOICES, default="core")
+    sample.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    sample.add_argument("--out", type=Path, default=None)
     run = sub.add_parser("run", help="ask the questions and write the report")
-    run.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    run.add_argument("--questions", type=Path, nargs="+", default=[DEFAULT_QUESTIONS])
     run.add_argument("--out-dir", type=Path, default=None)
     run.add_argument("--limit", type=int, default=None)
     run.add_argument("--delay", type=float, default=None, help="seconds between model calls")
@@ -47,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--ids", default=None, help="comma-separated question ids to ask again")
     run.add_argument("--arm", choices=ARM_CHOICES, default="both")
     report = sub.add_parser("report", help="rebuild the report from runs.csv")
-    report.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    report.add_argument("--questions", type=Path, nargs="+", default=None)
     report.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     return parser
 
@@ -59,19 +74,67 @@ def _read_table(reader: Callable[[Path], Any], path: Path) -> Any:
     return reader(path)
 
 
+def _sample_extra(args: argparse.Namespace) -> tuple[list, Path]:
+    """The questions of the two_source or heldout set, and the file they go to."""
+    from evaluation.core import db_gold, questions, sets
+
+    with contextlib.closing(db_gold.connect()) as conn:
+        if args.question_set == "heldout":
+            return sets.build_heldout(conn), args.out or DEFAULT_HELDOUT
+        core = questions.read_questions(args.questions)
+        return sets.build_two_source(conn, core), args.out or DEFAULT_TWO_SOURCE
+
+
 def _sample(args: argparse.Namespace) -> str:
     import pandas as pd
 
     from evaluation.core import db_gold, questions
 
+    if args.question_set != "core":
+        chosen, out = _sample_extra(args)
+        questions.write_questions(out, chosen)
+        return _wrote(chosen, out)
+    out = args.out or DEFAULT_QUESTIONS
     cleaned = _read_table(pd.read_parquet, args.cleaned)
     splits = _read_table(pd.read_csv, args.splits)
     with contextlib.closing(db_gold.connect()) as conn:
         db_questions = db_gold.build_db_questions(conn)
     chosen = questions.shuffle([*questions.sample_tenk(cleaned, splits), *db_questions])
-    questions.write_questions(args.out, chosen)
-    counts = ", ".join(f"{k} {sum(1 for q in chosen if q.kind == k)}" for k in questions.KINDS)
-    return f"Wrote {len(chosen)} questions ({counts}) to {args.out}"
+    questions.write_questions(out, chosen)
+    return _wrote(chosen, out)
+
+
+def _wrote(chosen: Sequence, out: Path) -> str:
+    from evaluation.core import questions
+
+    kinds = [k for k in questions.KINDS if any(q.kind == k for q in chosen)]
+    counts = ", ".join(f"{k} {sum(1 for q in chosen if q.kind == k)}" for k in kinds)
+    return f"Wrote {len(chosen)} questions ({counts}) to {out}"
+
+
+def _report_files(paths: Sequence[Path]) -> list[Path]:
+    """The given files plus each existing default file that shares no question id with them.
+
+    A default file with any shared id is a copy of a set already given and is left out.
+    """
+    from evaluation.core import questions
+
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if path.resolve() not in seen:
+            seen.add(path.resolve())
+            files.append(path)
+    ids = {q.id for q in questions.read_question_files(files)}
+    for path in DEFAULT_QUESTION_FILES:
+        if not path.is_file() or path.resolve() in seen:
+            continue
+        default_ids = {q.id for q in questions.read_questions(path)}
+        if not ids & default_ids:
+            seen.add(path.resolve())
+            files.append(path)
+            ids |= default_ids
+    return files
 
 
 def _select(all_questions: list, ids: str | None, limit: int | None) -> tuple[list, frozenset]:
@@ -115,7 +178,7 @@ def _live_checks(chosen: Sequence) -> None:
     from orchestrator import llm
 
     llm.ensure_configured("cloud")
-    if any(q.kind in ("sql", "anomaly") for q in chosen):
+    if any(q.db_snapshot for q in chosen):
         with contextlib.closing(db_gold.connect()) as conn:
             db_gold.check_snapshot(conn, chosen)
 
@@ -123,7 +186,7 @@ def _live_checks(chosen: Sequence) -> None:
 def _run(args: argparse.Namespace) -> str:
     from evaluation.core import questions, report, runner
 
-    chosen, redo = _select(questions.read_questions(args.questions), args.ids, args.limit)
+    chosen, redo = _select(questions.read_question_files(args.questions), args.ids, args.limit)
     delay = runner.DEFAULT_DELAY_S if args.delay is None else args.delay
     if not (math.isfinite(delay) and delay >= 0):
         raise ValueError(BAD_DELAY)
@@ -132,7 +195,7 @@ def _run(args: argparse.Namespace) -> str:
         out_dir = (
             Path(tempfile.gettempdir()) / DRY_RUN_DIR_NAME if args.dry_run else DEFAULT_OUT_DIR
         )
-    arm_names = runner.ARMS if args.arm == "both" else (args.arm,)
+    arm_names = ARM_GROUPS[args.arm]
     with _dry_run_llm() if args.dry_run else contextlib.nullcontext():
         if not args.dry_run:
             _live_checks(chosen)
@@ -144,7 +207,9 @@ def _run(args: argparse.Namespace) -> str:
             redo_ids=redo,
             llm_label=runner.llm_label(args.dry_run),
         )
-    report.write_report(questions.read_questions(args.questions), out_dir / RUNS_FILE, out_dir)
+    report.write_report(
+        questions.read_question_files(_report_files(args.questions)), out_dir / RUNS_FILE, out_dir
+    )
     return (
         f"Asked {counts.asked}, skipped {counts.skipped}, errors {counts.errors}; "
         f"report in {out_dir / RESULTS_FILE}"
@@ -154,8 +219,9 @@ def _run(args: argparse.Namespace) -> str:
 def _report(args: argparse.Namespace) -> str:
     from evaluation.core import questions, report
 
+    files = args.questions or [p for p in DEFAULT_QUESTION_FILES if p.is_file()]
     report.write_report(
-        questions.read_questions(args.questions), args.out_dir / RUNS_FILE, args.out_dir
+        questions.read_question_files(files), args.out_dir / RUNS_FILE, args.out_dir
     )
     return f"Report written to {args.out_dir / RESULTS_FILE}"
 

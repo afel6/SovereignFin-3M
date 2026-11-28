@@ -10,6 +10,7 @@ from pathlib import Path
 
 from evaluation.core import metrics
 from evaluation.core import questions as qmod
+from evaluation.core.scoring import Scored, score
 
 RESULT_COLUMNS = (
     "id",
@@ -30,45 +31,30 @@ RESULT_COLUMNS = (
     "citation_present",
     "citation_correct",
     "answered_wrong",
+    "lenient_match",
+    "hedged",
+    "cited_gold",
+    "cited_n",
+    "part_b_match",
+    "part_b_cited",
+    "overall",
+    "list_precision",
+    "list_recall",
+    "total_correct",
+    "route",
+    "warnings",
 )
 TARGET_NUMERIC_MATCH = 0.6
 TARGET_P95_S = 15.0
 ARM_SYSTEM = "system"
 ARM_BASELINE = "baseline"
-ARM_ORDER = (ARM_SYSTEM, ARM_BASELINE)
+ARM_ORDER = (ARM_SYSTEM, ARM_BASELINE, "system_guard_off", "system_dense")
 OUTCOMES = ("answered", "not_found", "refused", "clarify", "error")
 ID_SEPARATOR = ";"
 MS_PER_S = 1000.0
 RESULTS_CSV = "results.csv"
 RESULTS_MD = "results.md"
-NOTES_MD = "notes.md"
-RATE_LIMITED = "rate_limited"
-BAD_NUMBER = "A number in runs.csv cannot be read: check the file."
 NAN = math.nan
-
-
-@dataclass(frozen=True)
-class Scored:
-    """One latest run row with its scores."""
-
-    id: str
-    kind: str
-    arm: str
-    question: str
-    gold_answer: str
-    gold_number: float | None
-    outcome: str
-    error: str
-    answer: str
-    cited_ids: tuple[str, ...]
-    latency_ms: int
-    latency_excl_429_ms: int
-    numeric_match: bool | None
-    numeric_match_scale_blind: bool | None
-    token_f1: float
-    citation_present: bool
-    citation_correct: bool
-    answered_wrong: bool | None
 
 
 @dataclass(frozen=True)
@@ -97,13 +83,43 @@ class GroupSummary:
     p50_ms: float
     p95_ms: float
     p95_excl_429_ms: float
+    lenient_n: int
+    lenient_match_rate: float
+    hedged_n: int
+    citation_precision: float
+    list_n: int
+    list_precision: float
+    list_recall: float
+    total_correct_n: int
 
 
-def _int(row: Mapping[str, str], key: str) -> int:
-    try:
-        return int(float(row.get(key, "") or 0))
-    except (ValueError, OverflowError) as error:
-        raise ValueError(BAD_NUMBER) from error
+@dataclass(frozen=True)
+class TwoSourceSummary:
+    """Two-source results for one arm."""
+
+    arm: str
+    n: int
+    part_a_right: int
+    part_a_cited: int
+    part_b_right: int
+    part_b_cited: int
+    both_right: int
+    overall: int
+    p50_ms: float
+    p95_ms: float
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Paired comparison of two arms on one metric."""
+
+    metric: str
+    arm_a: str
+    arm_b: str
+    boot: metrics.Bootstrap
+    only_a: int
+    only_b: int
+    p_value: float
 
 
 def latest(
@@ -125,44 +141,6 @@ def _mean(values: Sequence[float]) -> float:
     return sum(values) / len(values) if values else NAN
 
 
-def score(question: qmod.Question, row: Mapping[str, str]) -> Scored:
-    """Score one run row against its question."""
-    answered = row["outcome"] == "answered"
-    answer = row["answer"]
-    cited = tuple(c for c in row["cited_ids"].split(ID_SEPARATOR) if c)
-    gold = question.gold_number
-    blind_gold = (
-        qmod.gold_number(question.gold_answer, scale=False) if question.kind == "tenk" else gold
-    )
-    matched = None if gold is None else answered and metrics.numeric_match(answer, gold)
-    blind = (
-        None
-        if blind_gold is None
-        else answered and metrics.numeric_match(answer, blind_gold, scale=False)
-    )
-    latency, backoff = _int(row, "latency_ms"), _int(row, "backoff_429_ms")
-    return Scored(
-        id=question.id,
-        kind=question.kind,
-        arm=row["arm"],
-        question=question.question,
-        gold_answer=question.gold_answer,
-        gold_number=gold,
-        outcome=row["outcome"],
-        error=row["error"],
-        answer=answer,
-        cited_ids=cited,
-        latency_ms=latency,
-        latency_excl_429_ms=latency - backoff,
-        numeric_match=matched,
-        numeric_match_scale_blind=blind,
-        token_f1=metrics.token_f1(answer if answered else "", question.gold_answer),
-        citation_present=bool(cited),
-        citation_correct=bool(set(cited) & set(question.gold_ids)),
-        answered_wrong=None if matched is None else answered and not matched,
-    )
-
-
 def score_all(
     questions: Sequence[qmod.Question], runs: Sequence[Mapping[str, str]]
 ) -> list[Scored]:
@@ -176,6 +154,8 @@ def score_all(
 def _summary(kind: str, arm: str, rows: Sequence[Scored]) -> GroupSummary:
     numeric = [r for r in rows if r.numeric_match is not None]
     blind = [r for r in rows if r.numeric_match_scale_blind is not None]
+    lenient = [r for r in rows if r.lenient_match is not None]
+    lists = [r for r in rows if r.total_correct is not None]
     wrong = sum(1 for r in numeric if r.answered_wrong)
     p50, p95 = metrics.latency_percentiles([r.latency_ms for r in rows])
     _, p95_excl = metrics.latency_percentiles([r.latency_excl_429_ms for r in rows])
@@ -203,6 +183,14 @@ def _summary(kind: str, arm: str, rows: Sequence[Scored]) -> GroupSummary:
         p50_ms=p50,
         p95_ms=p95,
         p95_excl_429_ms=p95_excl,
+        lenient_n=len(lenient),
+        lenient_match_rate=_rate(sum(1 for r in lenient if r.lenient_match), len(lenient)),
+        hedged_n=sum(1 for r in rows if r.hedged),
+        citation_precision=_rate(sum(r.cited_gold for r in rows), sum(r.cited_n for r in rows)),
+        list_n=len(lists),
+        list_precision=_mean([r.list_precision for r in lists if r.list_precision is not None]),
+        list_recall=_mean([r.list_recall for r in lists if r.list_recall is not None]),
+        total_correct_n=sum(1 for r in lists if r.total_correct),
     )
 
 
@@ -217,21 +205,61 @@ def summarize(scored: Sequence[Scored]) -> list[GroupSummary]:
     return out
 
 
-def bootstrap_numeric(scored: Sequence[Scored]) -> metrics.Bootstrap:
-    """Paired bootstrap of numeric match (system minus baseline) on 10-K numeric rows.
+COMPARE_NUMERIC = "numeric_match"
+COMPARE_CITATION = "citation_correct"
 
-    Every question with a system row and a baseline row is a pair; an errored ask is a miss,
-    as in the match rates."""
-    by_key = {(r.id, r.arm): r for r in scored if r.kind == "tenk" and r.numeric_match is not None}
-    ids = sorted(
-        i
-        for i in {k[0] for k in by_key}
-        if (i, ARM_SYSTEM) in by_key and (i, ARM_BASELINE) in by_key
+
+def compare(scored: Sequence[Scored], arm_a: str, arm_b: str, metric: str) -> Comparison:
+    """Paired comparison of two arms over the 10-K questions that have a row in both.
+
+    An errored ask is a miss, as in the match rates."""
+    by_key = {(r.id, r.arm): r for r in scored if r.kind == "tenk"}
+    ids = sorted(i for i, arm in by_key if arm == arm_a and (i, arm_b) in by_key)
+    if metric == COMPARE_NUMERIC:
+        ids = [i for i in ids if by_key[(i, arm_a)].numeric_match is not None]
+        ids = [i for i in ids if by_key[(i, arm_b)].numeric_match is not None]
+    a = [bool(getattr(by_key[(i, arm_a)], metric)) for i in ids]
+    b = [bool(getattr(by_key[(i, arm_b)], metric)) for i in ids]
+    only_a = sum(1 for x, y in zip(a, b, strict=True) if x and not y)
+    only_b = sum(1 for x, y in zip(a, b, strict=True) if y and not x)
+    return Comparison(
+        metric=metric,
+        arm_a=arm_a,
+        arm_b=arm_b,
+        boot=metrics.paired_bootstrap(a, b),
+        only_a=only_a,
+        only_b=only_b,
+        p_value=metrics.mcnemar_exact(only_a, only_b),
     )
-    return metrics.paired_bootstrap(
-        [bool(by_key[(i, ARM_SYSTEM)].numeric_match) for i in ids],
-        [bool(by_key[(i, ARM_BASELINE)].numeric_match) for i in ids],
-    )
+
+
+def bootstrap_numeric(scored: Sequence[Scored]) -> metrics.Bootstrap:
+    """Paired bootstrap of numeric match (system minus baseline) on 10-K numeric rows."""
+    return compare(scored, ARM_SYSTEM, ARM_BASELINE, COMPARE_NUMERIC).boot
+
+
+def summarize_two_source(scored: Sequence[Scored]) -> list[TwoSourceSummary]:
+    """One summary per arm that has two-source rows, arms in ARM_ORDER."""
+    out = []
+    for arm in ARM_ORDER:
+        rows = [r for r in scored if r.kind == "two_source" and r.arm == arm]
+        if rows:
+            p50, p95 = metrics.latency_percentiles([r.latency_ms for r in rows])
+            out.append(
+                TwoSourceSummary(
+                    arm=arm,
+                    n=len(rows),
+                    part_a_right=sum(1 for r in rows if r.numeric_match),
+                    part_a_cited=sum(1 for r in rows if r.citation_correct),
+                    part_b_right=sum(1 for r in rows if r.part_b_match),
+                    part_b_cited=sum(1 for r in rows if r.part_b_cited),
+                    both_right=sum(1 for r in rows if r.numeric_match and r.part_b_match),
+                    overall=sum(1 for r in rows if r.overall),
+                    p50_ms=p50,
+                    p95_ms=p95,
+                )
+            )
+    return out
 
 
 def _cell(value: object) -> str:
@@ -270,9 +298,7 @@ def write_report(questions: Sequence[qmod.Question], runs_path: Path, out_dir: P
     csv_path, md_path = out_dir / RESULTS_CSV, out_dir / RESULTS_MD
     write_results_csv(scored, csv_path)
     summaries = summarize(scored)
-    notes_path = out_dir / NOTES_MD
-    notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else ""
     md_path.write_text(
-        report_md.render(questions, runs, scored, summaries, notes), encoding="utf-8", newline="\n"
+        report_md.render(questions, runs, scored, summaries), encoding="utf-8", newline="\n"
     )
     return [csv_path, md_path, *charts.draw(summaries, scored, out_dir)]

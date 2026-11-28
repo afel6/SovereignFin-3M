@@ -1,78 +1,86 @@
-"""Markdown rendering of the benchmark results (results.md)."""
+"""Markdown rendering of the benchmark results (results.md); every number is generated."""
 
 from __future__ import annotations
 
-import math
-from collections.abc import Sequence
+from collections import Counter
 
+from evaluation.core import metrics
 from evaluation.core import questions as qmod
-from evaluation.core.report import (
-    ARM_BASELINE,
-    ARM_SYSTEM,
-    NAN,
-    OUTCOMES,
-    RATE_LIMITED,
-    TARGET_NUMERIC_MATCH,
-    TARGET_P95_S,
-    bootstrap_numeric,
-    p95_system_s,
+from evaluation.core.report import ARM_ORDER, ARM_SYSTEM, compare
+from evaluation.core.report_notes import (
+    NA,
+    counts,
+    diff,
+    ms,
+    notes,
+    outcome_mix,
+    rate,
+    section,
+    table,
+    targets,
 )
-from evaluation.core.runner import RETRY_ERRORS
+from evaluation.core.report_sets import database_section, two_source_section
+from evaluation.core.runner import RETRY_ERRORS, arm_covers
+from evaluation.core.scoring import read_int
 
-NA = "n/a"
 IMAGES = ("accuracy", "latency", "outcomes")
+TITLE = "# Core benchmark: system, ablations and dense baseline"
+ARM_TEXT = {
+    "system": "full system: hybrid search, company filter, planner, knowledge graph, answer check",
+    "baseline": "dense search with no company filter, no planner, no knowledge graph, no "
+    "answer check, one model call",
+    "system_guard_off": "full system with the answer check off",
+    "system_dense": "full system with dense search instead of hybrid search",
+}
+VERDICT_YES = "significant at the 95% level"
+VERDICT_NO = "not significant"
 
 
-def _r(x: float) -> str:
-    return NA if math.isnan(x) else f"{x:.3f}"
-
-
-def _ms(x: float) -> str:
-    return NA if math.isnan(x) else f"{x:.0f}"
-
-
-def _table(head: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
-    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-    lines += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
-    return [*lines, ""]
+def _planned(questions, arm: str) -> int:
+    return sum(1 for q in questions if arm_covers(arm, q.kind))
 
 
 def _method(questions, runs, scored) -> list[str]:
     kinds = ", ".join(f"{k} {sum(1 for q in questions if q.kind == k)}" for k in qmod.KINDS)
-    models = ", ".join(sorted({r["llm"] for r in runs})) or NA
+    models = ", ".join(sorted({m for r in runs for m in r["llm"].split("|") if m})) or NA
     versions = ", ".join(sorted({r["code_version"] for r in runs})) or NA
-    planned = len(questions) + sum(1 for q in questions if q.kind == "tenk")
-    done = sum(1 for s in scored if s.error not in RETRY_ERRORS)
-    limited = sum(1 for r in runs if r["error"] == RATE_LIMITED)
-    return [
-        "# Core benchmark: system vs dense baseline",
-        "",
-        "## Method",
-        "",
-        "- The system arm calls the answering graph in-process (`graph.answer`).",
-        "- The baseline is dense-only top-5 retrieval plus one strong-model call, with no guard.",
+    starts = sorted(r["started_at"] for r in runs if r["started_at"])
+    errors = Counter(s.error for s in scored if s.error)
+    err_text = ", ".join(f"{k} {v}" for k, v in sorted(errors.items())) or "none"
+    progress = [
+        f"{arm} {sum(1 for s in scored if s.arm == arm and s.error not in RETRY_ERRORS)}"
+        f"/{_planned(questions, arm)}"
+        for arm in ARM_ORDER
+    ]
+    lines = [f"- {arm}: {text}." for arm, text in ARM_TEXT.items()]
+    attempts = sum(read_int(r, "llm_attempts") for r in runs)
+    limited = sum(read_int(r, "rate_limited_attempts") for r in runs)
+    lines += [
         f"- Question seed {qmod.SEED}; questions: {len(questions)} ({kinds}).",
         f"- Models: {models}. Code versions: {versions}.",
+        f"- Runs started {starts[0] if starts else NA} to {starts[-1] if starts else NA}.",
+        f"- Model attempts: {attempts}, of which rate limited: {limited}.",
+        f"- Asks that ended in an error (latest row per ask): {err_text}.",
+        f"- Progress, done/planned per arm: {'; '.join(progress)}.",
         "- Latency excludes the harness's own pacing waits.",
-        f"- Progress: {done} of {planned} planned asks have a result.",
-        f"- Rows in runs.csv that ended rate_limited (asked again later): {limited}.",
-        "",
     ]
+    return [TITLE, "", *section("Method", [*lines, ""])]
 
 
-def _tenk_tables(summaries) -> list[str]:
+def _tenk_table(summaries) -> list[str]:
     head = (
         "arm",
         "n",
         "numeric n",
         "numeric match",
+        "lenient match",
         "scale-blind",
+        "hedged",
         "cite present",
         "cite correct",
+        "cite precision",
         "not found",
         "wrong",
-        "wrong/numeric",
-        "wrong/answered",
         "F1 text",
         "F1 all",
         "p50 ms",
@@ -83,126 +91,142 @@ def _tenk_tables(summaries) -> list[str]:
             s.arm,
             s.n,
             s.numeric_n,
-            _r(s.numeric_match_rate),
-            _r(s.scale_blind_rate),
-            _r(s.citation_present_rate),
-            _r(s.citation_correct_rate),
-            _r(s.not_found_rate),
+            rate(s.numeric_match_rate),
+            rate(s.lenient_match_rate),
+            rate(s.scale_blind_rate),
+            counts(s.hedged_n, s.numeric_n),
+            rate(s.citation_present_rate),
+            rate(s.citation_correct_rate),
+            rate(s.citation_precision),
+            rate(s.not_found_rate),
             s.wrong_n,
-            _r(s.wrong_rate_numeric),
-            _r(s.wrong_rate_answered),
-            _r(s.f1_text),
-            _r(s.f1_all),
-            _ms(s.p50_ms),
-            _ms(s.p95_ms),
+            rate(s.f1_text),
+            rate(s.f1_all),
+            ms(s.p50_ms),
+            ms(s.p95_ms),
         )
         for s in summaries
         if s.kind == "tenk"
     ]
-    return ["## 10-K questions", "", *_table(head, rows)]
+    return section("10-K questions", table(head, rows))
 
 
-def _boot_and_mix(b, summaries) -> list[str]:
-    line = (
-        f"Paired bootstrap of numeric match, system minus baseline: {b.diff:+.3f} "
-        f"(95% CI {b.low:+.3f} to {b.high:+.3f}, n={b.n})."
-        if b.n
-        else f"Paired bootstrap of numeric match, system minus baseline: {NA} (no paired rows)."
+def _cell(by, arm: str) -> str:
+    s = by.get(arm)
+    return f"{rate(s.numeric_match_rate)} / {rate(s.citation_correct_rate)}" if s else NA
+
+
+def _factor(summaries) -> list[str]:
+    by = {s.arm: s for s in summaries if s.kind == "tenk"}
+    head = ("retrieval", "answer check on", "answer check off")
+    rows = [
+        ("hybrid search + company filter", _cell(by, "system"), _cell(by, "system_guard_off")),
+        ("dense search + company filter", _cell(by, "system_dense"), "not run"),
+        (f"dense RAG baseline ({ARM_TEXT['baseline']})", "-", _cell(by, "baseline")),
+    ]
+    body = ["Cells show numeric match / cite correct on 10-K questions.", ""]
+    return section("Factors", [*body, *table(head, rows if by else [])])
+
+
+def _comparison_row(c) -> tuple:
+    b = c.boot
+    excludes = b.low > 0 or b.high < 0
+    return (
+        f"{c.arm_a} minus {c.arm_b}",
+        c.metric,
+        diff(b.diff),
+        f"{diff(b.low)} to {diff(b.high)}",
+        b.n,
+        f"{c.only_a} / {c.only_b}",
+        rate(c.p_value),
+        VERDICT_YES if excludes else VERDICT_NO,
     )
-    mix = [(s.kind, s.arm, s.n, *(getattr(s, o) for o in OUTCOMES)) for s in summaries]
-    return [line, "", "## Outcome mix", "", *_table(("kind", "arm", "n", *OUTCOMES), mix)]
 
 
-def _system_only(summaries) -> list[str]:
+def _comparisons(scored) -> list[str]:
     head = (
-        "kind",
+        "comparison",
+        "metric",
+        "diff",
+        "95% CI",
         "n",
-        "numeric n",
-        "numeric match",
-        "cite correct",
-        "not found",
-        "p50 ms",
-        "p95 ms",
+        "only first right / only second right",
+        "McNemar p",
+        "verdict",
     )
-    rows = [
-        (
-            s.kind,
-            s.n,
-            s.numeric_n,
-            _r(s.numeric_match_rate),
-            _r(s.citation_correct_rate),
-            _r(s.not_found_rate),
-            _ms(s.p50_ms),
-            _ms(s.p95_ms),
-        )
-        for s in summaries
-        if s.arm == ARM_SYSTEM and s.kind != "tenk"
+    present = {s.arm for s in scored if s.kind == "tenk"}
+    results = [
+        compare(scored, ARM_SYSTEM, arm, metric)
+        for arm in ARM_ORDER[1:]
+        if arm in present and ARM_SYSTEM in present
+        for metric in ("numeric_match", "citation_correct")
     ]
-    return ["## System on database questions", "", *_table(head, rows)]
+    rows = [_comparison_row(c) for c in results if c.boot.n]
+    return section("Paired comparisons on 10-K questions", table(head, rows))
 
 
-def _targets(summaries, scored) -> list[str]:
-    sys_tenk = next((s for s in summaries if s.kind == "tenk" and s.arm == ARM_SYSTEM), None)
-    match = sys_tenk.numeric_match_rate if sys_tenk else NAN
-    p95 = p95_system_s(scored)
-    ok_match = not math.isnan(match) and match >= TARGET_NUMERIC_MATCH
-    ok_p95 = not math.isnan(p95) and p95 <= TARGET_P95_S
+def _identifier_rows(questions) -> list[str]:
     rows = [
-        (
-            f"System numeric match on 10-K numeric rows >= {TARGET_NUMERIC_MATCH}",
-            _r(match),
-            "PASS" if ok_match else "FAIL",
-        ),
-        (
-            f"System p95 latency (s, without 429 backoff) <= {TARGET_P95_S}",
-            NA if math.isnan(p95) else f"{p95:.1f}",
-            "PASS" if ok_p95 else "FAIL",
-        ),
+        (q.id, q.gold_answer, f"{q.gold_number:g}")
+        for q in questions
+        if q.kind == "tenk"
+        and q.gold_number is not None
+        and qmod.gold_number(q.gold_answer) is None
     ]
-    return ["## Targets", "", *_table(("target", "value", "result"), rows)]
+    if not rows:
+        return []
+    intro = (
+        f"{len(rows)} 10-K gold answers name an identifier (a page, a season) rather than a "
+        "quantity, so they are scored as text and have no strict numeric gold. Their gold answer "
+        "and the number the earlier scoring took from it:"
+    )
+    return [intro, "", *table(("id", "gold answer", "earlier number"), rows)]
 
 
-def _notes(summaries, b) -> list[str]:
-    by = {(s.kind, s.arm): s for s in summaries if s.kind == "tenk"}
-    sys_, base = by.get(("tenk", ARM_SYSTEM)), by.get(("tenk", ARM_BASELINE))
-    notes = []
-    if b.n:
-        ci = "excludes" if b.low > 0 or b.high < 0 else "includes"
-        if b.diff == 0:
-            head = f"System numeric match equals the baseline ({_r(sys_.numeric_match_rate)})"
-        else:
-            word = "higher" if b.diff > 0 else "lower"
-            head = f"System numeric match is {abs(b.diff):.3f} {word} than the baseline"
-        notes.append(f"{head}; the 95% interval {ci} 0.")
-    if sys_ and base:
-        notes.append(
-            f"Answered wrong: system {sys_.wrong_n}, baseline {base.wrong_n}. Not found "
-            f"rate: system {_r(sys_.not_found_rate)}, baseline {_r(base.not_found_rate)}."
-        )
-        if sys_.wrong_rate_numeric < base.wrong_rate_numeric and (
-            sys_.not_found_rate > base.not_found_rate
-        ):
-            notes.append("The system trades recall for fewer wrong numbers.")
-    notes.append("The baseline does not run on sql and anomaly questions.")
-    return ["## Notes", "", *[f"- {n}" for n in notes], ""]
+def _hedged_rows(scored) -> list[str]:
+    out = []
+    for arm in ARM_ORDER:
+        ids = [s.id for s in scored if s.arm == arm and s.hedged]
+        if ids:
+            out.append(f"- {arm}: hedged rows {len(ids)} ({', '.join(ids)}).")
+    if not out:
+        return ["No answer was scored as hedged.", ""]
+    intro = (
+        "An answer that quotes the gold number next to another figure and hedges is not a match:"
+    )
+    return [intro, "", *out, ""]
 
 
-def _reading(notes_text: str) -> list[str]:
-    text = notes_text.strip()
-    return ["## Reading the rows", "", text, ""] if text else []
+def _scoring(questions, scored, summaries) -> list[str]:
+    tol = f"{metrics.NUMERIC_TOLERANCE:.0%}"
+    rules = (
+        f"Strict match: the 10-K gold number must appear in the answer within {tol} and the "
+        "answer must not hedge; a number inside a date or a code (an invoice number, a form "
+        "name) does not count. Citation correct: the answer cites at least one gold id; cite "
+        "precision is cited gold ids over all cited ids."
+    )
+    lenient = [f"{s.arm} {rate(s.lenient_match_rate)}" for s in summaries if s.kind == "tenk"]
+    lenient_line = (
+        "Lenient match accepts any number within the same tolerance of the stored gold, keeps "
+        f"identifier golds and allows hedges: {'; '.join(lenient) if lenient else NA}."
+    )
+    body = [rules, "", lenient_line, "", *_identifier_rows(questions), *_hedged_rows(scored)]
+    return section("Scoring rules and changed rows", body)
 
 
-def render(questions, runs, scored, summaries, notes_text: str = "") -> str:
-    """Render results.md from the scored rows; notes_text (notes.md) goes after the notes."""
-    boot = bootstrap_numeric(scored)
+def render(questions, runs, scored, summaries) -> str:
+    """Render results.md from the scored rows."""
     parts = [
         *_method(questions, runs, scored),
-        *_tenk_tables(summaries),
-        *_boot_and_mix(boot, summaries),
-        *_system_only(summaries),
-        *_targets(summaries, scored),
-        *_notes(summaries, boot),
-        *_reading(notes_text),
-        *[f"![{name}]({name}.png)\n" for name in IMAGES],
+        *_tenk_table(summaries),
+        *_factor(summaries),
+        *_comparisons(scored),
+        *_scoring(questions, scored, summaries),
+        *two_source_section(questions, scored),
+        *database_section(questions, scored, summaries),
+        *outcome_mix(summaries),
+        *targets(summaries, scored),
+        *notes(scored, [a for a in ARM_ORDER if any(s.arm == a for s in scored)]),
+        *section("Images", [f"![{name}]({name}.png)\n" for name in IMAGES]),
     ]
     return "\n".join(parts)

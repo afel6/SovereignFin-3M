@@ -12,7 +12,14 @@ from evaluation.core.report import TARGET_P95_S, GroupSummary, Scored
 ACCURACY_PNG = "accuracy.png"
 LATENCY_PNG = "latency.png"
 OUTCOMES_PNG = "outcomes.png"
-ARM_COLORS = {"system": "#2a78d6", "baseline": "#eb6834"}
+ARM_COLORS = {
+    "system": "#2a78d6",
+    "baseline": "#eb6834",
+    "system_guard_off": "#1baf7a",
+    "system_dense": "#eda100",
+}
+FALLBACK_COLOR = "#52514e"
+LATENCY_KINDS = ("tenk", "two_source", "sql", "anomaly", "heldout_sql", "heldout_anomaly")
 OUTCOME_COLORS = {
     "answered": "#2a78d6",
     "not_found": "#eb6834",
@@ -79,7 +86,7 @@ def _value_label(ax: Any, x: float, height: float, text: str) -> None:
 
 
 def _accuracy(summaries: Sequence[GroupSummary], out_dir: Path) -> Path:
-    fig, ax = _new_figure("Core benchmark on 10-K questions: system vs baseline")
+    fig, ax = _new_figure("Core benchmark on 10-K questions, per arm")
     tenk = {s.arm: s for s in summaries if s.kind == "tenk"}
     arms = [arm for arm in ARM_COLORS if arm in tenk]
     width = GROUP_WIDTH / max(len(arms), 1)
@@ -90,7 +97,7 @@ def _accuracy(summaries: Sequence[GroupSummary], out_dir: Path) -> Path:
             xs.append(m - GROUP_WIDTH / 2 + width * (a + 0.5))
             heights.append(0.0 if math.isnan(value) else value)
             labels.append("n/a" if math.isnan(value) else f"{value:.3f}")
-        ax.bar(xs, heights, width - BAR_GAP, color=ARM_COLORS[arm], label=arm)
+        ax.bar(xs, heights, width - BAR_GAP, color=ARM_COLORS.get(arm, FALLBACK_COLOR), label=arm)
         for x, h, text in zip(xs, heights, labels, strict=True):
             _value_label(ax, x, h, text)
     ax.set_xticks(range(len(ACCURACY_METRICS)), [label for _, label in ACCURACY_METRICS])
@@ -105,7 +112,7 @@ def _latency(scored: Sequence[Scored], out_dir: Path) -> Path:
     fig, ax = _new_figure("Latency per ask (seconds, harness pacing excluded)")
     groups = [
         (kind, arm, [s.latency_ms / MS_PER_S for s in scored if s.kind == kind and s.arm == arm])
-        for kind in ("tenk", "sql", "anomaly")
+        for kind in LATENCY_KINDS
         for arm in ARM_COLORS
     ]
     groups = [g for g in groups if g[2]]
@@ -114,7 +121,7 @@ def _latency(scored: Sequence[Scored], out_dir: Path) -> Path:
             [g[2] for g in groups], patch_artist=True, medianprops={"color": INK}, widths=BAR_WIDTH
         )
         for patch, (_, arm, _) in zip(box["boxes"], groups, strict=True):
-            patch.set_facecolor(ARM_COLORS[arm])
+            patch.set_facecolor(ARM_COLORS.get(arm, FALLBACK_COLOR))
             patch.set_edgecolor(SURFACE)
         ax.set_xticks(range(1, len(groups) + 1), [f"{k}\n{a}" for k, a, _ in groups])
     ax.axhline(TARGET_P95_S, color=INK_SECONDARY, linestyle="--", linewidth=1)
