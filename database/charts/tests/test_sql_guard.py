@@ -95,6 +95,7 @@ from database.charts import UnsafeSQLError, ensure_read_only
         "SELECT name FROM vendors WHERE name = USER",
         "SELECT pg_sleep(1) ~ 'a' FROM vendors",
         'SELECT id = "some"(ARRAY[1]) FROM vendors',
+        "SELECT array_contains(ARRAY[1], 1) FROM vendors",
         "SELECT * FROM vendors FETCH FIRST 5 ROWS WITH TIES",
         "SELECT * FROM vendors LIMIT 5 WITH TIES",
         "SELECT 'abc",
