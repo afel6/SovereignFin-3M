@@ -12,9 +12,10 @@ import orchestrator.graph
 import rag_engine.api
 import rag_engine.embedding
 import rag_engine.store as store
-from evaluation.core import arms
+from evaluation.core import arms, replies
+from evaluation.core.tests.conftest import app_reads, response, row
 from orchestrator import llm, prompts
-from orchestrator.api_contract import AskRequest, AskResponse, Citation
+from orchestrator.api_contract import TRACE_ORDER, AskRequest, AskResponse, Citation
 from orchestrator.graph import build_graphs
 from orchestrator.schemas import Draft, Plan
 from orchestrator.tests.conftest import CANNED
@@ -49,20 +50,6 @@ def passage(n: int, score: float = 0.5, ticker: str = "AAPL") -> Passage:
 
 
 PASSAGES = [passage(1), passage(2), passage(3)]
-
-
-def response(**fields) -> AskResponse:
-    base = {
-        "answer": "An answer.",
-        "outcome": "answered",
-        "citations": [],
-        "chart": None,
-        "route": ["rag"],
-        "latency_ms": 0,
-        "mode": "cloud",
-        "warnings": [],
-    }
-    return AskResponse(**{**base, **fields})
 
 
 def cite(id_: str) -> Citation:
@@ -128,7 +115,7 @@ def test_ask_system_maps_a_response_and_calls_answer_through_the_module(monkeypa
     graphs = object()
     result = arms.ask_system(graphs, QUESTION, 123.5)
     assert result == arms.ArmResult(
-        "answered", "", "An answer.", ("b", "a", "c"), ("rag", "sql"), ("w1", "w2")
+        "answered", "", "An answer.", ("b", "a", "c"), ("rag", "sql"), ("w1", "w2"), reply
     )
     assert isinstance(result.cited_ids, tuple) and isinstance(result.route, tuple)
     assert result.reply is reply
@@ -175,7 +162,8 @@ def test_ask_system_lets_retrieval_and_query_errors_propagate(monkeypatch, error
 
 
 def test_ask_system_on_the_real_graph_with_canned_engines(monkeypatch, stub) -> None:
-    """Fails if the real graph's citation ids, route or answer are not carried over."""
+    """Fails if the real graph's citation ids, route or answer are not carried over, or its
+    stored reply drops the trace or leaves the shape the app reads."""
     flow = CANNED["rag"]
     stub(flow.replies)
     monkeypatch.setattr(rag_engine.api, "search", lambda *a, **k: flow.returns["search"])
@@ -185,6 +173,10 @@ def test_ask_system_on_the_real_graph_with_canned_engines(monkeypatch, stub) -> 
     assert result.cited_ids == flow.expected_ids
     assert result.route == flow.expected_route
     assert "383.3 billion" in result.answer
+    stored = json.loads(replies.reply_line(row(), result.reply))["reply"]
+    assert [step["step"] for step in stored["trace"]] == list(TRACE_ORDER)
+    assert [c["id"] for c in stored["citations"]] == list(flow.expected_ids)
+    assert app_reads(stored)
 
 
 # ---- dense_search
@@ -314,8 +306,9 @@ def test_baseline_messages_label_passages_in_order() -> None:
 @pytest.mark.parametrize("reply", ["NOT_FOUND", "  NOT_FOUND\n", "NOT_FOUND."])
 def test_parse_baseline_not_found(reply) -> None:
     """Fails if a reply starting with NOT_FOUND is an answer or keeps citations."""
+    expected = response(answer=reply.strip(), outcome="not_found", route=[])
     assert arms.parse_baseline(reply, PASSAGES) == arms.ArmResult(
-        "not_found", "", reply.strip(), (), (), ()
+        "not_found", "", reply.strip(), (), (), (), expected
     )
 
 
@@ -328,7 +321,14 @@ def test_parse_baseline_not_found_only_counts_at_the_start() -> None:
 def test_parse_baseline_answer_is_the_stripped_reply() -> None:
     """Fails if the answer text keeps surrounding whitespace."""
     result = arms.parse_baseline("\n  Sales were 5 [E1].  \n", PASSAGES)
-    assert result == arms.ArmResult("answered", "", "Sales were 5 [E1].", ("ctx1",), (), ())
+    expected = response(
+        answer="Sales were 5 [E1].",
+        citations=[Citation(id="ctx1", source="rag", ticker="AAPL", text="Passage text 1.")],
+        route=[],
+    )
+    assert result == arms.ArmResult(
+        "answered", "", "Sales were 5 [E1].", ("ctx1",), (), (), expected
+    )
 
 
 def test_parse_baseline_reads_the_three_marker_forms_in_first_mention_order() -> None:
@@ -407,8 +407,13 @@ def test_ask_baseline_makes_one_strong_call_with_the_baseline_prompt(monkeypatch
     scripted = stub(["Sales were $383.3 billion [E2]."])
     monkeypatch.setattr(arms, "dense_search", lambda question, *a, **k: PASSAGES)
     result = arms.ask_baseline(QUESTION, time.monotonic() + 60)
+    expected = response(
+        answer="Sales were $383.3 billion [E2].",
+        citations=[Citation(id="ctx2", source="rag", ticker="AAPL", text="Passage text 2.")],
+        route=[],
+    )
     assert result == arms.ArmResult(
-        "answered", "", "Sales were $383.3 billion [E2].", ("ctx2",), (), ()
+        "answered", "", "Sales were $383.3 billion [E2].", ("ctx2",), (), (), expected
     )
     assert len(scripted.calls) == 1
     call = scripted.calls[0]

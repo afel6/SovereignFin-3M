@@ -1,7 +1,6 @@
 """Tests for the core benchmark command line: sample, run and report."""
 
 import csv
-import json
 import os
 import random
 import re
@@ -18,6 +17,7 @@ from database.queries import QueryError
 from evaluation.core import __main__ as cli
 from evaluation.core import arms, db_gold, report, runner, scoring
 from evaluation.core import questions as qmod
+from evaluation.core.tests.conftest import read_replies
 from orchestrator import llm
 from rag_engine.store import RetrievalError
 
@@ -162,11 +162,6 @@ def read_runs(out):
         return list(csv.DictReader(handle))
 
 
-def read_replies(out):
-    text = (out / "replies.jsonl").read_text(encoding="utf-8")
-    return [json.loads(line) for line in text.split("\n")[:-1]]
-
-
 def committed_replies():
     """The bytes of the committed replies file, or None while there is none."""
     path = CORE_DIR / "replies.jsonl"
@@ -205,7 +200,7 @@ def test_dry_run_completes_offline_and_writes_all_outputs(
         ("system", "not_found", ""),
         ("baseline", "not_found", ""),
     }
-    lines = read_replies(out)
+    lines = read_replies(out / "replies.jsonl")
     assert [(x["id"], x["arm"], x["started_at"]) for x in lines] == [
         (r["id"], r["arm"], r["started_at"]) for r in rows
     ]
@@ -284,7 +279,7 @@ def test_dry_run_default_dir_is_in_the_temp_folder_not_the_repository(
         f"Asked 5, skipped 0, errors 0; report in {expected / 'results.md'}"
     )
     assert (expected / "results.md").is_file()
-    assert len(read_replies(expected)) == 5
+    assert len(read_replies(expected / "replies.jsonl")) == 5
     assert core_files() == before
     assert committed_replies() == committed
 

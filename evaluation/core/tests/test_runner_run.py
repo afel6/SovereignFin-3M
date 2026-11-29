@@ -1,7 +1,6 @@
 """Tests for evaluation.core.runner: run()."""
 
 import csv
-import json
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -15,8 +14,9 @@ import rag_engine.api
 import rag_engine.store as store
 from evaluation.core import arms, replies, runner
 from evaluation.core.questions import Question
+from evaluation.core.tests.conftest import LINE_KEYS, TRACE, read_replies, response, row
 from orchestrator import llm
-from orchestrator.api_contract import TRACE_ORDER, AskResponse, Citation, TraceStep
+from orchestrator.api_contract import TRACE_ORDER, Citation
 
 CLOCK_START = 100.0
 OK = arms.ArmResult("answered", "", "ans", ("c1", "c2"), ("rag", "sql"), ("w1", "w2"))
@@ -38,12 +38,6 @@ def q(n: int, kind: str = "tenk") -> Question:
         source="src",
         db_snapshot="",
     )
-
-
-def row(**over: str) -> dict[str, str]:
-    base = dict.fromkeys(runner.RUN_COLUMNS, "")
-    base.update(id="tenk-1", kind="tenk", arm="system", outcome="answered")
-    return {**base, **over}
 
 
 def seed(path: Path, rows: list[dict[str, str]]) -> None:
@@ -350,7 +344,7 @@ def test_run_propagates_engine_and_configuration_errors_without_a_row(bench, err
     with pytest.raises(type(error)):
         runner.run([q(1), q(2), q(3)], bench.path, arms=("system",))
     assert [r["id"] for r in runner.read_runs(bench.path)] == ["tenk-1"]
-    assert [line["id"] for line in read_replies(bench)] == ["tenk-1"]
+    assert [line["id"] for line in read_replies(replies_of(bench))] == ["tenk-1"]
     assert (llm._attempt, llm._sleep) == original
 
 
@@ -510,21 +504,15 @@ def test_run_builds_only_the_system_graphs_when_no_ablation_pair_is_planned(benc
 # ---- replies.jsonl
 
 LATER = datetime(2026, 11, 26, 10, 16, 0, tzinfo=UTC)
-LINE_KEYS = ["id", "arm", "started_at", "code_version", "error", "reply"]
+LATEST = datetime(2026, 11, 26, 10, 17, 0, tzinfo=UTC)
 
 
 def replied(answer: str = "ans") -> arms.ArmResult:
     """An answered ask carrying its whole reply, trace included."""
-    reply = AskResponse(
+    reply = response(
         answer=answer,
-        outcome="answered",
         citations=[Citation(id="c1", source="rag", ticker="AAPL", text="Cited text 1.")],
-        chart=None,
-        route=["rag"],
-        latency_ms=0,
-        mode="cloud",
-        warnings=[],
-        trace=[TraceStep(step=step, ms=1, status="ok") for step in TRACE_ORDER],
+        trace=TRACE,
     )
     return arms.ArmResult("answered", "", answer, ("c1",), ("rag",), (), reply)
 
@@ -533,16 +521,9 @@ def replies_of(bench: Bench) -> Path:
     return bench.path.with_name("replies.jsonl")
 
 
-def read_replies(bench: Bench) -> list[dict]:
-    """The reply lines; fails if the last line is not ended or a line is blank."""
-    path = replies_of(bench)
-    if not path.exists():
-        return []
-    text = path.read_text(encoding="utf-8")
-    assert text == "" or text.endswith("\n")
-    lines = text.split("\n")[:-1]
-    assert all(lines)
-    return [json.loads(line) for line in lines]
+def no_row(path: Path, values: dict[str, str]) -> None:
+    """An append_run that fails, as a full disk would."""
+    raise OSError("disk full")
 
 
 def key(item: dict) -> tuple[str, str, str, str]:
@@ -555,7 +536,7 @@ def test_run_writes_one_reply_line_per_row_beside_the_runs_file(bench) -> None:
     bench.script[("baseline", "text-tenk-1")] = err("bad_output")
     bench.script[("system", "text-sql-2")] = replied("a2")
     runner.run([q(1), q(2, "sql")], bench.path, arms=("system", "baseline"))
-    rows, lines = runner.read_runs(bench.path), read_replies(bench)
+    rows, lines = runner.read_runs(bench.path), read_replies(replies_of(bench))
     assert [key(line) for line in lines] == [key(r) for r in rows]
     answered = [line for line in lines if line["error"] is None]
     assert [line["reply"]["answer"] for line in answered] == ["a1", "a2"]
@@ -584,7 +565,7 @@ def test_run_re_asked_pair_leaves_one_reply_line_matching_its_final_row(
         ("tenk-2", ""),
         ("tenk-1", ""),
     ]
-    lines = [line for line in read_replies(bench) if line["id"] == "tenk-1"]
+    lines = [line for line in read_replies(replies_of(bench)) if line["id"] == "tenk-1"]
     assert len(lines) == 1
     assert key(lines[0]) == key(rows[-1])
     assert lines[0]["started_at"] == "2026-11-26T10:16:00Z"
@@ -596,11 +577,11 @@ def test_run_redo_ids_replace_their_reply_line_and_keep_the_others(bench, monkey
     bench.script[("system", "text-tenk-1")] = replied("first")
     bench.script[("system", "text-tenk-2")] = replied("kept")
     runner.run([q(1), q(2)], bench.path, arms=("system",))
-    kept = [line for line in read_replies(bench) if line["id"] == "tenk-2"]
+    kept = [line for line in read_replies(replies_of(bench)) if line["id"] == "tenk-2"]
     monkeypatch.setattr(runner, "_utc_now", lambda: LATER)
     bench.script[("system", "text-tenk-1")] = replied("again")
     runner.run([q(1), q(2)], bench.path, arms=("system",), redo_ids=frozenset({"tenk-1"}))
-    lines = read_replies(bench)
+    lines = read_replies(replies_of(bench))
     assert [line for line in lines if line["id"] == "tenk-2"] == kept
     assert [line["reply"]["answer"] for line in lines if line["id"] == "tenk-1"] == ["again"]
     assert key(lines[-1]) == key(runner.read_runs(bench.path)[-1])
@@ -617,22 +598,43 @@ def test_run_drops_reply_lines_that_match_no_final_row(bench) -> None:
         stale + matching + orphan + '{"id": "tenk-', encoding="utf-8", newline="\n"
     )
     runner.run([q(1), q(2)], bench.path, arms=("system",))
-    lines = read_replies(bench)
+    lines = read_replies(replies_of(bench))
     assert [key(line) for line in lines] == [key(r) for r in runner.read_runs(bench.path)]
     assert replies_of(bench).read_text(encoding="utf-8").startswith(matching)
 
 
 def test_run_writes_the_reply_line_before_its_row(bench, monkeypatch) -> None:
     """Fails if the row is written first, so a stop between the two leaves a row without reply."""
-
-    def no_row(path, values):
-        raise OSError("disk full")
-
     monkeypatch.setattr(runner, "append_run", no_row)
     with pytest.raises(OSError):
         runner.run([q(1)], bench.path, arms=("system",))
-    assert [line["id"] for line in read_replies(bench)] == ["tenk-1"]
+    assert [line["id"] for line in read_replies(replies_of(bench))] == ["tenk-1"]
     assert not bench.path.exists()
+
+
+def test_run_redo_keeps_the_earlier_reply_line_until_its_new_row_is_written(
+    bench, monkeypatch
+) -> None:
+    """Fails if a redone pair's earlier line goes before its new row is in, so a stop between
+    the two leaves the pair's last row without its line, or a later run keeps two lines."""
+    bench.script[("system", "text-tenk-1")] = replied("first")
+    runner.run([q(1)], bench.path, arms=("system",))
+    redo = frozenset({"tenk-1"})
+    bench.script[("system", "text-tenk-1")] = replied("again")
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "_utc_now", lambda: LATER)
+        patch.setattr(runner, "append_run", no_row)
+        with pytest.raises(OSError):
+            runner.run([q(1)], bench.path, arms=("system",), redo_ids=redo)
+    (done,) = runner.read_runs(bench.path)
+    matching = [line for line in read_replies(replies_of(bench)) if key(line) == key(done)]
+    assert [line["reply"]["answer"] for line in matching] == ["first"]
+    monkeypatch.setattr(runner, "_utc_now", lambda: LATEST)
+    bench.script[("system", "text-tenk-1")] = replied("final")
+    runner.run([q(1)], bench.path, arms=("system",), redo_ids=redo)
+    rows, lines = runner.read_runs(bench.path), read_replies(replies_of(bench))
+    assert [key(line) for line in lines] == [key(rows[-1])]
+    assert lines[0]["reply"]["answer"] == "final"
 
 
 def test_run_writes_the_same_reply_bytes_for_the_same_asks(bench, tmp_path) -> None:
@@ -645,4 +647,4 @@ def test_run_writes_the_same_reply_bytes_for_the_same_asks(bench, tmp_path) -> N
     assert data == other.with_name("replies.jsonl").read_bytes()
     assert b"\r" not in data
     assert "5 € — Ü".encode() in data
-    assert list(read_replies(bench)[0]) == LINE_KEYS
+    assert list(read_replies(replies_of(bench))[0]) == LINE_KEYS

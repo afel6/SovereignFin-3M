@@ -7,6 +7,7 @@ import pytest
 
 from evaluation.core import runner
 from evaluation.core.questions import Question
+from evaluation.core.tests.conftest import row
 
 
 def q(n: int, kind: str = "tenk") -> Question:
@@ -21,12 +22,6 @@ def q(n: int, kind: str = "tenk") -> Question:
         source="src",
         db_snapshot="",
     )
-
-
-def row(**over: str) -> dict[str, str]:
-    base = dict.fromkeys(runner.RUN_COLUMNS, "")
-    base.update(id="tenk-1", kind="tenk", arm="system", outcome="answered")
-    return {**base, **over}
 
 
 def seed(path: Path, rows: list[dict[str, str]]) -> None:

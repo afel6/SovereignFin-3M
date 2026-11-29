@@ -1,7 +1,7 @@
 """The two systems the benchmark compares: the full graph and a plain dense-retrieval baseline."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import rag_engine.api as rag_api
 import rag_engine.embedding as embedding
@@ -37,7 +37,7 @@ _NUMBER_RE = re.compile(r"\d+")
 class ArmResult:
     """What one arm answered: outcome, error kind, answer text, cited ids, route and warnings.
 
-    `reply` is the whole /ask-shaped reply (None for an error); results compare without it.
+    `reply` is the whole /ask-shaped reply (None for an error).
     """
 
     outcome: str
@@ -46,7 +46,7 @@ class ArmResult:
     cited_ids: tuple[str, ...]
     route: tuple[str, ...]
     warnings: tuple[str, ...]
-    reply: AskResponse | None = field(default=None, compare=False)
+    reply: AskResponse | None = None
 
 
 def _error_result(error: llm.LLMError) -> ArmResult:
@@ -126,8 +126,8 @@ def parse_baseline(reply: str, passages: list[Passage]) -> ArmResult:
             index = int(number)
             if 1 <= index <= len(passages):
                 cited.setdefault(passages[index - 1].context_id, passages[index - 1])
-    reply = _baseline_reply("answered", text, list(cited.values()))
-    return ArmResult("answered", "", text, tuple(cited), (), (), reply)
+    ask_reply = _baseline_reply("answered", text, list(cited.values()))
+    return ArmResult("answered", "", text, tuple(cited), (), (), ask_reply)
 
 
 def ask_baseline(question: str, deadline: float) -> ArmResult:

@@ -92,19 +92,20 @@ def sync(path: Path, runs: Sequence[Mapping[str, str]]) -> frozenset[Pair]:
     return frozenset(kept)
 
 
-def write_reply(
-    path: Path, row: Mapping[str, str], reply: AskResponse | None, *, replace: bool
-) -> None:
-    """Add the line of one row; with replace, the earlier line of its (id, arm) goes first.
+def write_reply(path: Path, row: Mapping[str, str], reply: AskResponse | None) -> None:
+    """Add the line of one row at the end of the file.
 
     Call sync before the first write, so the file ends with a whole line.
     """
     line = reply_line(row, reply)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if replace:
-        pair = (row["id"], row["arm"])
-        others = [x for x in _read(path)[1] if _pair(x) != pair]
-        _rewrite(path, "".join([*others, line]))
-        return
     with path.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(line)
+
+
+def drop_earlier(path: Path, pair: Pair) -> None:
+    """Remove the earlier lines of one (id, arm), keeping the file's last line, its newest."""
+    _, lines = _read(path)
+    *earlier, newest = lines
+    kept = [line for line in earlier if _pair(line) != pair]
+    _rewrite(path, "".join([*kept, newest]))

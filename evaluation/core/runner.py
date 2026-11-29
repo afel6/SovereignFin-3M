@@ -321,8 +321,9 @@ def run(
 ) -> RunCounts:
     """Ask every pending (question, arm) pair; append one row and one reply line per answer.
 
-    The reply line goes first, so a stop between the two leaves a reply without its row (dropped
-    by the next run's sync), never a new row without its reply.
+    The reply line goes first and a re-asked pair's earlier line goes only once the new row is
+    in, so a stop between the writes leaves a line that matches no last row (dropped by the sync
+    of the next run that asks), never a last row without its line.
     """
     runs = read_runs(runs_path)
     todo = pending(questions, runs, arms, redo_ids)
@@ -330,7 +331,7 @@ def run(
     if not todo:
         return RunCounts(0, skipped, 0)
     replies_file = replies.replies_path(runs_path)
-    has_reply = replies.sync(replies_file, runs)
+    replied_pairs = replies.sync(replies_file, runs)
     graphs = {
         arm: graph.build_graphs(None, **SYSTEM_ARMS[arm])
         for arm in SYSTEM_ARMS
@@ -347,9 +348,10 @@ def run(
             result = _ask(arm, graphs, question)
             elapsed = _perf_counter() - started
             row = _row(question, arm, result, recorder.snapshot(), elapsed, meta)
-            replace = (question.id, arm) in has_reply
-            replies.write_reply(replies_file, row, result.reply, replace=replace)
+            replies.write_reply(replies_file, row, result.reply)
             append_run(runs_path, row)
+            if (question.id, arm) in replied_pairs:
+                replies.drop_earlier(replies_file, (question.id, arm))
             errors += bool(result.error)
             storm = storm + 1 if result.error in RETRY_ERRORS else 0
             if storm >= MAX_SERVICE_FAILURES_IN_ROW:
