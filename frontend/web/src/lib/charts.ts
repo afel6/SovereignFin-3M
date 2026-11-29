@@ -124,7 +124,7 @@ export function treemapOption(rows: VendorRow[], t: Tokens): EChartsCoreOption {
   return {
     ...entrance(),
     tooltip: tooltip(t, ((p: { data: { name: string; category: string; txns: number; value: number } }) =>
-      `${p.data.name}\n${p.data.category}\n${fmt.int(p.data.txns)} invoices\n${fmt.usd(p.data.value)}`) as never),
+      `${p.data.name}\n${p.data.category}\n${fmt.count(p.data.txns, 'invoice')}\n${fmt.usd(p.data.value)}`) as never),
     series: [{
       type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },
       width: '100%', height: '100%', left: 0, top: 0, colorMappingBy: 'index', color: [t['accent-soft']],
@@ -148,7 +148,7 @@ export const daysLabel = (r: DaysRow): string => `${r.days_from} to ${r.days_to}
 export function daysOption(rows: DaysRow[], t: Tokens): EChartsCoreOption {
   return {
     ...entrance(),
-    tooltip: tooltip(t, ((p: { name: string; value: number }) => `${p.name} days: ${fmt.int(p.value)} invoices`) as never),
+    tooltip: tooltip(t, ((p: { name: string; value: number }) => `${p.name} days: ${fmt.count(p.value, 'invoice')}`) as never),
     grid: { left: 48, right: 8, top: 12, bottom: 44 },
     xAxis: {
       type: 'category', data: rows.map(daysLabel), name: 'Days to pay', nameLocation: 'middle', nameGap: 30,

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { READABLE, WRONG_SHAPES } from '@/test/askShapes';
 import { installFakeFetch, type FakeCall, type FakeFetch, type FakeStream } from '@/test/fakeFetch';
 import { frame } from '@/test/sse';
 import { ASK_TIMEOUT_MS, MSG } from '@/lib/source';
@@ -157,6 +158,19 @@ describe('askLive over POST /ask/stream', () => {
     expect(await s.result).toEqual({ ok: false, error: MSG.unreadable });
     expect(s.steps).toEqual([]);
     expect(s.fake.calls).toHaveLength(1);
+  });
+
+  it.each(WRONG_SHAPES)('says the reply cannot be read for an answer event of the wrong shape: %s', async (_, data) => {
+    const s = await start();
+    s.call.respondStream(200).send(frame('answer', data));
+    expect(await s.result).toEqual({ ok: false, error: MSG.unreadable });
+    expect(s.fake.calls).toHaveLength(1);
+  });
+
+  it.each(READABLE)('hands over an answer event with %s as it came', async (_, data) => {
+    const s = await start();
+    s.call.respondStream(200).send(frame('answer', data));
+    expect(await s.result).toEqual({ ok: true, reply: data });
   });
 });
 

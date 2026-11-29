@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useApp } from '@/app/context';
+import { WRONG_SHAPES } from '@/test/askShapes';
 import { type FakeCall, type FakeFetch } from '@/test/fakeFetch';
 import { renderLiveApp } from '@/test/live';
 import { holdMotionClock } from '@/test/motionClock';
 import { reduceMotion } from '@/test/reducedMotion';
 import { frame } from '@/test/sse';
-import { RECORDED } from '@/lib/source';
+import { MSG, RECORDED } from '@/lib/source';
 import type { AskResponse, RecordedAnswer } from '@/lib/types';
 import { AnswerCard, viewOfRecorded } from '@/tabs/agent/AnswerCard';
 import { WaitingRail } from '@/tabs/agent/Trace';
@@ -188,6 +189,23 @@ describe('Agent tab live stream', () => {
     expect(fake.calls.filter((c) => c.url === '/ask')).toHaveLength(0);
   });
 
+  const crashing = WRONG_SHAPES.filter(([name]) => ['an object with none of the fields', 'a citation that is null', 'a chart with only its type', 'a trace step with no fields'].includes(name));
+  it.each(crashing)('says only that card cannot be read for an answer of the wrong shape (%s); earlier cards stay', async (_, data) => {
+    const user = userEvent.setup();
+    const fake = await renderLiveAgent();
+    await ask(user, 'First question?');
+    (await fake.call(1)).respondStream(200).send(frame('answer', { ...REPLY, answer: 'The first answer.' }));
+    expect(await screen.findByText('The first answer.')).toBeInTheDocument();
+    await ask(user, 'Second question?');
+    (await fake.call(2)).respondStream(200).send(frame('answer', data));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(MSG.unreadable);
+    expect(screen.getByText('The first answer.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 4, name: 'Second question?' })).toBeInTheDocument();
+    expect(screen.queryByText(/could not be drawn/)).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Your question' })).toBeInTheDocument();
+  });
+
   it('aborts the stream when the tab unmounts', async () => {
     const user = userEvent.setup();
     const fake = await renderLiveAgent();
@@ -224,6 +242,17 @@ describe('Recorded answer trace', () => {
     expect(within(screen.getByRole('list', { name: 'Steps the agent took' })).getByText('900 ms')).toBeInTheDocument();
     await clock.advance(PAST_REVEAL_MS);
     for (const bar of bars()) expect(bar.style.transform).not.toContain('scaleX(0');
+  });
+
+  it('offers the replay on a shipped recorded answer, with the times it was recorded with', () => {
+    const shipped = RECORDED.answers.find((a) => (a.trace?.length ?? 0) > 0);
+    expect(shipped).toBeDefined();
+    expect(shipped!.not_recorded).not.toContain('trace');
+    render(<AnswerCard view={viewOfRecorded(shipped!)} />);
+    expect(screen.getByRole('button', { name: 'Replay the trace' })).toBeInTheDocument();
+    const list = screen.getByRole('list', { name: 'Steps the agent took' });
+    const ran = shipped!.trace!.filter((t) => t.status === 'ok');
+    for (const t of ran) expect(within(list).getAllByText(`${t.ms} ms`).length).toBeGreaterThan(0);
   });
 
   it('offers no replay for an answer whose trace was not recorded', () => {

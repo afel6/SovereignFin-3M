@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OK } from '@/test/live';
+import { READABLE, WRONG_SHAPES } from '@/test/askShapes';
 import { installFakeFetch } from '@/test/fakeFetch';
 import {
   ASK_TIMEOUT_MS, HEALTH_TIMEOUT_MS, MSG, SNAPSHOT, ask, detectMode, getCompany, getShape, probeHealth, questionProblem,
@@ -200,6 +201,14 @@ describe('ask', () => {
 
   it('200 is an ok reply', async () => {
     expect(await askWith(200, REPLY)).toEqual({ ok: true, reply: REPLY });
+  });
+
+  it.each(WRONG_SHAPES)('a 200 body of the wrong shape is unreadable: %s', async (_, body) => {
+    expect(await askWith(200, body)).toEqual({ ok: false, error: MSG.unreadable });
+  });
+
+  it.each(READABLE)('a 200 body with %s is an ok reply', async (_, body) => {
+    expect(await askWith(200, body)).toEqual({ ok: true, reply: body });
   });
 
   it.each([

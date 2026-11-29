@@ -7,6 +7,7 @@ import { EntranceScope } from '@/lib/motion';
 import { reasonLabel } from '@/lib/reasons';
 import { SNAPSHOT } from '@/lib/source';
 import RedFlags from '@/tabs/RedFlags';
+import { holdMotionClock } from '@/test/motionClock';
 import { renderInApp } from '@/test/renderInApp';
 import { reduceMotion } from '@/test/reducedMotion';
 
@@ -100,6 +101,16 @@ describe('Red flags tab with the committed snapshot', () => {
     expect(vi.mocked(state.openCompany).mock.calls[0][0]).toBe(EXHIBIT.company.ticker);
   });
 
+  it('tags Exhibit A with the window its anchor was paid in, read from the snapshot windows', async () => {
+    renderTab();
+    const anchor = EXHIBIT.rows.find((r) => r.txn_id === EXHIBIT.anchor_txn_id)!;
+    const test = WINDOWS.rows.find((w) => w.window === 'test')!;
+    const paid = anchor.paid_on ?? anchor.invoice_date;
+    expect(paid >= test.start! && paid <= test.end!).toBe(true);
+    await screen.findByRole('heading', { name: /approval limit/ });
+    expect(document.querySelector('.exhibit .ex-head .tag')?.textContent).toBe('Held-out test window');
+  });
+
   it('rings the flagged bars of Exhibit A and never an unflagged bar between them', async () => {
     renderTab();
     await screen.findByText(EXHIBIT.rule);
@@ -125,7 +136,7 @@ describe('Red flags tab with the committed snapshot', () => {
     const chips = await screen.findAllByRole('button', { name: reasonLabel(null) });
     await userEvent.click(chips[chips.length - 1]);
     expect(await screen.findByText(
-      `${listed} of the ${RED.top_flags.rows.length} listed flags are of this kind, out of ${fmt.int(kindTotal)} flagged invoices of this kind in all`,
+      `${listed} of the ${RED.top_flags.rows.length} listed flags are of this kind, out of ${fmt.int(kindTotal)} flagged invoices of this kind in all, highest score first`,
     )).toBeInTheDocument();
   });
 
@@ -135,7 +146,7 @@ describe('Red flags tab with the committed snapshot', () => {
     const chips = await screen.findAllByRole('button', { name: reasonLabel('split_payment') });
     await userEvent.click(chips[chips.length - 1]);
     expect(await screen.findByText(
-      `Showing ${panel.rows.length} of ${fmt.int(panel.rows[0].total_rows)} flagged invoices of this kind`,
+      `Showing ${panel.rows.length} of ${fmt.int(panel.rows[0].total_rows)} flagged invoices of this kind, highest score first`,
     )).toBeInTheDocument();
     for (const r of panel.rows) expect(screen.getAllByText(r.invoice_number).length).toBeGreaterThan(0);
   });
@@ -148,6 +159,17 @@ describe('Red flags tab with the committed snapshot', () => {
     const scores = screen.getAllByText(/^\d\.\d{4}$/);
     expect(scores.length).toBeGreaterThan(0);
     expect(scores.map((n) => n.textContent)).not.toContain('1.0000');
+  });
+
+  it("counts the rows of a chosen company against that company's flags, and names the chosen sort", async () => {
+    renderTab();
+    const ticker = RED.top_flags.rows[0].ticker;
+    const shown = RED.top_flags.rows.filter((r) => r.ticker === ticker).length;
+    const total = RED.heatmap.rows.filter((r) => r.ticker === ticker).reduce((n, r) => n + r.flagged_count, 0);
+    await userEvent.selectOptions(await screen.findByLabelText('Company'), ticker);
+    expect(await screen.findByText(`Showing ${shown} of ${fmt.int(total)} flagged invoices of ${ticker}, highest score first`)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Sort by'), 'amount:-1');
+    expect(await screen.findByText(`Showing ${shown} of ${fmt.int(total)} flagged invoices of ${ticker}, highest amount first`)).toBeInTheDocument();
   });
 
   it('opens the company of a clicked ticker', async () => {
@@ -168,6 +190,8 @@ describe('Red flags entrances, once per tab per session', () => {
   const firstRows = () => [...document.querySelectorAll<HTMLElement>('table.flags tbody tr')].slice(0, 3);
 
   it('cascades the heatmap, grows the reason bars and fades the first table rows on the first visit only', async () => {
+    // Held still, every entrance stands at its start, however fast the machine runs.
+    holdMotionClock();
     const first = mountTab('flags-visits');
     await heatmap();
     expect(document.querySelector('.heat-veil')).not.toBeNull();

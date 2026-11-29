@@ -48,13 +48,57 @@ export function kindTotal(red: RedflagsShape, filter: KindFilter): number | null
   return red.reasons.rows.find((r) => r.reason_kind === filter.kind)?.invoice_count ?? null;
 }
 
-/** The count sentence around the rolling number: `${before}${n}${after}`. A kind no panel lists is counted among the
- * listed flags and, when the reasons panel has it, against all flagged invoices of that kind. */
-export function countParts(l: Listing, filter: KindFilter, listed: number, allTotal: number, ofKind: number | null = null): { before: string; after: string } {
-  if (filter === null) return { before: 'Showing ', after: ` of ${fmt.int(allTotal)} flagged invoices, highest score first` };
-  if (l.total !== null) return { before: 'Showing ', after: ` of ${fmt.int(l.total)} flagged invoices of this kind` };
-  const inAll = ofKind === null ? '' : `, out of ${fmt.int(ofKind)} flagged invoices of this kind in all`;
-  return { before: '', after: ` of the ${listed} listed flags are of this kind${inAll}` };
+/** A company's flagged invoices: the sum of its heatmap months; null when the heatmap has no row for it. */
+export function companyFlagged(red: RedflagsShape, ticker: string): number | null {
+  const rows = red.heatmap.rows.filter((r) => r.ticker === ticker);
+  return rows.length === 0 ? null : rows.reduce((n, r) => n + r.flagged_count, 0);
+}
+
+/** The order the rows are listed in, as the count line words it: "highest score first", "earliest paid date first". */
+export function sortPhrase(sort: Sort): string {
+  const option = SORT_OPTIONS.find((o) => o.key === sort.key) ?? SORT_OPTIONS[0];
+  return `${sort.dir === -1 ? option.high : option.low} ${option.name.toLowerCase()} first`;
+}
+
+export interface CountInput {
+  listing: Listing;
+  filter: KindFilter;
+  /** The rows the table shows: the rolling number. */
+  shown: number;
+  /** Rows of the top-flags panel, and all flagged invoices before its limit. */
+  listed: number;
+  allTotal: number;
+  /** All flagged invoices of the filtered kind, from the reasons panel; null when it lacks the kind. */
+  ofKind: number | null;
+  /** The chosen company and its flagged invoices (null when unknown); null for all companies. */
+  company: { ticker: string; total: number | null } | null;
+  sort: Sort;
+}
+
+export interface CountParts { before: string; after: string }
+
+const are = (n: number): string => (n === 1 ? 'is' : 'are');
+
+/** The count line of one company: against its flagged invoices with no reason filter; with one, among the listed
+ * flags of that kind only, since no total of one company's flags of one kind is known. */
+function companyParts(c: CountInput, ticker: string, total: number | null, order: string): CountParts {
+  if (c.filter !== null) {
+    return { before: '', after: ` of the ${fmt.int(c.listing.rows.length)} listed flags of this kind ${are(c.shown)} of ${ticker}${order}` };
+  }
+  if (total === null) return { before: 'Showing ', after: ` listed ${c.shown === 1 ? 'flag' : 'flags'} of ${ticker}${order}` };
+  return { before: 'Showing ', after: ` of ${fmt.count(total, 'flagged invoice')} of ${ticker}${order}` };
+}
+
+/** The count sentence around the rolling number: `${before}${n}${after}`, ending in the order the rows are in. A kind
+ * no panel lists is counted among the listed flags and, when the reasons panel has it, against all flagged invoices of
+ * that kind. */
+export function countParts(c: CountInput): CountParts {
+  const order = `, ${sortPhrase(c.sort)}`;
+  if (c.company !== null) return companyParts(c, c.company.ticker, c.company.total, order);
+  if (c.filter === null) return { before: 'Showing ', after: ` of ${fmt.count(c.allTotal, 'flagged invoice')}${order}` };
+  if (c.listing.total !== null) return { before: 'Showing ', after: ` of ${fmt.count(c.listing.total, 'flagged invoice')} of this kind${order}` };
+  const inAll = c.ofKind === null ? '' : `, out of ${fmt.count(c.ofKind, 'flagged invoice')} of this kind in all`;
+  return { before: '', after: ` of the ${fmt.int(c.listed)} listed flags ${are(c.shown)} of this kind${inAll}${order}` };
 }
 
 /** The sentence when every listed score is the same, else null. */

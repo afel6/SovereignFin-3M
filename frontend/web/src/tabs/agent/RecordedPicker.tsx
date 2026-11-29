@@ -30,13 +30,13 @@ function Filters(p: RecordedPickerProps) {
     <div className="chips">
       <label>
         Group{' '}
-        <select value={p.group} onChange={(e) => p.onGroup(e.target.value as Group)}>
+        <select name="recorded-group" value={p.group} onChange={(e) => p.onGroup(e.target.value as Group)}>
           {GROUPS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
         </select>
       </label>
       <label>
         Kind{' '}
-        <select value={p.kind} onChange={(e) => p.onKind(e.target.value)}>
+        <select name="recorded-kind" value={p.kind} onChange={(e) => p.onKind(e.target.value)}>
           <option value={ALL_KINDS}>All kinds</option>
           {p.kinds.map((k) => <option key={k} value={k}>{k}</option>)}
         </select>

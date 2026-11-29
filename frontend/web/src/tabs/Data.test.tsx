@@ -1,8 +1,10 @@
-import { waitFor } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { claimText, PENDING_TEXT } from '@/lib/claims';
+import { fmt } from '@/lib/format';
 import { SNAPSHOT } from '@/lib/source';
 import Data from '@/tabs/Data';
+import { firstIncompleteMonth, LatePanel } from '@/tabs/data/LatePanel';
 import { renderInApp } from '@/test/renderInApp';
 
 vi.mock('@/components/EChart', () => ({
@@ -44,5 +46,47 @@ describe('Data tab claims', () => {
     const panels = Array.from(c.querySelectorAll('section.panel'));
     expect(panels.length).toBeGreaterThan(0);
     for (const p of panels) expect(p.textContent).toContain('Source:');
+  });
+});
+
+describe('Late payment panel', () => {
+  const late = SNAPSHOT.data.late_rate;
+  const cellOf = (c: HTMLElement, sector: string, month: string): HTMLElement => {
+    const cell = Array.from(c.querySelectorAll<HTMLElement>('table.d-late td.c'))
+      .find((td) => td.title.startsWith(`${sector}, ${fmt.month(month)}:`));
+    if (!cell) throw new Error(`no cell for ${sector} ${month}`);
+    return cell;
+  };
+
+  it.each([
+    ['Consumer Discretionary', '2022-01', 71, 1235, '5.7%'],
+    ['Energy', '2023-06', 3, 74, '4.1%'],
+    ['Real Estate', '2022-09', 1, 69, '1.4%'],
+  ])('shows %s in %s as late_count / paid_count (%i of %i is %s), as the All column does', async (sector, month, lateN, paid, pct) => {
+    const row = late.rows.find((r) => r.sector === sector && r.month.startsWith(month))!;
+    expect([row.late_count, row.paid_count]).toEqual([lateN, paid]);
+    const cell = cellOf(await renderData(), sector, month);
+    expect(cell.querySelector('.sr')?.textContent).toBe(pct);
+    expect(cell.title).toBe(`${sector}, ${fmt.month(month)}: ${lateN} of ${fmt.int(paid)} paid late, ${pct}`);
+  });
+
+  it('hatches the months from the one whose invoices could not be late by the end of the late-rate data', () => {
+    // Data ending in June 2023: 90-day terms plus 15 days of grace before Jun 30 reach back to Mar 17.
+    const rows = ['2023-01', '2023-02', '2023-03', '2023-04', '2023-06'].map((m) => ({
+      sector: 'Energy', month: `${m}-01`, invoice_count: 10, paid_count: 10, late_count: 1, late_rate: 0.1,
+    }));
+    const months = ['2023-01', '2023-02', '2023-03', '2023-04', '2023-05', '2023-06'];
+    const { container } = render(<LatePanel panel={{ ...late, rows }} sectors={['Energy']} months={months} />);
+    const hatched = months.filter((m) => cellOf(container, 'Energy', m).classList.contains('d-inc'));
+    expect(hatched).toEqual(['2023-03', '2023-04', '2023-05', '2023-06']);
+    expect(container.textContent).toContain('Months from Mar 2023 on are hatched');
+    expect(container.textContent).toContain('could not be late by Jun 30, 2023, the end of the data');
+    // The All share leaves the hatched months out: 2 of 20.
+    expect(container.querySelector('td.tot')?.textContent).toBe('10.0%');
+  });
+
+  it('starts the hatching at Sep 2023 for the committed data, which ends in Dec 2023', () => {
+    expect(firstIncompleteMonth('2023-12-31')).toBe('2023-09');
+    expect(firstIncompleteMonth('2023-06-30')).toBe('2023-03');
   });
 });

@@ -54,7 +54,7 @@ export default function RedFlags() {
       <SourceNote sourced={redflags} />
       <SourceNote sourced={results} />
       <Hero summary={row} query={summary.data.totals.query} redflags={red}>
-        <Exhibit exhibit={red.exhibit} note={red.exhibit_note} heatmap={red.heatmap.rows} openCompany={openCompany} />
+        <Exhibit exhibit={red.exhibit} note={red.exhibit_note} heatmap={red.heatmap.rows} windows={red.windows?.rows} openCompany={openCompany} />
       </Hero>
       <Caveats windows={red.windows} results={results.data} />
       <div className="grid-12">

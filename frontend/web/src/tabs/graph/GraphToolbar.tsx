@@ -60,26 +60,26 @@ export default function GraphToolbar(p: ToolbarProps) {
         <Search kg={p.kg} onFind={p.onFind} />
         <label>
           Company
-          <select value={p.focusId} onChange={(e) => p.onFocus(e.target.value)}>
+          <select name="kg-company" value={p.focusId} onChange={(e) => p.onFocus(e.target.value)}>
             {!focusKnown && <option value={p.focusId}>{p.kg.nodes.find((n) => n.id === p.focusId)?.label ?? p.focusId}</option>}
             {companies.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
         </label>
         <label>
           Sector
-          <select value={p.filter.sector ?? ''} onChange={(e) => p.onSector(e.target.value === '' ? null : e.target.value)}>
+          <select name="kg-sector" value={p.filter.sector ?? ''} onChange={(e) => p.onSector(e.target.value === '' ? null : e.target.value)}>
             <option value="">All sectors</option>
             {p.sectors.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
         <button type="button" className="btn" aria-pressed={p.filter.showAll} onClick={p.onShowAll}>
-          {`Show all ${fmt.int(p.model.totalEdges)} facts`}
+          {`Show all ${fmt.count(p.model.totalEdges, 'fact')}`}
         </button>
         <button type="button" className="btn" disabled={!p.webgl} onClick={p.onToggleView}>{p.viewIsFlat ? '3D view' : 'Flat view'}</button>
       </div>
       {p.note !== null && <p className="note">{p.note}</p>}
       {p.model.capped && (
-        <p className="note">{`Showing the ${NODE_CAP} most connected of ${fmt.int(p.model.totalNodes)} nodes and the ${fmt.int(p.model.edges.length)} facts between them. Search finds any node.`}</p>
+        <p className="note">{`Showing the ${NODE_CAP} most connected of ${fmt.count(p.model.totalNodes, 'node')} and the ${fmt.count(p.model.edges.length, 'fact')} between them. Search finds any node.`}</p>
       )}
       <div className="chips" role="group" aria-label="Relations">
         {RELATIONS.map((r) => (

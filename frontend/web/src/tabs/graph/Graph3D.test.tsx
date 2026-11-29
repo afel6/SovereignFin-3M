@@ -7,6 +7,7 @@ const fg = vi.hoisted(() => ({
   graphs: [] as {
     calls: Map<string, unknown[][]>;
     pixelRatios: number[];
+    rotor: { autoRotate: boolean; autoRotateSpeed: number };
   }[],
   blooms: [] as { enabled: boolean }[],
   onDrop: null as ((d: 'bloom' | 'particles' | 'pixelRatio') => void) | null,
@@ -25,6 +26,7 @@ vi.mock('3d-force-graph', () => {
     default: class {
       calls = new Map<string, unknown[][]>();
       pixelRatios: number[] = [];
+      rotor = { autoRotate: false, autoRotateSpeed: 0 };
       constructor() {
         for (const name of CHAIN) {
           (this as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
@@ -36,7 +38,7 @@ vi.mock('3d-force-graph', () => {
       }
       renderer() { return { setPixelRatio: (r: number) => { this.pixelRatios.push(r); } }; }
       postProcessingComposer() { return { addPass: () => undefined }; }
-      controls() { return { autoRotate: false, autoRotateSpeed: 0 }; }
+      controls() { return this.rotor; }
     },
   };
 });
@@ -52,14 +54,11 @@ vi.mock('./fpsFloor', () => ({
   },
 }));
 
-import { buildGraph, defaultFocus, neighbourIds, RELATIONS, type GraphModel } from '@/lib/graph';
-import { SNAPSHOT } from '@/lib/source';
+import { buildGraph, neighbourIds, RELATIONS, type GraphModel } from '@/lib/graph';
+import { KG as kg, RICH_MODEL as model, viewProps } from '@/test/graphFixture';
 import Graph3D, { link3dColor, node3dColor } from './Graph3D';
 
-const kg = SNAPSHOT.kg;
-const focus = defaultFocus(kg);
-const model = buildGraph(kg, { focus, sector: null, relations: RELATIONS, showAll: false }, null);
-const props = { model, selected: null, showAll: false, sectors: [], height: 400, onSelect: vi.fn(), active: true };
+const props = viewProps(model);
 /** The token every dimmed item takes: getComputedStyle is stubbed so each token reads as its own name. */
 const DIM = '--rule';
 
@@ -117,6 +116,10 @@ describe('Graph3D dimming', () => {
     render(<Graph3D {...props} selected={picked} />);
     const near = neighbourIds(model, picked);
     for (const [id, color] of nodeColors()) expect(color === DIM, id).toBe(!near.has(id));
+    const linkColor = lastArg('linkColor') as Accessor;
+    for (const l of links() as { source: string; target: string }[]) {
+      expect(linkColor(l) === DIM).toBe(l.source !== picked && l.target !== picked);
+    }
   });
 
   it('lights the hovered node instead while hovered, and dims nothing once the pointer leaves the stage', () => {
@@ -157,5 +160,68 @@ describe('Graph3D fps floor', () => {
     view.rerender(<Graph3D {...props} model={other} showAll />);
     view.rerender(<Graph3D {...props} model={other} />);
     expect(fg.blooms[0].enabled).toBe(false);
+  });
+});
+
+describe('Graph3D interaction', () => {
+  const stageEl = () => screen.getByRole('img', { name: 'Knowledge graph, drawn in 3D' });
+  const labelled = () => model.nodes.find((n) => n.labelOn)!;
+  const unlabelled = () => model.nodes.find((n) => !n.labelOn)!;
+
+  it('fits the camera and turns it once the layout settles; the first pointer press stops the turn', () => {
+    render(<Graph3D {...props} />);
+    act(() => (lastArg('onEngineStop') as () => void)());
+    expect(graph().calls.get('zoomToFit')).toHaveLength(1);
+    expect(graph().rotor.autoRotate).toBe(true);
+    fireEvent.pointerDown(stageEl());
+    expect(graph().rotor.autoRotate).toBe(false);
+    act(() => (lastArg('onEngineStop') as () => void)());
+    expect(graph().calls.get('zoomToFit')).toHaveLength(1);
+  });
+
+  it('selects a clicked node and flies the camera to it', () => {
+    const onSelect = vi.fn();
+    render(<Graph3D {...props} onSelect={onSelect} />);
+    const node = { ...nodes()[0], x: 3, y: 4, z: 0 };
+    act(() => (lastArg('onNodeClick') as Accessor)(node));
+    expect(onSelect).toHaveBeenCalledWith(node.id);
+    const [to, at] = graph().calls.get('cameraPosition')!.at(-1)! as [{ x: number; y: number; z: number }, unknown];
+    expect(at).toEqual({ x: 3, y: 4, z: 0 });
+    expect(Math.hypot(to.x, to.y, to.z)).toBeGreaterThan(5);
+  });
+
+  it('names a node and its type in its tooltip, and draws a text label only on labelled nodes', () => {
+    render(<Graph3D {...props} />);
+    const tip = (lastArg('nodeLabel') as Accessor)(labelled()) as HTMLElement;
+    expect(tip.textContent).toBe(`${labelled().label} (${labelled().type})`);
+    const label = (lastArg('nodeThreeObject') as Accessor)(labelled()) as { position: { y: number } };
+    expect(label.position.y).toBeGreaterThan(0);
+    expect((lastArg('nodeThreeObject') as Accessor)(unlabelled())).toBeNull();
+  });
+
+  it('draws pays-late facts wider than the others, and no fact wider in show-all', () => {
+    const view = render(<Graph3D {...props} />);
+    const width = (relation: string) => (lastArg('linkWidth') as Accessor)({ source: 'a', target: 'b', relation });
+    expect(width('pays_late_to')).toBeGreaterThan(0);
+    expect(width('supplied_by')).toBe(0);
+    view.rerender(<Graph3D {...props} showAll />);
+    expect(width('pays_late_to')).toBe(0);
+  });
+
+  it('pauses the graph while its view is inactive or the page is hidden, and runs it again after', () => {
+    const view = render(<Graph3D {...props} />);
+    const pauses = () => graph().calls.get('pauseAnimation')?.length ?? 0;
+    view.rerender(<Graph3D {...props} active={false} />);
+    expect(pauses()).toBe(1);
+    view.rerender(<Graph3D {...props} />);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(pauses()).toBe(2);
+  });
+
+  it('writes the node positions for the flat view to start from', () => {
+    const positions = { current: new Map() as ReadonlyMap<string, { x?: number; y?: number }> };
+    render(<Graph3D {...props} positions={positions} />);
+    expect([...positions.current.keys()].sort()).toEqual(model.nodes.map((n) => n.id).sort());
   });
 });

@@ -4,11 +4,25 @@ import type { LateRateRow, Panel as PanelData } from '@/lib/types';
 
 /** Rate bins (lower edges) for the warm scale d-b0..d-b4. */
 export const LATE_EDGES = [0.02, 0.03, 0.04, 0.05];
-/** Invoices of this month on are too recent to be late: 90-day terms plus 15 days of grace pass the data end. */
-export const FIRST_INCOMPLETE_MONTH = '2023-09';
+/** The longest payment terms and the grace after the due date before a payment counts as late; the snapshot does not
+ * carry them, so they are the generator's values. */
 const MAX_TERMS_DAYS = 90;
 const GRACE_DAYS = 15;
+const MS_PER_DAY = 86_400_000;
 const MONTH_LABEL_EVERY = 6;
+
+/** The first month with invoices too recent to be late by `dataEnd` ("YYYY-MM-DD"): an invoice dated later than the
+ * longest terms plus the grace before the data end could not be paid late within the data. */
+export function firstIncompleteMonth(dataEnd: string): string {
+  const cutoff = Date.parse(`${dataEnd}T00:00:00Z`) - (MAX_TERMS_DAYS + GRACE_DAYS) * MS_PER_DAY;
+  return new Date(cutoff).toISOString().slice(0, 7);
+}
+
+/** The last day of the latest month the late-rate rows hold ("YYYY-MM-DD"), or null when there are no rows. */
+function lateDataEnd(rows: readonly LateRateRow[]): string | null {
+  const last = rows.reduce<string | null>((m, r) => (m === null || r.month.slice(0, 7) > m ? r.month.slice(0, 7) : m), null);
+  return last === null ? null : `${last}-${lastDay(last)}`;
+}
 
 const pc0 = (x: number): string => fmt.pct(x, 0);
 export const lateBin = (rate: number): number => LATE_EDGES.filter((e) => rate >= e).length;
@@ -21,21 +35,58 @@ const LABELS = [
 interface Totals { late: number; paid: number }
 const share = (t: Totals): string => (t.paid > 0 ? fmt.pct(t.late / t.paid) : 'none');
 
-function Cell({ row, sector, month }: { row: LateRateRow | undefined; sector: string; month: string }) {
-  const inc = month >= FIRST_INCOMPLETE_MONTH;
+interface CellProps { row: LateRateRow | undefined; sector: string; month: string; inc: boolean }
+
+/** One sector-month: its share is late_count / paid_count, as the All column's is, not the query's rounded late_rate. */
+function Cell({ row, sector, month, inc }: CellProps) {
   const note = inc ? ' (incomplete month)' : '';
   const when = `${sector}, ${fmt.month(month)}`;
-  const none = row === undefined || row.paid_count === 0;
-  const cls = `c ${none ? 'h0' : `d-b${lateBin(row.late_rate)}`}${inc ? ' d-inc' : ''}`;
-  const title = none ? `${when}: no paid invoices${note}`
-    : `${when}: ${fmt.int(row.late_count)} of ${fmt.int(row.paid_count)} paid late, ${fmt.pct(row.late_rate)}${note}`;
-  return <td className={cls} title={title}><span className="sr">{none ? 'none' : `${fmt.pct(row.late_rate)}${note}`}</span></td>;
+  if (row === undefined || row.paid_count === 0) {
+    return <td className={`c h0${inc ? ' d-inc' : ''}`} title={`${when}: no paid invoices${note}`}><span className="sr">none</span></td>;
+  }
+  const rate = row.late_count / row.paid_count;
+  const title = `${when}: ${fmt.int(row.late_count)} of ${fmt.int(row.paid_count)} paid late, ${fmt.pct(rate)}${note}`;
+  return <td className={`c d-b${lateBin(rate)}${inc ? ' d-inc' : ''}`} title={title}><span className="sr">{`${fmt.pct(rate)}${note}`}</span></td>;
+}
+
+interface RowProps { sector: string; months: string[]; byKey: Map<string, LateRateRow>; first: string | null }
+
+/** A sector's cells and its All share, which leaves the incomplete months out. */
+function SectorRow({ sector, months, byKey, first }: RowProps) {
+  const inc = (m: string): boolean => first !== null && m >= first;
+  const tot = months.filter((m) => !inc(m)).reduce<Totals>((t, m) => {
+    const r = byKey.get(`${sector}|${m}`);
+    return r ? { late: t.late + r.late_count, paid: t.paid + r.paid_count } : t;
+  }, { late: 0, paid: 0 });
+  return (
+    <tr>
+      <th scope="row">{sector}</th>
+      {months.map((m) => <Cell key={m} row={byKey.get(`${sector}|${m}`)} sector={sector} month={m} inc={inc(m)} />)}
+      <td className="tot">{share(tot)}</td>
+    </tr>
+  );
+}
+
+function Note({ first, dataEnd, all }: { first: string | null; dataEnd: string | null; all: Totals }) {
+  return (
+    <p className="note">
+      {first !== null && dataEnd !== null && (
+        <>
+          Months from {fmt.month(first)} on are hatched and left out of the All column: with payment terms up to {MAX_TERMS_DAYS} days
+          plus the {GRACE_DAYS}-day grace, some invoices could not be late by {fmt.date(dataEnd)}, the end of the data.{' '}
+        </>
+      )}
+      Late means paid more than {GRACE_DAYS} days after the due date. Across all months, hatched ones included,
+      {' '}{share(all)} of paid invoices ({fmt.int(all.late)} of {fmt.int(all.paid)}) were late.
+    </p>
+  );
 }
 
 export function LatePanel({ panel, sectors, months }: { panel: PanelData<LateRateRow>; sectors: string[]; months: string[] }) {
   const byKey = new Map(panel.rows.map((r) => [`${r.sector}|${r.month.slice(0, 7)}`, r]));
   const all = panel.rows.reduce<Totals>((t, r) => ({ late: t.late + r.late_count, paid: t.paid + r.paid_count }), { late: 0, paid: 0 });
-  const dataEnd = months[months.length - 1] ?? FIRST_INCOMPLETE_MONTH;
+  const dataEnd = lateDataEnd(panel.rows);
+  const first = dataEnd === null ? null : firstIncompleteMonth(dataEnd);
   return (
     <Panel title="Late payment rate by sector and month" source={panel.query} kind="q" className="span-8">
       <div className="heat-scroll">
@@ -52,20 +103,7 @@ export function LatePanel({ panel, sectors, months }: { panel: PanelData<LateRat
             </tr>
           </thead>
           <tbody>
-            {sectors.map((s) => {
-              const complete = months.filter((m) => m < FIRST_INCOMPLETE_MONTH);
-              const tot = complete.reduce<Totals>((t, m) => {
-                const r = byKey.get(`${s}|${m}`);
-                return r ? { late: t.late + r.late_count, paid: t.paid + r.paid_count } : t;
-              }, { late: 0, paid: 0 });
-              return (
-                <tr key={s}>
-                  <th scope="row">{s}</th>
-                  {months.map((m) => <Cell key={m} row={byKey.get(`${s}|${m}`)} sector={s} month={m} />)}
-                  <td className="tot">{share(tot)}</td>
-                </tr>
-              );
-            })}
+            {sectors.map((s) => <SectorRow key={s} sector={s} months={months} byKey={byKey} first={first} />)}
           </tbody>
         </table>
       </div>
@@ -77,12 +115,7 @@ export function LatePanel({ panel, sectors, months }: { panel: PanelData<LateRat
           <span><i className="d-inc" />Incomplete month</span>
         </div>
       </div>
-      <p className="note">
-        Months from {fmt.month(FIRST_INCOMPLETE_MONTH)} on are hatched and left out of the All column: with payment terms up to {MAX_TERMS_DAYS} days
-        plus the {GRACE_DAYS}-day grace, some invoices could not be late by {fmt.date(`${dataEnd}-${lastDay(dataEnd)}`)}, the end of the data.
-        Late means paid more than {GRACE_DAYS} days after the due date. Across all months, hatched ones included,
-        {' '}{share(all)} of paid invoices ({fmt.int(all.late)} of {fmt.int(all.paid)}) were late.
-      </p>
+      <Note first={first} dataEnd={dataEnd} all={all} />
     </Panel>
   );
 }

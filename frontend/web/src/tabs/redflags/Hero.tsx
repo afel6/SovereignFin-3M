@@ -57,7 +57,7 @@ function ReasonKpi({ redflags, delayMs }: { redflags: RedflagsShape; delayMs: nu
     <Kpi
       label="Most common reason"
       delayMs={delayMs}
-      sub={top ? `${fmt.int(top.invoice_count)} flags` : 'no reasons recorded'}
+      sub={top ? fmt.count(top.invoice_count, 'flag') : 'no reasons recorded'}
       source={`${redflags.reasons.query}: flagged invoices per reason`}
     >
       {top ? reasonLabel(top.reason_kind) : 'None recorded'}
@@ -77,8 +77,9 @@ export function Hero({ summary, query, redflags, children }: HeroProps) {
   const reduced = useReducedMotion();
   const flagged = useRollIn(summary.flagged_count, 0);
   const noReason = redflags.reasons.rows.find((r) => r.reason_kind === null)?.invoice_count ?? 0;
+  const named = Math.max(summary.flagged_count - noReason, 0);
   const period = `${fmt.month(summary.first_invoice_date)} to ${fmt.month(summary.last_invoice_date)}`;
-  const headline = `${fmt.int(summary.flagged_count)} invoices flagged as possible fraud`;
+  const headline = `${fmt.count(summary.flagged_count, 'invoice')} flagged as possible fraud`;
   const source = `${query}: count of flagged invoices (score >= ${summary.min_score}, model ${summary.model_version})`;
   return (
     <div className="hero">
@@ -91,8 +92,8 @@ export function Hero({ summary, query, redflags, children }: HeroProps) {
           <LateMark delayMs={0}><Mark kind="q" source={source} /></LateMark>
         </div>
         <p className="lead">
-          {`Out of ${fmt.int(summary.txn_count)} invoices from ${fmt.int(summary.company_count)} companies, ${period}. `}
-          {`${fmt.int(Math.max(summary.flagged_count - noReason, 0))} of the flags name the rule the invoice or its payment broke, so an analyst can check them in seconds.`}
+          {`Out of ${fmt.count(summary.txn_count, 'invoice')} from ${fmt.count(summary.company_count, 'company', 'companies')}, ${period}. `}
+          {`${fmt.int(named)} of the flags ${named === 1 ? 'names' : 'name'} the rule the invoice or its payment broke, so an analyst can check them in seconds.`}
         </p>
         <dl className="kpis">
           <AmountKpi row={summary} query={query} delayMs={KPI_DELAYS_MS[0]} />

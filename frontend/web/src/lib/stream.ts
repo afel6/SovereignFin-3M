@@ -1,9 +1,9 @@
 // POST /ask/stream: the agent's steps as server-sent events while it works, then its answer (or error) as the
 // final event. Read with fetch and a body reader (EventSource cannot POST); falls back to POST /ask when the stream
 // route is missing or the connection fails before the first event.
+import { asAskResponse } from '@/lib/askShape';
 import { deadline, detailOf, MSG, readWhole, type Deadline } from '@/lib/http';
 import { ask, ASK_TIMEOUT_MS, askInit, type AskResult } from '@/lib/source';
-import type { AskResponse } from '@/lib/types';
 
 export const STREAM_PATH = '/ask/stream';
 const HTTP_OK = 200;
@@ -98,7 +98,10 @@ function readEvent(ev: SseEvent, onStep: StreamHooks['onStep']): AskResult | nul
   if (ev.event !== 'step' && ev.event !== 'answer' && ev.event !== 'error') return null;
   const parsed = parseJson(ev.data);
   if (!parsed.ok) return UNREADABLE;
-  if (ev.event === 'answer') return { ok: true, reply: parsed.value as AskResponse };
+  if (ev.event === 'answer') {
+    const reply = asAskResponse(parsed.value);
+    return reply === null ? UNREADABLE : { ok: true, reply };
+  }
   if (ev.event === 'error') {
     const detail = detailOf(parsed.value);
     return detail === null ? UNREADABLE : { ok: false, error: detail };

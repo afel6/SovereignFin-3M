@@ -25,7 +25,7 @@ export function SpendPanel({ panel, months }: { panel: PanelData<SpendRow>; mont
   const columns = sectorColumns(width);
   const option = useMemo(() => spendOption(series, months, tokens, columns), [series, months, tokens, columns]);
   const max = spendMax(series);
-  const label = `Monthly spend for ${sectors.length} sectors on one shared scale from $0 to ${fmt.usdShort(max)}.`;
+  const label = `Monthly spend for ${fmt.count(sectors.length, 'sector')} on one shared scale from $0 to ${fmt.usdShort(max)}.`;
   const rows = series.flatMap((s) => months.map((m, i) => [s.sector, fmt.month(m), fmt.usd(s.values[i] ?? 0)]));
   return (
     <Panel title="Spend by sector over time" source={panel.query} kind="q" className="span-8">
@@ -33,7 +33,7 @@ export function SpendPanel({ panel, months }: { panel: PanelData<SpendRow>; mont
         <EChart option={option} ariaLabel={label} height={spendHeight(sectors.length, columns)} />
       </div>
       <p className="note">
-        All {sectors.length} sectors share one vertical scale, from $0 to {fmt.usdShort(max)} a month, so a taller line means more spend.
+        {`${fmt.count(sectors.length, 'sector')} on one vertical scale, from $0 to ${fmt.usdShort(max)} a month, so a taller line means more spend.`}
         Months with no invoices count as $0.
       </p>
       <NumbersTable caption="Spend per sector and invoice month" columns={['Sector', 'Month', 'Spend']} rows={rows} />

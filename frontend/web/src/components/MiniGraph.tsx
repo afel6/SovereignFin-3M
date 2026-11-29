@@ -42,7 +42,7 @@ export function MiniGraph({ ticker, vendors: all }: { ticker: string; vendors: M
   const cx = W / 2;
   const cy = H / 2;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" width="100%" role="img" aria-label={`${ticker} and ${count} vendors`}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" width="100%" role="img" aria-label={`${ticker} and ${count} ${all.length === 1 ? 'vendor' : 'vendors'}`}>
       {vendors.map((v, i) => {
         const a = (i / vendors.length) * Math.PI * 2 - Math.PI / 2;
         const x = cx + Math.cos(a) * RADIUS_X;

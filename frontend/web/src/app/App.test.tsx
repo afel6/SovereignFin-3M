@@ -67,6 +67,26 @@ describe('App modes', () => {
     expect(screen.queryByRole('button', { name: 'Ask' })).toBeNull();
   });
 
+  it.each([
+    ['recorded', () => renderRecorded()],
+    ['live', () => renderLive(OK)],
+  ])('in %s mode gives every form field on the tabs an id or a name', async (_, renderMode) => {
+    window.location.hash = '#flags';
+    await renderMode();
+    const unnamed = new Set<string>();
+    let seen = 0;
+    for (const name of ['Red flags', 'Data', 'Agent', 'Evidence']) {
+      await userEvent.click(await screen.findByRole('tab', { name }));
+      await waitFor(() => expect(document.querySelector('[role=tabpanel] *')).not.toBeNull());
+      for (const f of document.querySelectorAll('input, select, textarea')) {
+        seen += 1;
+        if (!f.id && !f.getAttribute('name')) unnamed.add(f.outerHTML.slice(0, 80));
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+    expect([...unnamed]).toEqual([]);
+  });
+
   it('live mode shows the question input on the Agent tab', async () => {
     window.location.hash = '#agent';
     await renderLive(OK);
@@ -80,6 +100,20 @@ describe('App navigation and theme', () => {
     await renderRecorded();
     await userEvent.click(await screen.findByRole('tab', { name: 'Data' }));
     expect(window.location.hash).toBe('#data');
+  });
+
+  it('scrolls the chosen tab into view in the strip, which runs past the edge on a phone', async () => {
+    const scrolled: { el: Element; opts: unknown }[] = [];
+    const scrollIntoView = vi.fn(function (this: Element, opts: unknown) { scrolled.push({ el: this, opts }); });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true });
+    try {
+      await renderRecorded();
+      await userEvent.click(await screen.findByRole('tab', { name: 'Evidence' }));
+      await waitFor(() => expect(scrolled.at(-1)?.el).toBe(screen.getByRole('tab', { name: 'Evidence' })));
+      expect(scrolled.at(-1)?.opts).toMatchObject({ block: 'nearest', inline: 'nearest' });
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
   });
 
   it('the theme button cycles system, light, dark, system', async () => {

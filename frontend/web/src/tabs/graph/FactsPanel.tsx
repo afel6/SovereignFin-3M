@@ -24,7 +24,7 @@ export default function FactsPanel({ kg, node }: FactsPanelProps) {
     <section className="kg-side" aria-label="Facts about this node">
       <h4 className="kg-name">{node.label}</h4>
       <span className="tag">{detail}</span>
-      <p className="note" role="status">{`${fmt.int(facts.length)} facts mention this node`}</p>
+      <p className="note" role="status">{`${fmt.count(facts.length, 'fact')} ${facts.length === 1 ? 'mentions' : 'mention'} this node`}</p>
       <button type="button" className="btn btn-primary" onClick={() => askAgent(questionFor(node))}>Ask the agent</button>
       {ticker !== undefined && (
         <p>

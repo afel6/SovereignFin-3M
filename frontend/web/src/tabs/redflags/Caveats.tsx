@@ -34,7 +34,8 @@ const WINDOW_WORDS: Record<string, string> = {
   train: 'the training window', validation: 'validation', test: 'the held-out test window',
 };
 
-function listing(parts: string[]): string {
+/** "a", "a and b", "a, b and c". */
+function joinAnd(parts: string[]): string {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
@@ -45,10 +46,10 @@ export function windowSentence(windows: WindowsPanel): string {
   const parts = windows.rows.map((r, i) => {
     const where = Object.hasOwn(WINDOW_WORDS, r.window) ? WINDOW_WORDS[r.window] : r.window;
     const share = r.window === 'train' && total > 0 ? ` (${fmt.pct(r.flagged / total, 0)})` : '';
-    return `${fmt.int(r.flagged)}${share}${i === 0 ? ' are in ' : ' in '}${where}`;
+    return `${fmt.int(r.flagged)}${share}${i === 0 ? ` ${r.flagged === 1 ? 'is' : 'are'} in ` : ' in '}${where}`;
   });
-  if (windows.outside) parts.push(`${fmt.int(outside)}${parts.length === 0 ? ' are' : ''} in no window`);
-  return `Of ${fmt.int(total)} flags, ${listing(parts)}.`;
+  if (windows.outside) parts.push(`${fmt.int(outside)}${parts.length === 0 ? ` ${outside === 1 ? 'is' : 'are'}` : ''} in no window`);
+  return `Of ${fmt.count(total, 'flag')}, ${joinAnd(parts)}.`;
 }
 
 function Mirror({ results }: { results: ResultsShape }) {

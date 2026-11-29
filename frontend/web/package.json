@@ -12,6 +12,7 @@
     "build": "node scripts/recorded.mjs && tsc --noEmit -p tsconfig.json && vite build && node scripts/postbuild.mjs",
     "check:rebuild": "node scripts/rebuild-check.mjs",
     "test": "vitest run",
+    "test:dist": "node scripts/need-dist.mjs && vitest run --mode dist scripts/build-output.test.mjs",
     "coverage": "vitest run --coverage"
   },
   "dependencies": {

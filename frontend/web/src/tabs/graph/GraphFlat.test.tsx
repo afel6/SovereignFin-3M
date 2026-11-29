@@ -31,9 +31,11 @@ vi.mock('graphology-layout-forceatlas2/worker', () => ({
   default: class { start() { made.settles++; } stop() { return undefined; } kill() { return undefined; } },
 }));
 
-import { buildGraph, defaultFocus, neighbourIds, RELATIONS } from '@/lib/graph';
-import { SNAPSHOT } from '@/lib/source';
-import { GraphFlat } from './GraphFlat';
+import { buildGraph, neighbourIds, RELATIONS } from '@/lib/graph';
+import { FOCUS, KG as kg, RICH_MODEL as rich, viewProps } from '@/test/graphFixture';
+import { flatColors, GraphFlat } from './GraphFlat';
+
+const FS: unknown = await import('node:fs' as string);
 
 type Report = (w: number, h: number) => void;
 const watchers = { report: null as Report | null, disconnects: 0 };
@@ -46,10 +48,8 @@ class FakeObserver {
   disconnect() { watchers.disconnects++; }
 }
 
-const kg = SNAPSHOT.kg;
-const model = buildGraph(kg, { focus: defaultFocus(kg), sector: null, relations: [], showAll: false }, null);
-const rich = buildGraph(kg, { focus: defaultFocus(kg), sector: null, relations: RELATIONS, showAll: false }, null);
-const props = { model, selected: null, showAll: false, sectors: [], height: 400, onSelect: vi.fn(), active: true };
+const model = buildGraph(kg, { focus: FOCUS, sector: null, relations: [], showAll: false }, null);
+const props = viewProps(model);
 
 beforeEach(() => {
   made.opts = []; made.graphs = []; made.resize = 0; made.kill = 0; made.throwOnCreate = false; made.handlers.clear();
@@ -232,5 +232,69 @@ describe('GraphFlat seeding limits', () => {
     act(() => watchers.report?.(300, 400));
     expect(made.graphs).toHaveLength(2);
     expect(ratio(made.graphs[1] as unknown as G)).not.toBeCloseTo(2, 5);
+  });
+});
+
+describe('GraphFlat label colours', () => {
+  // Vitest hands CSS imports over empty, so tokens.css is read from disk (the runner starts in frontend/web); the
+  // page's types have no Node, so fs is typed here.
+  type Fs = { readFileSync: (path: string, encoding: 'utf8') => string };
+  const tokensCss = (FS as Fs).readFileSync('src/styles/tokens.css', 'utf8');
+  type Reducer = (id: string, data: Record<string, unknown>) => Record<string, unknown>;
+  const AA = 4.5;
+  /** The token blocks of tokens.css: light, the system-dark one and the forced-dark one. */
+  const blocks = (): Record<string, string>[] => {
+    const found = [...tokensCss.matchAll(/\{([^{}]*--bg:[^{}]*)\}/g)].map((m) => m[1]);
+    return found.map((b) => Object.fromEntries([...b.matchAll(/--([\w-]+):(#[0-9A-Fa-f]{6})/g)].map((m) => [m[1], m[2]])));
+  };
+  const luminance = (hex: string): number => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string): number => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const setTokens = (tokens: Record<string, string>): void => {
+    for (const [name, value] of Object.entries(tokens)) document.documentElement.style.setProperty(`--${name}`, value);
+  };
+  afterEach(() => {
+    document.documentElement.removeAttribute('style');
+    document.documentElement.removeAttribute('data-theme');
+  });
+
+  it('reads labels, fact labels and the hover backdrop from tokens at AA contrast on the surface, in light and both dark sets', () => {
+    const sets = blocks();
+    expect(sets).toHaveLength(3);
+    expect(sets[0].surface).not.toBe(sets[2].surface);
+    for (const tokens of sets) {
+      const colors = flatColors((name) => tokens[name] ?? '');
+      expect(colors.label).toBe(tokens.ink);
+      expect(colors.backdrop).toBe(tokens.surface);
+      expect(contrast(colors.label, tokens.surface)).toBeGreaterThanOrEqual(AA);
+      expect(contrast(colors.edgeLabel, tokens.surface)).toBeGreaterThanOrEqual(AA);
+      expect(contrast(colors.label, colors.backdrop)).toBeGreaterThanOrEqual(AA);
+    }
+  });
+
+  it('hands Sigma the label colours of the theme shown, and the new ones once the theme toggles', async () => {
+    const [light, , dark] = blocks();
+    setTokens(light);
+    render(<GraphFlat {...props} model={rich} />);
+    act(() => watchers.report?.(300, 400));
+    const node = rich.nodes[0].id;
+    const nodeReducer = () => made.opts.at(-1)!.nodeReducer as Reducer;
+    const edgeReducer = () => made.opts.at(-1)!.edgeReducer as Reducer;
+    const edge = () => (made.graphs.at(-1) as unknown as { edges: () => string[] }).edges()[0];
+    expect(nodeReducer()(node, {})).toMatchObject({ labelColor: light.ink, backdropColor: light.surface });
+    expect(edgeReducer()(edge(), {}).labelColor).toBe(light['ink-2']);
+
+    setTokens(dark);
+    await act(async () => { document.documentElement.dataset.theme = 'dark'; });
+    act(() => watchers.report?.(300, 400));
+    expect(made.opts.length).toBeGreaterThan(1);
+    expect(nodeReducer()(node, {})).toMatchObject({ labelColor: dark.ink, backdropColor: dark.surface });
+    expect(edgeReducer()(edge(), {}).labelColor).toBe(dark['ink-2']);
   });
 });

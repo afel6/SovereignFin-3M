@@ -117,6 +117,33 @@ describe('Red flags tab with other red-flags data', () => {
     expect(vi.mocked(state.openCompany).mock.calls[0][0]).toBe(EXHIBIT_TICKER);
   });
 
+  const tag = () => document.querySelector('.exhibit .ex-head .tag')?.textContent ?? null;
+
+  it.each([
+    ['2023-10-02', 'Held-out test window'],
+    ['2023-06-30', 'Validation window'],
+    ['2023-03-31', 'Training window'],
+  ])('tags the case by the window its anchor was paid in (%s: %s)', async (paid, expected) => {
+    const rows = exhibit.rows.map((r) => (r.txn_id === exhibit.anchor_txn_id ? { ...r, paid_on: paid } : r));
+    renderWith({ exhibit: { ...exhibit, rows }, windows: windows(1800, 300, 412) });
+    await screen.findByRole('heading', { name: /approval limit/ });
+    expect(tag()).toBe(expected);
+  });
+
+  it('tags an unpaid anchor by its invoice date', async () => {
+    const rows = exhibit.rows.map((r) => (r.txn_id === exhibit.anchor_txn_id ? { ...r, paid_on: null, invoice_date: '2023-05-02' } : r));
+    renderWith({ exhibit: { ...exhibit, rows }, windows: windows(1800, 300, 412) });
+    await screen.findByRole('heading', { name: /approval limit/ });
+    expect(tag()).toBe('Validation window');
+  });
+
+  it('draws no window tag when the snapshot has no windows', async () => {
+    renderWith({ exhibit, windows: undefined });
+    await screen.findByRole('heading', { name: /approval limit/ });
+    expect(document.querySelector('.exhibit .ex-head .ex-tag')?.textContent).toBe('Exhibit A');
+    expect(tag()).toBeNull();
+  });
+
   it('shows the note when the exhibit is null', async () => {
     renderWith({ exhibit: null, exhibit_note: 'No split case in the test window.' });
     expect(await screen.findByText('No split case in the test window.')).toBeInTheDocument();
@@ -127,7 +154,7 @@ describe('Red flags tab with other red-flags data', () => {
     renderWith({ top_by_kind: { split_payment: splitFlags(25) } });
     const chips = await screen.findAllByRole('button', { name: /Split just under the approval limit/ });
     await userEvent.click(chips[0]);
-    expect(await screen.findByText('Showing 25 of 444 flagged invoices of this kind')).toBeInTheDocument();
+    expect(await screen.findByText('Showing 25 of 444 flagged invoices of this kind, highest score first')).toBeInTheDocument();
     const shown = new Set(screen.getAllByText(/^SPLIT-\d+$/).map((n) => n.textContent));
     expect(shown.size).toBe(25);
   });

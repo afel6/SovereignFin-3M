@@ -1,5 +1,5 @@
 // The 3D graph: three.js through 3d-force-graph, on a dark stage. Loaded only when the 3D view shows.
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
 import SpriteText from 'three-spritetext';
 import { Vector2, type Object3D } from 'three';
@@ -208,52 +208,56 @@ function dropOne(stage: Stage | null, taken: ReadonlySet<Drop>, d: Drop): Readon
   return new Set([...taken, d]);
 }
 
-export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active, positions, onReady }: ViewProps) {
-  const stage = useRef<HTMLDivElement>(null);
-  const graph = useRef<ForceGraph3DInstance | null>(null);
+type StageRefs = { made: MutableRefObject<Stage | null>; hidden: MutableRefObject<boolean>; nodes: MutableRefObject<Map<string, GNode>> };
+
+/** Makes the stage once, on mount, and tears it down on unmount; `onReady` is called once it is made. */
+function useStage(stage: RefObject<HTMLDivElement | null>, live: MutableRefObject<Live>, onReady: (() => void) | undefined): StageRefs {
   const made = useRef<Stage | null>(null);
-  const nodes = useRef(new Map<string, GNode>());
   const hidden = useRef(false);
-  const hovered = useRef<string | null>(null);
-  const painted = useRef<PaintArgs>({ model, sectors, selected, hovered: null });
-  const reduced = useReducedMotion();
-  const theme = useThemeVersion();
-  const dropped = useRef<ReadonlySet<Drop>>(new Set());
-  const onDrop = (d: Drop): void => { dropped.current = dropOne(made.current, dropped.current, d); };
-  const onHover = (id: string | null): void => {
-    hovered.current = id;
-    painted.current = { ...painted.current, hovered: id };
-    if (graph.current && stage.current) paint(graph.current, stage.current, painted.current);
-  };
+  const nodes = useRef(new Map<string, GNode>());
   const ready = useRef(onReady);
   ready.current = onReady;
-  const live = useRef<Live>({ onSelect, onHover, onDrop, reduced, active, height });
-  live.current = { onSelect, onHover, onDrop, reduced, active, height };
-
   useEffect(() => {
     const el = stage.current;
     if (!el) return;
     const stageNow = createStage(el, live, hidden);
     made.current = stageNow;
-    graph.current = stageNow.g;
     ready.current?.();
     const known = nodes.current;
     return () => {
       stageNow.destroy();
       made.current = null;
-      graph.current = null;
       known.clear();
     };
-  }, []);
+  }, [stage, live]);
+  return { made, hidden, nodes };
+}
 
-  useEffect(() => { graph.current?.height(height); }, [height]);
-  useEffect(() => { if (made.current) applyPause(made.current.g, made.current.fps, active && !hidden.current); }, [active]);
+export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active, positions, onReady }: ViewProps) {
+  const stage = useRef<HTMLDivElement>(null);
+  const hovered = useRef<string | null>(null);
+  const painted = useRef<PaintArgs>({ model, sectors, selected, hovered: null });
+  const dropped = useRef<ReadonlySet<Drop>>(new Set());
+  const reduced = useReducedMotion();
+  const theme = useThemeVersion();
+  const live = useRef<Live>({ onSelect, onHover: () => undefined, onDrop: () => undefined, reduced, active, height });
+  const { made, hidden, nodes } = useStage(stage, live, onReady);
+  const onDrop = (d: Drop): void => { dropped.current = dropOne(made.current, dropped.current, d); };
+  const onHover = (id: string | null): void => {
+    hovered.current = id;
+    painted.current = { ...painted.current, hovered: id };
+    if (made.current && stage.current) paint(made.current.g, stage.current, painted.current);
+  };
+  live.current = { onSelect, onHover, onDrop, reduced, active, height };
+
+  useEffect(() => { made.current?.g.height(height); }, [made, height]);
+  useEffect(() => { if (made.current) applyPause(made.current.g, made.current.fps, active && !hidden.current); }, [made, hidden, active]);
   useEffect(() => {
     if (made.current) made.current.bloom.enabled = !showAll && !dropped.current.has('bloom');
-  }, [showAll]);
+  }, [made, showAll]);
 
   useEffect(() => {
-    const g = graph.current;
+    const g = made.current?.g;
     const el = stage.current;
     if (!g || !el) return;
     const particlesOff = dropped.current.has('particles');
@@ -261,7 +265,7 @@ export default function Graph3D({ model, selected, showAll, sectors, height, onS
     painted.current = { model, sectors, selected, hovered: hovered.current };
     paint(g, el, painted.current);
     if (positions) positions.current = nodes.current;
-  }, [model, selected, showAll, sectors, reduced, theme, positions]);
+  }, [made, nodes, model, selected, showAll, sectors, reduced, theme, positions]);
 
   return <div ref={stage} className="kg-stage" role="img" aria-label="Knowledge graph, drawn in 3D" style={{ width: '100%', height }} />;
 }

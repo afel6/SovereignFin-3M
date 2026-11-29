@@ -107,7 +107,7 @@ function Elapsed({ startedAt }: { startedAt: number }) {
 
 /** The words under a streamed step: "running" while it runs, then its status and real ms, as the trace shows them.
  * A step still running when the run ended (an error, or a newer question) is "not finished". */
-export function streamLabel(s: StreamStep, ended = false): string {
+function streamLabel(s: StreamStep, ended = false): string {
   if (s.status === 'running') return ended ? 'not finished' : 'running';
   const ms = s.ms === undefined ? '' : `${s.ms} ms`;
   if (s.status === 'ok') return ms;

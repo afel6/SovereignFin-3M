@@ -58,12 +58,13 @@ describe('buildRecorded on the repository', () => {
     expect(new Set(built.answers.map((a) => a.id)).size).toBe(built.answers.length);
   });
 
-  it('sample answers carry citation texts and only the trace is not recorded', () => {
+  it('sample answers carry citation texts and the trace they were recorded with', () => {
     for (const a of byGroup('sample')) {
       expect(a.id.startsWith('sample:')).toBe(true);
       expect(a.citations.length).toBeGreaterThan(0);
       for (const c of a.citations) expect(c.text.length).toBeGreaterThan(0);
-      expect(a.not_recorded).toEqual(['trace']);
+      expect(a.trace.length).toBeGreaterThan(0);
+      expect(a.not_recorded).toEqual([]);
     }
   });
 
@@ -149,7 +150,7 @@ describe('main on damaged inputs', () => {
     expect(lines[0]).toMatch(/^recorded: cannot write src\/data\/recorded\.json \(\w+\)\n$/);
   });
 
-  it('carries the trace of a sample reply as recorded, and then lists no part as not recorded', () => {
+  it('carries the trace of a sample reply as recorded, and lists the trace as not recorded for a reply without one', () => {
     const dir = copyInputs();
     const trace = [{ step: 'plan', ms: 900, status: 'ok' }, { step: 'rag', ms: 0, status: 'skipped' }];
     const file = sampleOf(dir);
@@ -158,8 +159,11 @@ describe('main on damaged inputs', () => {
     const answer = buildRecorded(dir).answers.find((x) => x.id === 'sample:tenk-apple-net-sales');
     expect(answer.trace).toEqual(trace);
     expect(answer.not_recorded).toEqual([]);
-    const other = buildRecorded(dir).answers.find((x) => x.group === 'sample' && x.id !== answer.id);
-    expect(other).not.toHaveProperty('trace');
+    const { trace: _, ...untraced } = JSON.parse(sample.body);
+    fs.writeFileSync(file, JSON.stringify({ ...sample, body: JSON.stringify(untraced) }));
+    const plain = buildRecorded(dir).answers.find((x) => x.id === 'sample:tenk-apple-net-sales');
+    expect(plain).not.toHaveProperty('trace');
+    expect(plain.not_recorded).toEqual(['trace']);
   });
 
   it('says a sample is not valid JSON', () => {

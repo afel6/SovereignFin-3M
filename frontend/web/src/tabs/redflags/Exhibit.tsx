@@ -4,7 +4,7 @@ import { Mark } from '@/components/Mark';
 import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/format';
 import { DUR_MS, dur, durS, EASE, staggerMs, useEntrance } from '@/lib/motion';
-import type { Exhibit as ExhibitData, ExhibitRow, HeatmapRow } from '@/lib/types';
+import type { Exhibit as ExhibitData, ExhibitRow, HeatmapRow, WindowRow } from '@/lib/types';
 
 const W = 440;
 const H = 190;
@@ -35,7 +35,27 @@ export interface ExhibitProps {
   exhibit: ExhibitData | null | undefined;
   note: string | undefined;
   heatmap: HeatmapRow[];
+  /** The model's windows; the case is tagged with the one its anchor's event date falls in. */
+  windows: readonly WindowRow[] | undefined;
   openCompany: (ticker: string, opener?: HTMLElement | null) => void;
+}
+
+const WINDOW_TAG: Record<string, string> = {
+  train: 'Training window', validation: 'Validation window', test: 'Held-out test window',
+};
+
+/** True when `date` lies in the window; a null bound is open, and a bound is compared at its own precision (a month
+ * bound takes the whole month). */
+function inWindow(date: string, w: WindowRow): boolean {
+  return (w.start === null || date.slice(0, w.start.length) >= w.start) && (w.end === null || date.slice(0, w.end.length) <= w.end);
+}
+
+/** The tag of the window the anchor's event date (payment date, else invoice date) falls in; null when unknown. */
+export function windowTag(exhibit: ExhibitData, windows: readonly WindowRow[] | undefined): string | null {
+  const anchor = exhibit.rows.find((r) => r.txn_id === exhibit.anchor_txn_id);
+  if (!anchor || !windows) return null;
+  const at = windows.find((w) => inWindow(anchor.paid_on ?? anchor.invoice_date, w));
+  return at && Object.hasOwn(WINDOW_TAG, at.window) ? WINDOW_TAG[at.window] : null;
 }
 
 /** The ticker with the most flagged invoices over all heatmap months (ties by ticker). */
@@ -130,7 +150,7 @@ function Chart({ rows, threshold }: { rows: ExhibitRow[]; threshold: number | nu
   const bars = rows.map((r, i) => ({ r, i, x: i * bw + bw * BAR_INSET, w: bw * BAR_WIDTH }));
   const flagged = bars.filter((b) => b.r.flagged);
   const limit = threshold === null ? '' : ` and sit just under the ${fmt.usd(threshold)} approval limit`;
-  const label = `${rows.length} invoices from one vendor; ${flagged.length} are flagged${limit}.`;
+  const label = `${fmt.count(rows.length, 'invoice')} from one vendor; ${flagged.length} ${flagged.length === 1 ? 'is' : 'are'} flagged${limit}.`;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" width="100%" aria-label={label}>
       {bars.map((b) => <Bar key={b.r.txn_id} b={b} y={y} still={still} />)}
@@ -140,7 +160,7 @@ function Chart({ rows, threshold }: { rows: ExhibitRow[]; threshold: number | nu
   );
 }
 
-function Case({ exhibit, openCompany }: { exhibit: ExhibitData; openCompany: ExhibitProps['openCompany'] }) {
+function Case({ exhibit, windows, openCompany }: Pick<ExhibitProps, 'windows' | 'openCompany'> & { exhibit: ExhibitData }) {
   const rows = sortRows(exhibit.rows);
   const flagged = rows.filter((r) => r.flagged);
   const n = flagged.length;
@@ -148,13 +168,15 @@ function Case({ exhibit, openCompany }: { exhibit: ExhibitData; openCompany: Exh
   const days = n === 0 ? 0 : Math.round((Math.max(...dates) - Math.min(...dates)) / MS_PER_DAY) + 1;
   const total = flagged.reduce((a, r) => a + r.amount, 0);
   const paid = flagged.flatMap((r) => (r.paid_on === null ? [] : [r.paid_on])).sort();
+  const inDays = `in ${fmt.count(days, 'day')}`;
   const title = exhibit.threshold === null
-    ? `${n} flagged invoices in ${days} days from one vendor`
-    : `${n} invoices in ${days} days, each just under the $${fmt.int(exhibit.threshold)} approval limit`;
+    ? `${fmt.count(n, 'flagged invoice')} ${inDays} from one vendor`
+    : `${fmt.count(n, 'invoice')} ${inDays}, ${n === 1 ? 'just' : 'each just'} under the $${fmt.int(exhibit.threshold)} approval limit`;
+  const tag = windowTag(exhibit, windows);
   const span = paid.length === 0 ? '' : `, ${fmt.date(paid[0])} to ${fmt.date(paid[paid.length - 1])}`;
   return (
     <article className="exhibit" aria-labelledby="ex-title">
-      <div className="ex-head"><span className="ex-tag">Exhibit A</span><span className="tag">Held-out test window</span></div>
+      <div className="ex-head"><span className="ex-tag">Exhibit A</span>{tag !== null && <span className="tag">{tag}</span>}</div>
       <h2 id="ex-title">{title}</h2>
       <p className="ex-who">
         <Button variant="link" onClick={(e) => openCompany(exhibit.company.ticker, e.currentTarget)}>{exhibit.company.name}</Button>
@@ -167,8 +189,8 @@ function Case({ exhibit, openCompany }: { exhibit: ExhibitData; openCompany: Exh
   );
 }
 
-export function Exhibit({ exhibit, note, heatmap, openCompany }: ExhibitProps) {
-  if (exhibit) return <Case exhibit={exhibit} openCompany={openCompany} />;
+export function Exhibit({ exhibit, note, heatmap, windows, openCompany }: ExhibitProps) {
+  if (exhibit) return <Case exhibit={exhibit} windows={windows} openCompany={openCompany} />;
   const top = topTicker(heatmap);
   return (
     <article className="exhibit" aria-labelledby="ex-title">

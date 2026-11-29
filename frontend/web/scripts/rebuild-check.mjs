@@ -40,17 +40,14 @@ export function main() {
     const fromEmpty = build();
     const onTop = build();
     if (fromEmpty !== onTop) {
-      process.stderr.write(`rebuild-check: a rebuild on top of the page differs from a build into an empty dist (${fromEmpty.slice(0, 8)} then ${onTop.slice(0, 8)})
-`);
+      process.stderr.write(`rebuild-check: a rebuild on top of the page differs from a build into an empty dist (${fromEmpty.slice(0, 8)} then ${onTop.slice(0, 8)})\n`);
       return 1;
     }
-    process.stdout.write(`rebuild-check: from-empty build and rebuild agree, sha256 ${fromEmpty}
-`);
+    process.stdout.write(`rebuild-check: from-empty build and rebuild agree, sha256 ${fromEmpty}\n`);
     return 0;
   } catch (err) {
     const message = err instanceof CheckError ? err.message : `rebuild-check: failed (${codeOf(err)})`;
-    process.stderr.write(`${message}
-`);
+    process.stderr.write(`${message}\n`);
     return 1;
   }
 }

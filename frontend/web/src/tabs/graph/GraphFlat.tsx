@@ -1,5 +1,5 @@
 // The flat graph: Sigma on the page theme, positions from layout2d, then a short ForceAtlas2 settle in a worker.
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import Graph from 'graphology';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
 import FA2Layout from 'graphology-layout-forceatlas2/worker';
@@ -7,7 +7,7 @@ import Sigma from 'sigma';
 import type { EdgeDisplayData, NodeDisplayData } from 'sigma/types';
 import { layout2d, neighbourIds, type GraphModel } from '@/lib/graph';
 import { dur, useReducedMotion } from '@/lib/motion';
-import { readToken, useThemeVersion } from '@/lib/tokens';
+import { readToken, useThemeVersion, type TokenName } from '@/lib/tokens';
 import GraphCanvas from './GraphCanvas';
 import { colorReader, litNode, type ViewProps } from './shared';
 
@@ -79,11 +79,20 @@ function settle(g: Graph): () => void {
   }
 }
 
+/** The flat view's colours from the theme tokens. It draws on --surface (its own background and the panel's): labels in
+ * --ink, fact labels in --ink-2, and a hovered label's backdrop in --surface, all at AA contrast in both themes. */
+export interface FlatColors { accent: string; dim: string; label: string; edgeLabel: string; backdrop: string }
+
+export function flatColors(token: (name: TokenName) => string): FlatColors {
+  return { accent: token('accent'), dim: token('rule'), label: token('ink'), edgeLabel: token('ink-2'), backdrop: token('surface') };
+}
+
 type Live = {
-  labels: Set<string>; selected: string | null; accent: string; dim: string;
+  labels: Set<string>; selected: string | null;
   hovered: string | null;
   /** The lit node and its neighbours; null when nothing is selected or hovered (nothing dims). */
   near: Set<string> | null;
+  colors: FlatColors;
 };
 
 /** How Sigma draws a node: labels only where allowed and lit; the selected node in the accent; dimmed when not lit. */
@@ -92,7 +101,9 @@ export function flatNode(id: string, data: Partial<NodeDisplayData>, live: Live)
   return {
     ...data,
     label: !off && live.labels.has(id) ? data.label : null,
-    color: id === live.selected ? live.accent : off ? live.dim : data.color,
+    labelColor: live.colors.label,
+    backdropColor: live.colors.backdrop,
+    color: id === live.selected ? live.colors.accent : off ? live.colors.dim : data.color,
     highlighted: id === live.selected,
     zIndex: off ? 0 : 1,
   };
@@ -101,7 +112,8 @@ export function flatNode(id: string, data: Partial<NodeDisplayData>, live: Live)
 /** A fact stays lit when it touches the lit node; the rest dim with the nodes they join. */
 export function flatEdge(ends: readonly [string, string], data: Partial<EdgeDisplayData>, live: Live): Partial<EdgeDisplayData> {
   const lit = live.near === null || ends.includes(litNode(live.hovered, live.selected) ?? '');
-  return lit ? data : { ...data, color: live.dim, zIndex: 0 };
+  const labelled = { ...data, labelColor: live.colors.edgeLabel };
+  return lit ? labelled : { ...labelled, color: live.colors.dim, zIndex: 0 };
 }
 
 function nearOf(model: GraphModel, live: Pick<Live, 'hovered' | 'selected'>): Set<string> | null {
@@ -148,34 +160,40 @@ function createSigma(el: HTMLElement, p: ViewProps, { live, pick, reduced, fromT
   return { sigma: s, stopSettle: reduced || seed !== null ? () => undefined : settle(g) };
 }
 
-export function GraphFlat(props: ViewProps) {
-  const { model, selected, onSelect } = props;
-  const host = useRef<HTMLDivElement>(null);
-  const sigma = useRef<Sigma | null>(null);
-  const live = useRef<Live>({ labels: new Set<string>(), selected: null, accent: '', dim: '', hovered: null, near: null });
-  const pick = useRef(onSelect);
-  const reduced = useReducedMotion();
-  const theme = useThemeVersion();
-  const [failed, setFailed] = useState(false);
-  const key = useMemo(() => structureKey(model), [model]);
-  const latest = useRef(props);
-  const firstBuild = useRef(true);
+const NO_LIVE: Live = {
+  labels: new Set<string>(), selected: null, hovered: null, near: null,
+  colors: { accent: '', dim: '', label: '', edgeLabel: '', backdrop: '' },
+};
 
+type Refs = { live: MutableRefObject<Live>; pick: MutableRefObject<(id: string) => void>; latest: MutableRefObject<ViewProps> };
+
+/** Keeps what the reducers read in step with the props and the theme tokens on every render, then redraws. */
+function useLive(props: ViewProps, sigma: MutableRefObject<Sigma | null>): Refs {
+  const live = useRef<Live>(NO_LIVE);
+  const pick = useRef(props.onSelect);
+  const latest = useRef(props);
   useEffect(() => {
-    pick.current = onSelect;
+    pick.current = props.onSelect;
     latest.current = props;
-    const hovered = live.current.hovered;
+    const { hovered } = live.current;
     live.current = {
-      labels: new Set(model.nodes.filter((n) => n.labelOn).map((n) => n.id)),
-      selected,
-      accent: readToken('accent'),
-      dim: readToken('rule'),
+      labels: new Set(props.model.nodes.filter((n) => n.labelOn).map((n) => n.id)),
+      selected: props.selected,
       hovered,
-      near: nearOf(model, { hovered, selected }),
+      near: nearOf(props.model, { hovered, selected: props.selected }),
+      colors: flatColors((name) => readToken(name)),
     };
     sigma.current?.refresh();
   });
+  return { live, pick, latest };
+}
 
+/** Builds Sigma in `host` once it has a size, again when the graph's structure, the theme or reduced motion change;
+ * returns true when Sigma could not be built (the canvas view stands in). */
+function useSigma(host: RefObject<HTMLDivElement | null>, sigma: MutableRefObject<Sigma | null>, refs: Refs, key: string, theme: number): boolean {
+  const reduced = useReducedMotion();
+  const [failed, setFailed] = useState(false);
+  const firstBuild = useRef(true);
   useEffect(() => {
     const el = host.current;
     if (!el) return;
@@ -184,13 +202,13 @@ export function GraphFlat(props: ViewProps) {
       try {
         const fromThreeD = firstBuild.current;
         firstBuild.current = false;
-        Object.assign(run, createSigma(el, latest.current, { live, pick, reduced, fromThreeD }));
+        Object.assign(run, createSigma(el, refs.latest.current, { live: refs.live, pick: refs.pick, reduced, fromThreeD }));
         sigma.current = run.sigma;
       } catch {
         setFailed(true);
       }
       // Drawn either way: the canvas view stands in when Sigma cannot draw.
-      latest.current.onReady?.();
+      refs.latest.current.onReady?.();
     };
     // Sigma refuses a container with no size, so it starts on the first size that has one.
     const watcher = new ResizeObserver((entries) => {
@@ -201,8 +219,20 @@ export function GraphFlat(props: ViewProps) {
     });
     watcher.observe(el);
     return () => { watcher.disconnect(); run.stopSettle(); run.sigma?.kill(); sigma.current = null; };
+    // Props reach Sigma through the refs, so only these rebuild it.
   }, [key, theme, reduced]);
+  return failed;
+}
 
+export function GraphFlat(props: ViewProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const sigma = useRef<Sigma | null>(null);
+  const refs = useLive(props, sigma);
+  const theme = useThemeVersion();
+  const key = useMemo(() => structureKey(props.model), [props.model]);
+  const failed = useSigma(host, sigma, refs, key, theme);
   if (failed) return <GraphCanvas {...props} />;
-  return <div ref={host} role="img" aria-label="Knowledge graph, flat view" style={{ width: '100%', height: props.height }} />;
+  return (
+    <div ref={host} role="img" aria-label="Knowledge graph, flat view" style={{ width: '100%', height: props.height, background: 'var(--surface)' }} />
+  );
 }

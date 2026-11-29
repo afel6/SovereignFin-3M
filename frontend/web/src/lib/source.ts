@@ -1,6 +1,7 @@
 // Where the page gets its data: the local server when it answers /health, else the inlined snapshot.
 import snapshotText from '@/data/snapshot.json?raw';
 import recordedText from '@/data/recorded.json?raw';
+import { asAskResponse } from '@/lib/askShape';
 import { fetchJson, MSG } from '@/lib/http';
 import type { AskResponse, CompanyShape, HealthReply, Recorded, ShapeName, Shapes, Snapshot } from '@/lib/types';
 
@@ -91,7 +92,9 @@ export function askInit(question: string, threadId: string): RequestInit {
 
 export async function ask(question: string, threadId: string, signal?: AbortSignal): Promise<AskResult> {
   const res = await fetchJson('/ask', askInit(question, threadId), ASK_TIMEOUT_MS, signal);
-  return res.ok ? { ok: true, reply: res.data as AskResponse } : { ok: false, error: res.error };
+  if (!res.ok) return { ok: false, error: res.error };
+  const reply = asAskResponse(res.data);
+  return reply === null ? { ok: false, error: MSG.unreadable } : { ok: true, reply };
 }
 
 export function questionProblem(question: string): string | null {

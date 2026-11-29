@@ -29,7 +29,9 @@ vi.mock('@/tabs/graph/GraphFlat', async () => {
 
 import { NOTE, factsOf } from '@/lib/graph';
 import { SNAPSHOT } from '@/lib/source';
+import { fmt } from '@/lib/format';
 import Graph from '@/tabs/Graph';
+import FactsPanel from '@/tabs/graph/FactsPanel';
 import { holdMotionClock } from '@/test/motionClock';
 import { renderInApp } from '@/test/renderInApp';
 import { reduceMotion } from '@/test/reducedMotion';
@@ -146,6 +148,23 @@ describe('Graph tab search and facts', () => {
     const panel = await screen.findByRole('region', { name: /facts/i });
     await waitFor(() => expect(within(panel).getAllByRole('listitem')).toHaveLength(facts.length));
     expect(within(panel).getAllByText(facts[0]!.source_ref, { exact: false }).length).toBeGreaterThan(0);
+  });
+
+  it('words the fact count of a node with one fact in the singular, and of a node with more in the plural', () => {
+    const one = kg.nodes.find((n) => factsOf(kg, n.id).length === 1)!;
+    const view = renderInApp(<FactsPanel kg={kg} node={one} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/^1 fact mentions this node$/);
+    view.unmount();
+    renderInApp(<FactsPanel kg={kg} node={apple} />);
+    expect(screen.getByRole('status')).toHaveTextContent(`${fmt.int(factsOf(kg, apple.id).length)} facts mention this node`);
+  });
+
+  it('gives every form field of the toolbar an id or a name', async () => {
+    setup(1280);
+    await screen.findByRole('combobox', { name: /Company/ });
+    const fields = [...document.querySelectorAll('input, select, textarea')];
+    expect(fields.length).toBeGreaterThan(0);
+    for (const f of fields) expect(f.id || f.getAttribute('name'), f.outerHTML.slice(0, 60)).toBeTruthy();
   });
 
   it('hands the question about late vendors to the agent', async () => {

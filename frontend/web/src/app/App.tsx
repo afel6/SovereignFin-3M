@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { motion } from 'motion/react';
 import { Toaster } from 'sonner';
@@ -85,13 +85,24 @@ function useCurrentTab(): [Current, (id: TabId) => void] {
 
 interface HeaderProps { probe: Probe | null; tab: TabId; theme: Theme; saved: boolean; onTheme: () => void }
 
+/** Scrolls the strip so the chosen tab is in view: on a phone the five tabs run past the strip's edge. */
+function useActiveTabInView(tab: TabId, reduced: boolean): RefObject<HTMLDivElement | null> {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const active = list.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]');
+    active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  }, [tab, reduced]);
+  return list;
+}
+
 function Header({ probe, tab, theme, saved, onTheme }: HeaderProps) {
   const reduced = useReducedMotion();
+  const list = useActiveTabInView(tab, reduced);
   return (
     <header>
       <div className="brand">Sovereign<span>Fin</span></div>
       {probe ? (
-        <Tabs.List aria-label="Sections">
+        <Tabs.List aria-label="Sections" ref={list}>
           {TABS.map((t) => (
             <Tabs.Trigger key={t.id} value={t.id} className="relative cursor-pointer border-0 bg-transparent">
               {t.label}

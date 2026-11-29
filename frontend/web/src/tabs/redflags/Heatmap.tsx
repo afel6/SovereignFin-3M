@@ -151,7 +151,7 @@ export function Heatmap({ rows, query, basis, months, windows, names, openCompan
         </div>
         {companies.length > TOP_COMPANIES && (
           <Button aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? 'Show the top 20' : `Show all ${companies.length} companies`}
+            {all ? 'Show the top 20' : `Show all ${fmt.count(companies.length, 'company', 'companies')}`}
           </Button>
         )}
       </div>

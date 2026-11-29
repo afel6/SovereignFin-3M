@@ -44,7 +44,7 @@ export function interpret(res: Response, data: unknown): FetchResult {
     const retry = headers.get('Retry-After');
     const suffix =
       status === HTTP_UNAVAILABLE && retry !== null && DIGITS_ONLY.test(retry)
-        ? ` (try again in ${retry} seconds)`
+        ? ` (try again in ${retry} ${Number(retry) === 1 ? 'second' : 'seconds'})`
         : '';
     return { ok: false, error: detail + suffix };
   }
