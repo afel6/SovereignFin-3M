@@ -75,13 +75,17 @@ export async function getCompany(ticker: string, mode: Mode, signal?: AbortSigna
     : { data: null, origin: 'recorded', error: res.error };
 }
 
-export async function ask(question: string, threadId: string, signal?: AbortSignal): Promise<AskResult> {
-  const init: RequestInit = {
+/** The request of /ask (and of /ask/stream, which takes the same body). */
+export function askInit(question: string, threadId: string): RequestInit {
+  return {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question, mode: 'cloud', thread_id: threadId }),
   };
-  const res = await fetchJson('/ask', init, ASK_TIMEOUT_MS, signal);
+}
+
+export async function ask(question: string, threadId: string, signal?: AbortSignal): Promise<AskResult> {
+  const res = await fetchJson('/ask', askInit(question, threadId), ASK_TIMEOUT_MS, signal);
   return res.ok ? { ok: true, reply: res.data as AskResponse } : { ok: false, error: res.error };
 }
 

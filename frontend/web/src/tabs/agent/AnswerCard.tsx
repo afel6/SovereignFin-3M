@@ -80,18 +80,20 @@ export interface AnswerCardProps {
   view: AnswerView;
   /** The reply just arrived: fade the answer in, then the citations, and draw the trace. */
   animateIn?: boolean;
+  /** Draw the trace left to right as it arrives (default: with animateIn); off when its steps were already shown live. */
+  drawTrace?: boolean;
   titleRef?: Ref<HTMLHeadingElement>;
 }
 
 /** The card for one answer: question, outcome, route, trace, answer text, citations, chart, warnings, latency. */
-export function AnswerCard({ view, animateIn = false, titleRef }: AnswerCardProps) {
+export function AnswerCard({ view, animateIn = false, drawTrace = animateIn, titleRef }: AnswerCardProps) {
   const reduced = useReducedMotion();
   const fade = animateIn && !reduced;
   const { recorded } = view;
   return (
     <div>
       <h4 className="ag-title" tabIndex={-1} ref={titleRef}>{view.question}</h4>
-      <Trace trace={view.trace} reveal={fade} />
+      <Trace trace={view.trace} reveal={drawTrace && !reduced} />
       <motion.div
         initial={fade ? { opacity: 0 } : false}
         animate={{ opacity: 1 }}

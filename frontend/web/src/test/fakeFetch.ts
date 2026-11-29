@@ -1,5 +1,6 @@
 // A fake fetch whose replies the test controls step by step: the headers arrive (fetch resolves) when the test
-// calls respond(), and the body arrives (json() resolves) only when it calls body() or bodyText().
+// calls respond(), and the body arrives (json() resolves) only when it calls body() or bodyText(); respondStream()
+// gives a body the test writes chunk by chunk, read through body.getReader().
 import { vi } from 'vitest';
 
 export interface FakeReply {
@@ -11,11 +12,27 @@ export interface FakeReply {
   bodyError(error: Error): void;
 }
 
+/** A response body the test sends chunk by chunk, as a server writes an event stream. */
+export interface FakeStream {
+  /** Sends this text as one chunk of UTF-8 bytes. */
+  send(text: string): void;
+  /** Sends these bytes as one chunk (to split a character across chunks). */
+  sendBytes(bytes: Uint8Array): void;
+  /** Ends the body (the server closed the stream). */
+  close(): void;
+  /** Makes the next read reject (the connection dropped). */
+  drop(error?: Error): void;
+  /** True once the reader cancelled the body. */
+  readonly cancelled: boolean;
+}
+
 export interface FakeCall {
   url: string;
   init: RequestInit | undefined;
   /** Resolves fetch with a Response-like object of this status; returns the body controls. */
   respond(status: number, headers?: Record<string, string>): FakeReply;
+  /** Resolves fetch with a Response-like object whose body is a stream the test writes. */
+  respondStream(status: number, headers?: Record<string, string>): FakeStream;
   /** Rejects fetch (a network error). */
   fail(error?: Error): void;
   /** True once the caller aborted this request through init.signal. */
@@ -35,17 +52,44 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const abortError = (): DOMException => new DOMException('The operation was aborted.', 'AbortError');
+const lowerKeys = (headers: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+
+function streamBody(onAbort: (stop: () => void) => void): { body: ReadableStream<Uint8Array>; controls: FakeStream } {
+  let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) { ctrl = c; },
+    cancel() { cancelled = true; },
+  });
+  const safely = (act: () => void): void => {
+    try { act(); } catch { /* the reader already cancelled or the stream already ended */ }
+  };
+  onAbort(() => safely(() => ctrl.error(abortError())));
+  const controls: FakeStream = {
+    send: (text) => safely(() => ctrl.enqueue(new TextEncoder().encode(text))),
+    sendBytes: (bytes) => safely(() => ctrl.enqueue(bytes)),
+    close: () => safely(() => ctrl.close()),
+    drop: (error = new TypeError('network error')) => safely(() => ctrl.error(error)),
+    get cancelled() { return cancelled; },
+  };
+  return { body, controls };
+}
+
 function makeCall(url: string, init: RequestInit | undefined) {
   const head = deferred<unknown>();
   const text = deferred<string>();
   // A body nobody reads may still be rejected by an abort: mark it handled so the run reports no stray rejection.
   text.promise.catch(() => undefined);
   let aborted = false;
+  const onAbort: Array<() => void> = [];
   init?.signal?.addEventListener('abort', () => {
     aborted = true;
-    const err = new DOMException('The operation was aborted.', 'AbortError');
+    const err = abortError();
     head.reject(err);
     text.reject(err);
+    onAbort.forEach((stop) => stop());
   });
   const reply: FakeReply = {
     body: (value) => text.resolve(JSON.stringify(value)),
@@ -56,8 +100,21 @@ function makeCall(url: string, init: RequestInit | undefined) {
     url,
     init,
     get aborted() { return aborted; },
+    respondStream(status, headers = {}) {
+      const lower = lowerKeys(headers);
+      const { body, controls } = streamBody((stop) => onAbort.push(stop));
+      head.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: { get: (name: string) => lower[name.toLowerCase()] ?? null },
+        body,
+        text: () => text.promise,
+        json: () => text.promise.then((t) => JSON.parse(t) as unknown),
+      });
+      return controls;
+    },
     respond(status, headers = {}) {
-      const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+      const lower = lowerKeys(headers);
       head.resolve({
         ok: status >= 200 && status < 300,
         status,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { useReducedMotion } from '@/lib/motion';
+import { durS, EASE, useReducedMotion } from '@/lib/motion';
+import type { StreamStep } from '@/lib/stream';
 import type { TraceStep, TraceStepName } from '@/lib/types';
 
 const REVEAL_MS = 600;
@@ -90,15 +91,80 @@ function pulseTimes(i: number): number[] {
   return [0, Math.max(0.001, c - PULSE_SPREAD), c, Math.min(0.999, c + PULSE_SPREAD), 1];
 }
 
-/** Eight hollow step slots with one soft accent pulse along the rail (still under reduced motion); no step is marked running. */
-export function WaitingRail({ startedAt }: { startedAt: number }) {
-  const reduced = useReducedMotion();
+/** Seconds since `startedAt` with one decimal, ticking every 100 ms. */
+function useElapsed(startedAt: number): string {
   const [now, setNow] = useState(() => performance.now());
   useEffect(() => {
     const id = setInterval(() => setNow(performance.now()), TICK_MS);
     return () => clearInterval(id);
   }, []);
-  const seconds = Math.max(0, (now - startedAt) / MS_PER_S).toFixed(1);
+  return Math.max(0, (now - startedAt) / MS_PER_S).toFixed(1);
+}
+
+function Elapsed({ startedAt }: { startedAt: number }) {
+  return <p className="note num">Waiting for the agent: {useElapsed(startedAt)} s</p>;
+}
+
+/** The words under a streamed step: "running" while it runs, then its status and real ms, as the trace shows them. */
+export function streamLabel(s: StreamStep): string {
+  if (s.status === 'running') return 'running';
+  const ms = s.ms === undefined ? '' : `${s.ms} ms`;
+  if (s.status === 'ok') return ms;
+  return ms === '' ? s.status : `${s.status}, ${ms}`;
+}
+
+function StreamItem({ s, reduced }: { s: StreamStep; reduced: boolean }) {
+  const runningNow = s.status === 'running';
+  const hollow = runningNow || s.status === 'skipped';
+  return (
+    <li
+      data-step={s.step}
+      data-status={s.status}
+      style={{
+        position: 'relative', flexGrow: Math.max(s.ms ?? 0, MIN_WEIGHT_MS), flexBasis: 0, minWidth: `${MIN_STEP_REM}rem`,
+        borderTopColor: hollow ? 'var(--ink-3)' : 'var(--rule)', borderTopStyle: hollow ? 'dashed' : 'solid',
+      }}
+    >
+      {runningNow && !reduced && (
+        <motion.span
+          aria-hidden="true" style={{ ...LINE, background: 'var(--accent)' }}
+          animate={{ opacity: [PULSE_REST, PULSE_PEAK, PULSE_REST] }}
+          transition={{ duration: PULSE_S, repeat: Infinity, ease: 'linear' }}
+        />
+      )}
+      {!hollow && (
+        <motion.span
+          aria-hidden="true"
+          style={{ ...LINE, background: s.status === 'failed' ? 'var(--risk)' : 'var(--accent)', transformOrigin: 'left' }}
+          initial={reduced ? false : { scaleX: 0 }} animate={{ scaleX: 1 }}
+          transition={{ duration: durS('fast', reduced), ease: EASE.out }}
+        />
+      )}
+      <span>{s.step}</span>
+      <br />
+      <span className="num">{streamLabel(s)}</span>
+    </li>
+  );
+}
+
+/** Live stream: only the steps the server has sent, in the order they first arrived, each lit as its event lands. */
+export function StreamRail({ steps, startedAt }: { steps: StreamStep[]; startedAt: number | null }) {
+  const reduced = useReducedMotion();
+  return (
+    <div>
+      <ol className="ag-steps" aria-label="Steps the agent has taken so far">
+        {steps.map((s) => <StreamItem key={s.step} s={s} reduced={reduced} />)}
+      </ol>
+      {startedAt !== null && <Elapsed startedAt={startedAt} />}
+    </div>
+  );
+}
+
+/** Eight hollow step slots with one soft accent pulse along the rail (still under reduced motion); no step is marked
+ * running, because POST /ask replies whole. */
+export function WaitingRail({ startedAt }: { startedAt: number }) {
+  const reduced = useReducedMotion();
+  const seconds = useElapsed(startedAt);
   return (
     <div>
       <ol className="ag-steps" aria-label="Steps the agent will take, waiting for its reply">

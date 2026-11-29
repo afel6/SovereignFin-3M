@@ -45,15 +45,27 @@ const reply: AskResponse = {
 };
 
 describe('plain text only', () => {
-  it('live agent reply shows every server string literally', async () => {
+  it('live agent reply shows every server string literally, streamed steps included', async () => {
     const fake = installFakeFetch();
     const { default: Agent } = await import('@/tabs/Agent');
     const { container } = renderInApp(<Agent />, { mode: 'live' });
     await userEvent.type(screen.getByRole('textbox', { name: 'Your question' }), 'q?');
     await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
     const call = await fake.call(0);
-    expect(call.url).toContain('/ask');
-    call.respond(200).body(reply);
+    expect(call.url).toBe('/ask/stream');
+    const body = call.respondStream(200);
+    const step = '<b>plan</b>';
+    body.send(`event: step
+data: ${JSON.stringify({ step, status: '<i>running</i>' })}
+
+`);
+    await waitFor(() => expect(container.textContent).toContain(step));
+    expect(container.textContent).toContain('<i>running</i>');
+    expect(container.querySelector(FORBIDDEN)).toBeNull();
+    body.send(`event: answer
+data: ${JSON.stringify(reply)}
+
+`);
     await waitFor(() => expect(container.querySelector('p.ag-ans')).not.toBeNull());
     expect(container.querySelector('p.ag-ans')?.textContent).toBe(ANSWER);
     const literal = [reply.citations[0].id, reply.citations[0].text, '<b>W</b>', '<b>T</b>', '<img src=x onerror=alert(1)>'];

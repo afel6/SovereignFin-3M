@@ -3,19 +3,32 @@ import { useApp } from '@/app/context';
 import { AnswerCard, viewOfReply, WaitingCard } from './agent/AnswerCard';
 import { AskForm, usePrefill } from './agent/AskForm';
 import RecordedList from './agent/RecordedList';
+import { StreamRail } from './agent/Trace';
 import { useAskCards, type Card } from './agent/useAskCards';
 
+const STOPPED = 'Stopped: a newer question was asked.';
+
 function CardBody({ card }: { card: Card }) {
-  if (card.state === 'waiting') return <WaitingCard question={card.question} startedAt={card.startedAt} />;
-  if (card.state === 'error') {
+  if (card.state === 'waiting') {
+    if (card.via === 'ask') return <WaitingCard question={card.question} startedAt={card.startedAt} />;
     return (
       <div>
         <h4 className="ag-title" tabIndex={-1}>{card.question}</h4>
-        <p role="alert">{card.error}</p>
+        <StreamRail steps={card.steps} startedAt={card.startedAt} />
       </div>
     );
   }
-  return card.reply ? <AnswerCard view={viewOfReply(card.question, card.reply)} animateIn /> : null;
+  if (card.state === 'error' || card.state === 'stopped') {
+    return (
+      <div>
+        <h4 className="ag-title" tabIndex={-1}>{card.question}</h4>
+        {card.steps.length > 0 && <StreamRail steps={card.steps} startedAt={null} />}
+        {card.state === 'error' ? <p role="alert">{card.error}</p> : <p className="note">{STOPPED}</p>}
+      </div>
+    );
+  }
+  // The streamed steps were lit as they ran, so only a reply from POST /ask draws its trace again.
+  return card.reply ? <AnswerCard view={viewOfReply(card.question, card.reply)} animateIn drawTrace={card.via === 'ask'} /> : null;
 }
 
 /** Live mode: ask the agent; every question gets its own card, filled when its own reply arrives. */

@@ -3,6 +3,7 @@
 export const MSG = {
   unreadable: 'The server sent a reply this page cannot read.',
   network: 'The local server did not answer.',
+  dropped: 'The connection to the local server closed before the answer arrived.',
   timeout: 'The local server took too long to answer.',
   tooLarge: 'The question is too long for the server.',
   invalid: 'The server could not read the question.',
@@ -24,13 +25,14 @@ const HTTP_INTERNAL = 500;
 const HTTP_UNAVAILABLE = 503;
 const DIGITS_ONLY = /^\d+$/;
 
-function detailOf(body: unknown): string | null {
+export function detailOf(body: unknown): string | null {
   if (typeof body !== 'object' || body === null) return null;
   const detail = (body as { detail?: unknown }).detail;
   return typeof detail === 'string' ? detail : null;
 }
 
-function interpret(res: Response, data: unknown): FetchResult {
+/** The outcome of a reply by its status: 200 is the data, every other status its one friendly line. */
+export function interpret(res: Response, data: unknown): FetchResult {
   const { status, headers } = res;
   if (status === HTTP_OK) return { ok: true, status, data, headers };
   if (status === HTTP_TOO_LARGE) return { ok: false, error: MSG.tooLarge };
