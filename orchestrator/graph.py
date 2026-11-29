@@ -56,6 +56,9 @@ TOOL_NOT_RUN = frozenset(
 )
 MS_PER_SECOND = 1000
 NOT_REACHED = (0, "skipped")
+# How often a cancellable run that waits for its thread's turn checks whether it was cancelled.
+# ponytail: polled, since a lock wait cannot also wake on an event; a Condition if it ever matters
+TURN_POLL_S = 0.05
 
 # Hears a trace step start (None) or end ((ms, status), the trace's own entry); runs on the
 # graph's worker threads.
@@ -174,13 +177,25 @@ def _lock_for(thread_id: str) -> threading.Lock:
         return _thread_locks.setdefault(thread_id, threading.Lock())
 
 
+def _take_turn(lock: threading.Lock, ctx: RunContext, deadline: float) -> None:
+    """Wait for the thread's lock until `deadline`; a cancelled run stops waiting (Cancelled)."""
+    while True:
+        left = max(0.0, deadline - time.monotonic())
+        wait = left if ctx.cancelled is None else min(left, TURN_POLL_S)
+        if lock.acquire(timeout=wait):
+            return
+        llm.stop_if_cancelled(ctx.cancelled)
+        if wait == left:
+            raise llm.LLMError("timeout", nodes.DEADLINE_PASSED)
+
+
 def _run_on_thread(
     graph: Any, question: str, thread_id: str, ctx: RunContext, deadline: float
 ) -> AskState:
     lock = _lock_for(thread_id)
-    if not lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
-        raise llm.LLMError("timeout", nodes.DEADLINE_PASSED)
+    _take_turn(lock, ctx, deadline)
     try:
+        llm.stop_if_cancelled(ctx.cancelled)  # cancelled as its turn came: the run does not start
         config = {"configurable": {"thread_id": thread_id}, "recursion_limit": RECURSION_LIMIT}
         extra = {"durability": "exit"} if graph.checkpointer else {}
         return graph.invoke({"question": question}, config, context=ctx, **extra)
@@ -200,8 +215,8 @@ def answer(
 
     With `on_step`, each trace step is reported as it starts and as it ends (the same entry the
     reply's trace holds); once `cancelled` is set, the run raises llm.Cancelled before its next
-    trace step or LLM request (a retry, a resend or a schema repair included). A request already
-    sent to the LLM is not stopped.
+    trace step or LLM request (a retry, a resend or a schema repair included), and while it waits
+    for its thread's turn. A request already sent to the LLM is not stopped.
     """
     ctx = (
         RunContext(request.mode, deadline, cancelled=cancelled)

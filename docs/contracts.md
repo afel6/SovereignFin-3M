@@ -345,6 +345,37 @@ from the real server only) and sends no other 500 or 503 than the mode "local" o
 Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```
 
+### Ask stream
+
+```contract ask-stream
+POST /ask/stream: the POST /ask answer, with its trace steps sent as they start and end.
+Body, Host check, 413, 422, CORS, the 90 s cap and every error wording are those of POST /ask.
+A 400, 413 or 422 is a normal JSON reply sent before any stream starts. Otherwise 200 with
+exactly these headers and a body of server-sent events:
+  content-type: text/event-stream
+  cache-control: no-store
+  x-accel-buffering: no
+Each event is "event: <name>\ndata: <one line of JSON>\n\n"; all data is plain text JSON:
+  step    {"step": S, "status": "running"}                  step S started
+  step    {"step": S, "status": "ok" | "failed", "ms": N}    step S ended
+  step    {"step": S, "status": "skipped", "ms": 0}          S did not run; sent just before
+                                                             the answer, in trace order
+  answer  the POST /ask 200 body for this run, byte for byte, trace included
+  error   {"detail": D}: D is the detail POST /ask sends for that failure, for example
+          {"detail": "LLM unavailable"}; there is no Retry-After header
+S is one of plan, rag, sql, anomaly, kg, write, check, chart. The answer body's trace (its last
+field) lists every S in that order as {"step", "ms", "status"}, the same ms and status as the
+step events. A step that fails with an error has no end event. Exactly one answer or error event
+ends the stream and nothing follows it.
+A client that disconnects cancels the run: no further step starts and no further LLM request is
+sent (one already sent finishes on its own).
+A client that gets 404 or 405, or loses the connection before the first event, may ask POST /ask
+instead; after an event it must not, since the question would run twice.
+Mock server: the same route, replies (no Host check, as its /ask) and events; its canned trace
+is sent step by step with short pauses, and mode "local" sends one error event
+{"detail": "Local mode is not configured on this machine."}.
+```
+
 ## 3b. LLM client
 
 ### LLM client
@@ -361,7 +392,8 @@ def complete_text(system: str, user: str, *, tier: Literal["fast", "strong"] = "
 def complete_json(system: str, user: str, schema: type[T], *,
                   tier: Literal["fast", "strong"] = "fast",
                   mode: Literal["cloud", "local"] = "cloud",
-                  deadline: float | None = None) -> T
+                  deadline: float | None = None,
+                  cancelled: threading.Event | None = None) -> T
     # T is a pydantic model. Uses the provider's JSON mode or guided JSON when supported,
     # otherwise prompt + parse; validates with pydantic; 1 repair retry.
 
@@ -373,6 +405,10 @@ deadline: None (no limit) or an absolute time.monotonic() value. An HTTP attempt
 when its backoff plus the 20 s attempt limit still fits before the deadline; otherwise the
 call raises LLMError: the last failed attempt's error before a retry, "bad_output" before a
 repair or a resend of an empty reply, "timeout" before the first attempt. StubLLM ignores it.
+
+cancelled: None or a threading.Event. Once it is set, complete_json sends no further request
+(the first one, a retry, a resend of an empty reply or the repair; StubLLM included) and raises
+orchestrator.llm.Cancelled, which is not an LLMError. A request already sent is not stopped.
 
 Errors: LLMError with kind one of "not_configured", "rate_limited", "timeout", "bad_output", "http".
 Tests: SF_LLM_PROVIDER=stub selects StubLLM, which returns scripted responses and makes no

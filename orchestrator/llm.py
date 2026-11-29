@@ -6,7 +6,7 @@ stub) for mode "cloud"; SF_LLM_LOCAL_MODEL and OLLAMA_HOST for mode "local". A k
 its own host, over https or to this machine's loopback, and no error message ever holds a key or a
 configured URL. SF_LLM_PROVIDER=stub answers from the scripted `stub` (a `StubLLM`) without any
 network call. A `deadline` (absolute `time.monotonic()`) stops any attempt that cannot finish first;
-a set `cancelled` event stops `complete_json` before its next HTTP request.
+a set `cancelled` event stops `complete_json` before its next request, a stub one included.
 
 This module imports only the standard library, pydantic and httpx, so any folder may import it.
 """
@@ -43,6 +43,7 @@ NO_THINKING_MODELS = frozenset({"nvidia/nemotron-3-ultra-550b-a55b"})
 TIER_MODEL_VARIABLES = {"fast": "SF_LLM_FAST_MODEL", "strong": "SF_LLM_STRONG_MODEL"}
 DEFAULT_MAX_TOKENS = 1024
 MAX_RESEND_TOKENS = 4096
+JSON_ROUNDS = 2  # complete_json: the request, then at most one repair
 # Fixed decoding so repeated runs give the same answers.
 LLM_TEMPERATURE = 0
 LLM_SEED = 0
@@ -113,6 +114,14 @@ def stop_if_cancelled(cancelled: threading.Event | None) -> None:
         raise Cancelled(CANCELLED)
 
 
+class _Stop(NamedTuple):
+    """When a call stops: at `deadline` (an absolute time.monotonic(), None for no limit) and,
+    before its next request, once `cancelled` is set."""
+
+    deadline: float | None
+    cancelled: threading.Event | None = None
+
+
 class StubCall(NamedTuple):
     """One call received by a StubLLM: the tier and the chat messages as they would be sent."""
 
@@ -160,8 +169,8 @@ def complete_text(
     deadline: float | None = None,
 ) -> str:
     """Return the model's reply to one system + user message pair."""
-    backend = _backend(mode, tier)
-    return _complete(backend, tier, _messages(system, user), max_tokens, deadline, json_mode=False)
+    backend, messages = _backend(mode, tier), _messages(system, user)
+    return _complete(backend, tier, messages, max_tokens, _Stop(deadline), json_mode=False)
 
 
 def complete_json[T: BaseModel](
@@ -182,33 +191,22 @@ def complete_json[T: BaseModel](
     backend = _backend(mode, tier)
     instruction = JSON_INSTRUCTION + json.dumps(schema.model_json_schema())
     messages = _messages(f"{system}\n\n{instruction}", user)
-    reply = _complete(
-        backend, tier, messages, DEFAULT_MAX_TOKENS, deadline, json_mode=True, cancelled=cancelled
-    )
-    try:
-        return schema.model_validate_json(reply)
-    except ValidationError as error:
-        problems = _problems(error)
-    repair = [
-        *messages,
-        {"role": "assistant", "content": reply},
-        {"role": "user", "content": REPAIR_INSTRUCTION.format(problems=problems)},
-    ]
-    stopped = LLMError("bad_output", SCHEMA_MISMATCH)
-    reply = _complete(
-        backend,
-        tier,
-        repair,
-        DEFAULT_MAX_TOKENS,
-        deadline,
-        json_mode=True,
-        refused=stopped,
-        cancelled=cancelled,
-    )
-    try:
-        return schema.model_validate_json(reply)
-    except ValidationError:
-        raise LLMError("bad_output", SCHEMA_MISMATCH) from None
+    stop, refused = _Stop(deadline, cancelled), None
+    for _ in range(JSON_ROUNDS):
+        reply = _complete(
+            backend, tier, messages, DEFAULT_MAX_TOKENS, stop, json_mode=True, refused=refused
+        )
+        try:
+            return schema.model_validate_json(reply)
+        except ValidationError as error:
+            repair = REPAIR_INSTRUCTION.format(problems=_problems(error))
+        messages = [
+            *messages,
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": repair},
+        ]
+        refused = LLMError("bad_output", SCHEMA_MISMATCH)  # no time left for the repair
+    raise LLMError("bad_output", SCHEMA_MISMATCH)
 
 
 def ensure_configured(mode: Mode = "cloud") -> None:
@@ -294,20 +292,20 @@ def _complete(
     tier: Tier,
     messages: list[Message],
     max_tokens: int,
-    deadline: float | None,
+    stop: _Stop,
     *,
     json_mode: bool,
     refused: LLMError | None = None,
-    cancelled: threading.Event | None = None,
 ) -> str:
-    if isinstance(backend, StubLLM):
+    if isinstance(backend, StubLLM):  # it ignores the deadline, never the cancel
+        stop_if_cancelled(stop.cancelled)
         return backend.reply(tier, messages)
     for resend in (False, True):
         tokens = min(2 * max_tokens, MAX_RESEND_TOKENS) if resend else max_tokens
         body = _payload(backend, messages, tokens, json_mode)
         first = refused or LLMError("timeout", DEADLINE_REACHED)  # no time for the first attempt
         error = LLMError("bad_output", EMPTY_REPLY) if resend else first
-        content = _read_content(_send(backend, body, deadline, error, cancelled))
+        content = _read_content(_send(backend, body, stop, error))
         if content is not None and content.strip():
             return content
     raise LLMError("bad_output", EMPTY_REPLY)
@@ -335,23 +333,17 @@ def _time_left(deadline: float | None, backoff: float) -> bool:
     return deadline is None or deadline - _monotonic() >= backoff + ATTEMPT_TIMEOUT_S
 
 
-def _send(
-    endpoint: _Endpoint,
-    body: bytes,
-    deadline: float | None,
-    refused: LLMError,
-    cancelled: threading.Event | None,
-) -> bytes:
+def _send(endpoint: _Endpoint, body: bytes, stop: _Stop, refused: LLMError) -> bytes:
     """POST up to MAX_ATTEMPTS times, retrying 429, 5xx and timeouts, while the deadline allows;
-    each attempt starts only while `cancelled` is not set."""
+    each attempt starts only while the call is not cancelled."""
     failure: LLMError | None = None
     for attempt in range(MAX_ATTEMPTS):
         backoff = RETRY_BACKOFF_S[attempt - 1] if attempt else 0.0
-        if not _time_left(deadline, backoff):
+        if not _time_left(stop.deadline, backoff):
             raise failure or refused
         if attempt:
             _sleep(backoff)
-        stop_if_cancelled(cancelled)
+        stop_if_cancelled(stop.cancelled)
         try:
             status, reply = _attempt(endpoint, body)
         except LLMError as error:

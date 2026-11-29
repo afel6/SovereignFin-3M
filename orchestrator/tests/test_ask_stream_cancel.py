@@ -1,21 +1,29 @@
-"""POST /ask/stream: a client that leaves cancels the run, between its steps and before each LLM
-request (a retry, a resend after an empty reply, a schema repair) of the step in flight."""
+"""POST /ask/stream: a client that leaves cancels the run, between its steps, before each LLM
+request (a retry, a resend after an empty reply, a schema repair) of the step in flight, the stub
+provider's included, and while the run waits for its conversation thread's turn."""
 
 import asyncio
 import json
 import threading
+import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.runtime import Runtime
 
 import orchestrator.graph
 import orchestrator.llm as llm
+from orchestrator.api_contract import AskRequest
 from orchestrator.app import create_app
+from orchestrator.state import AskState, RunContext
 from orchestrator.tests.backend_fakes import (
     STREAM,
+    VALID,
+    Answer,
     Script,
     ok,
     raw_scope,
@@ -138,3 +146,75 @@ def test_a_client_that_leaves_while_the_llm_is_asked_stops_the_next_request(
     assert len(script.requests) == 1
     assert [type(exc) for exc in raised] == [llm.Cancelled]
     assert b"event: answer" not in sent and b"event: error" not in sent
+
+
+@pytest.mark.parametrize("left_before", [True, False], ids=["before-the-request", "before-repair"])
+def test_a_cancelled_run_asks_the_stub_llm_nothing_more(left_before, monkeypatch, stub_llm):
+    """Fails a stub provider that still answers once the run is cancelled, so only the graph's
+    check between steps would stop a stub run (its schema repair is asked and answered)."""
+    stub = stub_llm(["not json", VALID])
+    cancelled = threading.Event()
+    if left_before:
+        cancelled.set()
+    answer_one = stub.reply
+
+    def answer_and_leave(tier: str, messages: list[llm.Message]) -> str:
+        cancelled.set()
+        return answer_one(tier, messages)
+
+    monkeypatch.setattr(stub, "reply", answer_and_leave)
+    with pytest.raises(llm.Cancelled):
+        llm.complete_json("system", "user", Answer, cancelled=cancelled)
+    assert len(stub.calls) == (0 if left_before else 1)
+
+
+def test_a_client_that_leaves_while_its_thread_is_busy_stops_waiting(monkeypatch, stub_llm):
+    """Fails a run that, after its client left, keeps a worker waiting for its conversation
+    thread's turn until the turn before it ends."""
+    stub = stub_llm([])
+    busy, waiting = threading.Lock(), threading.Event()
+
+    def busy_turn(thread_id: str) -> threading.Lock:
+        waiting.set()
+        return busy
+
+    monkeypatch.setattr(orchestrator.graph, "_lock_for", busy_turn)
+    raised, finished = watch_runs(monkeypatch)
+    app = create_app(checkpointer=InMemorySaver(), warm_up=False)
+    body = json.dumps({"question": CANNED["rag"].question, "thread_id": "same"}).encode()
+    busy.acquire()
+    try:
+        sent = asyncio.run(leave_after(app, body, waiting))
+        assert finished.wait(HANG_GUARD_S)
+    finally:
+        busy.release()
+    assert [type(exc) for exc in raised] == [llm.Cancelled]
+    assert stub.calls == []
+    assert b"event: answer" not in sent and b"event: error" not in sent
+
+
+def test_a_run_cancelled_as_its_turn_comes_does_not_start(monkeypatch, stub_llm):
+    """Fails a run that gets its thread's turn in the moment its client leaves and still runs the
+    question's input guard."""
+    stub_llm([])
+    cancelled, guarded = threading.Event(), []
+
+    def acquire(timeout: float) -> bool:
+        cancelled.set()  # the client leaves just as the turn before this one ends
+        return True
+
+    turn = SimpleNamespace(acquire=acquire, release=lambda: None)
+    monkeypatch.setattr(orchestrator.graph, "_lock_for", lambda thread_id: turn)
+    guard_in = orchestrator.graph._STEPS["guard_in"]
+
+    def watched_guard_in(state: AskState, runtime: Runtime[RunContext]) -> dict:
+        guarded.append(state["question"])
+        return guard_in(state, runtime)
+
+    monkeypatch.setitem(orchestrator.graph._STEPS, "guard_in", watched_guard_in)
+    graphs = orchestrator.graph.build_graphs(InMemorySaver())
+    request = AskRequest(question=CANNED["rag"].question, thread_id="same")
+    deadline = time.monotonic() + HANG_GUARD_S
+    with pytest.raises(llm.Cancelled):
+        orchestrator.graph.answer(graphs, request, deadline, cancelled=cancelled)
+    assert guarded == []

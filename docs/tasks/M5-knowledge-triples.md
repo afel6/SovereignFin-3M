@@ -137,7 +137,8 @@ def complete_text(system: str, user: str, *, tier: Literal["fast", "strong"] = "
 def complete_json(system: str, user: str, schema: type[T], *,
                   tier: Literal["fast", "strong"] = "fast",
                   mode: Literal["cloud", "local"] = "cloud",
-                  deadline: float | None = None) -> T
+                  deadline: float | None = None,
+                  cancelled: threading.Event | None = None) -> T
     # T is a pydantic model. Uses the provider's JSON mode or guided JSON when supported,
     # otherwise prompt + parse; validates with pydantic; 1 repair retry.
 
@@ -149,6 +150,10 @@ deadline: None (no limit) or an absolute time.monotonic() value. An HTTP attempt
 when its backoff plus the 20 s attempt limit still fits before the deadline; otherwise the
 call raises LLMError: the last failed attempt's error before a retry, "bad_output" before a
 repair or a resend of an empty reply, "timeout" before the first attempt. StubLLM ignores it.
+
+cancelled: None or a threading.Event. Once it is set, complete_json sends no further request
+(the first one, a retry, a resend of an empty reply or the repair; StubLLM included) and raises
+orchestrator.llm.Cancelled, which is not an LLMError. A request already sent is not stopped.
 
 Errors: LLMError with kind one of "not_configured", "rate_limited", "timeout", "bad_output", "http".
 Tests: SF_LLM_PROVIDER=stub selects StubLLM, which returns scripted responses and makes no
