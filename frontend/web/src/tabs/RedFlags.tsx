@@ -5,6 +5,7 @@ import { useCompanyNames, useShape } from '@/app/useShape';
 import { SourceNote } from '@/components/SourceNote';
 import { monthsBetween } from '@/lib/format';
 import { prefersReducedMotion } from '@/lib/motion';
+import type { HeatmapRow } from '@/lib/types';
 import { Caveats } from './redflags/Caveats';
 import { Exhibit } from './redflags/Exhibit';
 import { FlagTable } from './redflags/FlagTable';
@@ -14,6 +15,19 @@ import { Hero } from './redflags/Hero';
 import { Reasons } from './redflags/Reasons';
 
 const TABLE_ID = 'flag-table';
+
+/** Every month from the first invoice to the last, widened to any heatmap month outside that span (an event month
+ * is the payment month, which can fall after the last invoice date), so no flagged cell is dropped. */
+function heatMonths(first: string, last: string, rows: HeatmapRow[]): string[] {
+  let lo = first.slice(0, 7);
+  let hi = last.slice(0, 7);
+  for (const r of rows) {
+    const m = r.month.slice(0, 7);
+    if (m < lo) lo = m;
+    if (m > hi) hi = m;
+  }
+  return monthsBetween(lo, hi);
+}
 
 export default function RedFlags() {
   const { openCompany } = useApp();
@@ -29,7 +43,7 @@ export default function RedFlags() {
 
   const red = redflags.data;
   const basis = red.heatmap.month_basis === 'event' ? 'event' : 'invoice';
-  const months = monthsBetween(row.first_invoice_date, row.last_invoice_date);
+  const months = heatMonths(row.first_invoice_date, row.last_invoice_date, red.heatmap.rows);
   const pick = (kind: string | null): void => {
     setFilter(filter !== null && filter.kind === kind ? null : { kind });
     document.getElementById(TABLE_ID)?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });

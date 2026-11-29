@@ -3,7 +3,7 @@ import { Mark } from '@/components/Mark';
 import { NotRecorded } from '@/components/Tags';
 import { findClaim, tableRow } from '@/lib/claims';
 import { fmt } from '@/lib/format';
-import type { RedflagsShape, ResultsShape } from '@/lib/types';
+import type { RedflagsShape, ResultsShape, WindowsPanel } from '@/lib/types';
 import { ClaimView } from '../data/ClaimValue';
 
 const CLAIM = 'rdl.test.gbdt.auprc';
@@ -21,15 +21,34 @@ function InSample({ windows }: { windows: RedflagsShape['windows'] }) {
       </>
     );
   }
-  const flaggedIn = (w: string): number => windows.rows.find((r) => r.window === w)?.flagged ?? 0;
-  const total = windows.rows.reduce((a, r) => a + r.flagged, 0);
-  const train = flaggedIn('train');
   return (
     <>
-      {`${fmt.int(train)} of ${fmt.int(total)} flags (${fmt.pct(total > 0 ? train / total : 0, 0)}) fall in the training window; ${fmt.int(flaggedIn('test'))} are in the held-out test window.`}
+      {windowSentence(windows)}
       <Mark kind="q" source={`${windows.query}: flagged invoices per model window, by event time`} />
+      {windows.note !== undefined && <span className="win-note" data-testid="windows-note">{` ${windows.note}`}</span>}
     </>
   );
+}
+
+const WINDOW_WORDS: Record<string, string> = {
+  train: 'the training window', validation: 'validation', test: 'the held-out test window',
+};
+
+function listing(parts: string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** "Of N flags, A (x%) are in the training window, B in validation and C in the held-out test window." */
+export function windowSentence(windows: WindowsPanel): string {
+  const outside = windows.outside?.flagged ?? 0;
+  const total = windows.rows.reduce((a, r) => a + r.flagged, 0) + outside;
+  const parts = windows.rows.map((r, i) => {
+    const where = Object.hasOwn(WINDOW_WORDS, r.window) ? WINDOW_WORDS[r.window] : r.window;
+    const share = r.window === 'train' && total > 0 ? ` (${fmt.pct(r.flagged / total, 0)})` : '';
+    return `${fmt.int(r.flagged)}${share}${i === 0 ? ' are in ' : ' in '}${where}`;
+  });
+  if (windows.outside) parts.push(`${fmt.int(outside)}${parts.length === 0 ? ' are' : ''} in no window`);
+  return `Of ${fmt.int(total)} flags, ${listing(parts)}.`;
 }
 
 function Mirror({ results }: { results: ResultsShape }) {

@@ -51,6 +51,12 @@ export interface ReasonRow { reason_kind: string | null; invoice_count: number; 
 /** start or end null = an open bound (the window runs from the data's first or to its last date). */
 export interface WindowRow { window: 'train' | 'validation' | 'test'; start: string | null; end: string | null; invoices: number; flagged: number }
 
+/** The windows panel; scored invoices in no window are no row: then "outside" counts them and "note" says so in one line. */
+export interface WindowsPanel extends Panel<WindowRow> {
+  outside?: { invoices: number; flagged: number };
+  note?: string;
+}
+
 export interface ExhibitRow {
   txn_id: number;
   invoice_number: string;
@@ -80,7 +86,7 @@ export interface RedflagsShape {
   top_flags: Panel<FlagRow>;
   reasons: Panel<ReasonRow>;
   /** Optional: newer snapshots carry windows, exhibit, exhibit_note and top_by_kind; older ones lack them. */
-  windows?: Panel<WindowRow>;
+  windows?: WindowsPanel;
   exhibit?: Exhibit | null;
   exhibit_note?: string;
   top_by_kind?: Partial<Record<ReasonKind, Panel<FlagRow>>>;

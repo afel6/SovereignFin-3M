@@ -2,8 +2,9 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppState } from '@/app/context';
+import { monthsBetween } from '@/lib/format';
 import { SNAPSHOT } from '@/lib/source';
-import type { Exhibit, ExhibitRow, FlagRow, Panel, RedflagsShape, WindowRow } from '@/lib/types';
+import type { Exhibit, ExhibitRow, FlagRow, Panel, RedflagsShape, WindowRow, WindowsPanel } from '@/lib/types';
 import RedFlags from '@/tabs/RedFlags';
 import { renderInApp } from '@/test/renderInApp';
 
@@ -45,7 +46,7 @@ function panel<R>(rows: R[]): Panel<R> {
   return { query: 'fixture', params: {}, rows };
 }
 
-function windows(train: number, validation: number, test: number): Panel<WindowRow> {
+function windows(train: number, validation: number, test: number): WindowsPanel {
   return panel<WindowRow>([
     { window: 'train', start: '2022-01', end: '2023-03', invoices: 100_000, flagged: train },
     { window: 'validation', start: '2023-04', end: '2023-08', invoices: 20_000, flagged: validation },
@@ -82,7 +83,7 @@ function splitFlags(n: number): Panel<FlagRow> {
 
 beforeEach(() => { held.redflags = null; });
 
-describe('Red flags tab with newer snapshot data', () => {
+describe('Red flags tab with other red-flags data', () => {
   it('titles the heatmap by event month and names the three windows in its band', async () => {
     renderWith({ heatmap: { ...BASE.heatmap, month_basis: 'event' }, windows: windows(1800, 300, 412) });
     const table = await screen.findByRole('table', { name: /per company and event month/i });
@@ -124,18 +125,57 @@ describe('Red flags tab with newer snapshot data', () => {
 
   it('lists the 25 rows of a reason kind with its own count line', async () => {
     renderWith({ top_by_kind: { split_payment: splitFlags(25) } });
-    await screen.findByRole('table', { name: /per company and invoice month/i });
-    const chips = screen.getAllByRole('button', { name: /Split just under the approval limit/ });
+    const chips = await screen.findAllByRole('button', { name: /Split just under the approval limit/ });
     await userEvent.click(chips[0]);
     expect(await screen.findByText('Showing 25 of 444 flagged invoices of this kind')).toBeInTheDocument();
     const shown = new Set(screen.getAllByText(/^SPLIT-\d+$/).map((n) => n.textContent));
     expect(shown.size).toBe(25);
   });
 
-  it('states the training-window share from the windows fixture', async () => {
+  it('states the flagged count of every window from the windows fixture', async () => {
     renderWith({ windows: windows(1800, 300, 412) });
     expect(await screen.findByText(
-      '1,800 of 2,512 flags (72%) fall in the training window; 412 are in the held-out test window.',
+      'Of 2,512 flags, 1,800 (72%) are in the training window, 300 in validation and 412 in the held-out test window.',
     )).toBeInTheDocument();
+    expect(screen.queryByTestId('windows-note')).toBeNull();
+  });
+
+  it('counts flags outside every window in the total and shows the panel note when present', async () => {
+    const note = 'Some scored invoices fall in no model window: their event date is after the test window.';
+    renderWith({ windows: { ...windows(1700, 300, 400), outside: { invoices: 900, flagged: 100 }, note } });
+    expect(await screen.findByText(
+      'Of 2,500 flags, 1,700 (68%) are in the training window, 300 in validation, 400 in the held-out test window and 100 in no window.',
+    )).toBeInTheDocument();
+    expect(screen.getByTestId('windows-note')).toHaveTextContent(note);
+  });
+
+  it('falls back without month_basis and windows: invoice-month title, no band, caveat from the results file', async () => {
+    renderWith({ heatmap: { ...BASE.heatmap, month_basis: undefined }, windows: undefined });
+    await screen.findByRole('table', { name: /per company and invoice month/i });
+    expect(screen.getByRole('heading', { name: /invoice month/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Training window/)).not.toBeInTheDocument();
+    expect(screen.getByText(/only the test window.s scores are held out/)).toBeInTheDocument();
+  });
+
+  it('says the snapshot has no exhibit when both exhibit and exhibit_note are missing', async () => {
+    renderWith({ exhibit: undefined, exhibit_note: undefined });
+    expect(await screen.findByText('This snapshot has no exhibit case to draw.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open the company with the most flags' })).toBeInTheDocument();
+  });
+});
+
+describe('Red flags heatmap months', () => {
+  it('widens the months to an event month after the last invoice month, so no flagged cell is dropped', async () => {
+    const totals = SNAPSHOT.summary.totals.rows[0];
+    const byTicker = new Map<string, number>();
+    for (const r of BASE.heatmap.rows) byTicker.set(r.ticker, (byTicker.get(r.ticker) ?? 0) + r.flagged_count);
+    const ticker = [...byTicker.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const late = { ticker, month: '2024-02-01', flagged_count: 3, flagged_amount: 100 };
+    renderWith({ heatmap: { ...BASE.heatmap, rows: [...BASE.heatmap.rows, late] } });
+    const table = await screen.findByRole('table', { name: /per company and event month/i });
+    const row = within(table).getByRole('rowheader', { name: ticker }).closest('tr')!;
+    expect(row.querySelectorAll('td.c')).toHaveLength(monthsBetween(totals.first_invoice_date, '2024-02').length);
+    const cells = row.querySelectorAll('td.c');
+    expect(cells[cells.length - 1]).toHaveTextContent('3');
   });
 });
