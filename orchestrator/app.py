@@ -1,4 +1,5 @@
-"""HTTP API: POST /ask answers a question through the graph, GET /health reports the services.
+"""HTTP API: POST /ask answers a question through the graph, POST /ask/stream sends the same
+answer as server-sent events with each step as it runs, GET /health reports the services.
 
 The read-only dashboard routes (/api/dashboard/*) and the app page (/app) come from
 orchestrator.dashboard.routes, behind the same Host check and request guards.
@@ -20,12 +21,14 @@ for _tracing_name in (
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 import asyncio  # noqa: E402
+import json  # noqa: E402
 import sqlite3  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
 from collections.abc import AsyncIterator, Callable  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from contextlib import ExitStack, asynccontextmanager  # noqa: E402
+from functools import partial  # noqa: E402
 from pathlib import Path  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
@@ -40,7 +43,7 @@ from psycopg.conninfo import conninfo_to_dict  # noqa: E402
 from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
 
 from database.queries import QueryError  # noqa: E402
-from orchestrator import graph, llm, safety  # noqa: E402
+from orchestrator import graph, llm, safety, stream  # noqa: E402
 from orchestrator.api_contract import (  # noqa: E402
     AskRequest,
     AskResponse,
@@ -49,7 +52,7 @@ from orchestrator.api_contract import (  # noqa: E402
     HealthResponse,
 )
 from orchestrator.dashboard import routes as dashboard_routes  # noqa: E402
-from orchestrator.http_guards import ASK_PATH, add_request_guards  # noqa: E402
+from orchestrator.http_guards import ASK_PATH, ASK_STREAM_PATH, add_request_guards  # noqa: E402
 from orchestrator.mock_server import ALLOWED_ORIGINS  # noqa: E402
 from rag_engine import api as rag_api  # noqa: E402
 from rag_engine.store import RetrievalError  # noqa: E402
@@ -224,7 +227,7 @@ def _error_reply(status: int, text: str, retry_after: bool = False) -> JSONRespo
     return JSONResponse(status_code=status, content={"detail": text}, headers=headers)
 
 
-def _map_error(exc: Exception) -> JSONResponse:
+def _map_error(exc: Exception, path: str) -> JSONResponse:
     if isinstance(exc, llm.LLMError):
         if exc.kind == "not_configured":
             return _error_reply(503, str(exc))
@@ -233,28 +236,45 @@ def _map_error(exc: Exception) -> JSONResponse:
         return _error_reply(503, QDRANT_UNAVAILABLE)
     if isinstance(exc, QueryError):
         return _error_reply(503, POSTGRES_UNAVAILABLE)
-    logger.error("POST /ask failed: %s", type(exc).__name__)
+    logger.error("POST %s failed: %s", path, type(exc).__name__)
     return _error_reply(500, INTERNAL_ERROR)
 
 
-async def _answer(app: FastAPI, request: AskRequest) -> AskResponse | JSONResponse:
+async def _answer(
+    app: FastAPI, request: AskRequest, feed: stream.StepFeed | None = None
+) -> AskResponse | JSONResponse:
+    """The reply of POST /ask; with `feed`, the run reports its steps to it (POST /ask/stream)."""
+    path = ASK_PATH if feed is None else ASK_STREAM_PATH
     started = time.perf_counter()
     work: asyncio.Future[AskResponse] | None = None
     try:
         llm.ensure_configured(request.mode)
         deadline = time.monotonic() + GRAPH_DEADLINE_S
+        run = (
+            graph.answer
+            if feed is None
+            else partial(graph.answer, on_step=feed.on_step, cancelled=feed.cancelled)
+        )
         work = asyncio.get_running_loop().run_in_executor(
-            app.state.pool, graph.answer, app.state.graphs, request, deadline
+            app.state.pool, run, app.state.graphs, request, deadline
         )
         response = await asyncio.wait_for(work, ASK_TIMEOUT_S)
     except TimeoutError as exc:
         if work is not None and work.cancelled():  # the cap, not a TimeoutError from the graph
             return _error_reply(503, LLM_UNAVAILABLE)
-        return _map_error(exc)
+        return _map_error(exc, path)
     except Exception as exc:
-        return _map_error(exc)
+        return _map_error(exc, path)
     latency_ms = max(0, round((time.perf_counter() - started) * MS_PER_SECOND))
     return response.model_copy(update={"latency_ms": latency_ms, "mode": request.mode})
+
+
+async def _stream_outcome(
+    app: FastAPI, request: AskRequest, feed: stream.StepFeed
+) -> stream.Outcome:
+    """The /ask reply for the stream, or the detail line of the /ask error reply."""
+    reply = await _answer(app, request, feed)
+    return reply if isinstance(reply, AskResponse) else json.loads(reply.body)["detail"]
 
 
 def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = True) -> FastAPI:
@@ -280,6 +300,10 @@ def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = 
     @app.post(ASK_PATH, response_model=AskResponse, responses=ERROR_RESPONSES)
     async def ask(request: AskRequest) -> Response | AskResponse:
         return await _answer(app, request)
+
+    @app.post(ASK_STREAM_PATH, response_class=stream.EventStream, status_code=200)
+    async def ask_stream(request: AskRequest) -> stream.EventStream:
+        return stream.stream_run(partial(_stream_outcome, app, request))
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:

@@ -1,5 +1,5 @@
-"""Request guards shared by the API and the mock: the POST /ask body cap, and 422 bodies
-that echo nothing.
+"""Request guards shared by the API and the mock: the body cap of POST /ask and POST
+/ask/stream, and 422 bodies that echo nothing.
 
 Imports only the standard library, FastAPI and Starlette, so the mock runs with the api group.
 """
@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 ASK_PATH = "/ask"
+ASK_STREAM_PATH = "/ask/stream"
+CAPPED_PATHS = frozenset({ASK_PATH, ASK_STREAM_PATH})
 MAX_BODY_BYTES = 32 * 1024
 BODY_TOO_LARGE = "Request body too large"
 ECHOED_ERROR_KEYS = ("input", "ctx")
@@ -41,13 +43,18 @@ async def _unparsable_body(request: Request, exc: HTTPException) -> Response:
 
 
 class _AskBodyLimit:
-    """Answer 413 to a POST /ask body over MAX_BODY_BYTES before the app reads any of it."""
+    """Answer 413 to a POST body over MAX_BODY_BYTES on CAPPED_PATHS before the app reads any of
+    it."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != ASK_PATH:
+        if (
+            scope["type"] != "http"
+            or scope["method"] != "POST"
+            or scope["path"] not in CAPPED_PATHS
+        ):
             await self.app(scope, receive, send)
             return
         messages = None if _declares_too_much(scope) else await _read_capped(receive)

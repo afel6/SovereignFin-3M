@@ -3,13 +3,17 @@
 It serves the same models and status codes as the real server, with the same 413 body cap
 and 422 bodies. The answer is picked by keyword in the question; mode "local" always
 returns 503. Every answer carries a canned trace: the tools of its route ran, the others
-were skipped, and the check and chart steps ran only for an answered question.
+were skipped, and the check and chart steps ran only for an answered question. POST /ask/stream
+sends that trace step by step with a short pause per step, then the same answer, in the events
+of the real server (mode "local" ends with the error event).
 
 Run it:
     uv run uvicorn orchestrator.mock_server:app --host 127.0.0.1 --port 8000
 """
 
+import asyncio
 import time
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -25,8 +29,9 @@ from orchestrator.api_contract import (
     HealthResponse,
     TraceStep,
 )
-from orchestrator.http_guards import ASK_PATH, add_request_guards
+from orchestrator.http_guards import ASK_PATH, ASK_STREAM_PATH, add_request_guards
 from orchestrator.llm import LOCAL_NOT_CONFIGURED
+from orchestrator.stream import EventStream, closing_frames, step_frame
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "mock_responses.json"
 KEYWORDS = ("revenue", "late", "anomal")
@@ -47,6 +52,7 @@ CANNED_STEP_MS = {
     "chart": 1,
 }
 TOOL_STEPS = frozenset({"rag", "sql", "anomaly", "kg"})
+STREAM_STEP_DELAY_S = 0.15  # pause between a step's start and end events on POST /ask/stream
 AFTER_ANSWER_STEPS = frozenset({"check", "chart"})
 
 
@@ -111,6 +117,30 @@ def ask(request: AskRequest) -> AskResponse:
     return RESPONSES[_pick_key(request.question)].model_copy(
         update={"mode": request.mode, "latency_ms": latency_ms}
     )
+
+
+@app.post(ASK_STREAM_PATH, response_class=EventStream, status_code=200)
+async def ask_stream(request: AskRequest) -> EventStream:
+    """Stream the canned answer's trace one step at a time, then the answer."""
+    return EventStream(_canned_frames(request))
+
+
+async def _canned_frames(request: AskRequest) -> AsyncGenerator[bytes]:
+    start = time.perf_counter()
+    if request.mode == "local":
+        for frame in closing_frames(LOCAL_NOT_CONFIGURED, set()):
+            yield frame
+        return
+    reply = RESPONSES[_pick_key(request.question)]
+    ran = [item for item in reply.trace or [] if item.status != "skipped"]
+    for item in ran:
+        yield step_frame(item.step, None)
+        await asyncio.sleep(STREAM_STEP_DELAY_S)
+        yield step_frame(item.step, (item.ms, item.status))
+    latency_ms = max(0, int((time.perf_counter() - start) * MS_PER_SECOND))
+    answered = reply.model_copy(update={"mode": request.mode, "latency_ms": latency_ms})
+    for frame in closing_frames(answered, {item.step for item in ran}):
+        yield frame
 
 
 @app.get("/health", response_model=HealthResponse)

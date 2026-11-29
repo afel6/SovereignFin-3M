@@ -5,14 +5,21 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from orchestrator import guard_out, llm, messages, nodes
-from orchestrator.api_contract import TRACE_ORDER, AskRequest, AskResponse, TraceStep
+from orchestrator.api_contract import (
+    TRACE_ORDER,
+    AskRequest,
+    AskResponse,
+    TraceStatus,
+    TraceStep,
+    TraceStepName,
+)
 from orchestrator.state import AskState, RunContext
 
 if TYPE_CHECKING:
@@ -49,9 +56,27 @@ TOOL_NOT_RUN = frozenset(
 )
 MS_PER_SECOND = 1000
 NOT_REACHED = (0, "skipped")
+RUN_CANCELLED = "The run was cancelled."
+
+# Hears a trace step start (None) or end ((ms, status), the trace's own entry); runs on the
+# graph's worker threads.
+StepReport = Callable[[TraceStepName, tuple[int, TraceStatus] | None], None]
 
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
+
+
+class RunCancelled(Exception):
+    """The caller stopped waiting: the run ended before its next trace step."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ReportedRun(RunContext):
+    """A run that reports each trace step as it starts and ends, and stops before its next one
+    once `cancelled` is set."""
+
+    on_step: StepReport = field(compare=False, repr=False)
+    cancelled: threading.Event = field(compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -93,14 +118,26 @@ def _status(name: str, update: dict) -> str:
     return "failed" if tool and TOOL_NOT_RUN.intersection(tool["warnings"]) else "ok"
 
 
+def _report(ctx: RunContext, step: TraceStepName, end: tuple[int, TraceStatus] | None) -> None:
+    """Tell a reported run's listener that `step` starts or ended; a cancelled run stops here."""
+    if isinstance(ctx, _ReportedRun):
+        if ctx.cancelled.is_set():
+            raise RunCancelled(RUN_CANCELLED)
+        ctx.on_step(step, end)
+
+
 def _timed(name: str, step: Callable[[AskState, Runtime[RunContext]], dict]) -> Callable:
     """The step, recording its time and status in the run's trace when it returns."""
+    trace_step = TRACE_STEPS[name]
 
     def run(state: AskState, runtime: Runtime[RunContext]) -> dict:
+        ctx = runtime.context
+        _report(ctx, trace_step, None)
         started = time.perf_counter()
         update = step(state, runtime)
         ms = round((time.perf_counter() - started) * MS_PER_SECOND)
-        runtime.context.trace[TRACE_STEPS[name]] = (ms, _status(name, update))
+        ctx.trace[trace_step] = (ms, _status(name, update))
+        _report(ctx, trace_step, ctx.trace[trace_step])
         return update
 
     return run
@@ -159,9 +196,27 @@ def _run_on_thread(
         lock.release()
 
 
-def answer(graphs: Graphs, request: AskRequest, deadline: float) -> AskResponse:
-    """Answer one request; `deadline` is an absolute time.monotonic() value."""
-    ctx = RunContext(request.mode, deadline)
+def answer(
+    graphs: Graphs,
+    request: AskRequest,
+    deadline: float,
+    *,
+    on_step: StepReport | None = None,
+    cancelled: threading.Event | None = None,
+) -> AskResponse:
+    """Answer one request; `deadline` is an absolute time.monotonic() value.
+
+    With `on_step`, each trace step is reported as it starts and as it ends (the same entry the
+    reply's trace holds); once `cancelled` is set, the run raises RunCancelled before its next
+    trace step. A request already sent to the LLM is not stopped.
+    """
+    ctx = (
+        RunContext(request.mode, deadline)
+        if on_step is None
+        else _ReportedRun(
+            request.mode, deadline, on_step=on_step, cancelled=cancelled or threading.Event()
+        )
+    )
     if not request.thread_id:
         config = {"recursion_limit": RECURSION_LIMIT}
         state = graphs.stateless.invoke({"question": request.question}, config, context=ctx)
