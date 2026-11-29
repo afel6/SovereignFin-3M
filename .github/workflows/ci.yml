@@ -99,14 +99,16 @@ jobs:
         run: uv run --no-sync pytest -m integration
 
   web:
-    # The app UI: its tests, its build, and a check that building on top of the committed
-    # single-file page leaves it and the recorded answers unchanged. This proves the committed
-    # page rebuilds to itself, not that it equals a build into an empty dist. No paths filter and
+    # The app UI: its tests, a build into an empty dist, a check that the committed single-file
+    # page and the recorded answers equal that build, and the checks on the built page.
+    # `npm run check:rebuild` deletes dist/index.html, builds, builds again on top and fails unless
+    # both pages have the same sha256; it leaves the from-empty page, so the git step proves the
+    # committed page equals a build into an empty dist that rebuilds to itself. No paths filter and
     # no `if`: the build also reads README.md, evaluation/ and frontend/explorer/samples, and a
     # skipped required check would let a stale page through.
     name: web
     runs-on: ubuntu-latest
-    # Locally npm ci 44 s, tests 64 s, build 18 s; 15 min only catches a hang.
+    # Locally npm ci 30-74 s, tests 51-118 s, check:rebuild (two builds) 19-62 s, test:dist 10 s; 15 min only catches a hang.
     timeout-minutes: 15
     defaults:
       run:
@@ -124,12 +126,14 @@ jobs:
         run: npm ci
       - name: Tests (vitest run, one shot)
         run: npm test
-      - name: Build dist/index.html
-        run: npm run build
-      - name: Build leaves the committed dist/index.html and recorded.json unchanged
+      - name: Build dist/index.html into an empty dist, then rebuild on top (same sha256)
+        run: npm run check:rebuild
+      - name: The committed dist/index.html and recorded.json equal the from-empty build
         working-directory: .   # repository root: a git pathspec is relative to the current folder
         run: |
-          stale="::error::frontend/web/dist/index.html or frontend/web/src/data/recorded.json is stale or not committed: merge main, then in frontend/web (Node from .nvmrc) run npm ci and npm run build, build again until a build leaves dist/index.html unchanged, and commit dist/index.html and src/data/recorded.json."
+          stale="::error::frontend/web/dist/index.html or frontend/web/src/data/recorded.json is stale or not committed: merge main, then in frontend/web (Node from .nvmrc) run npm ci and npm run check:rebuild, and commit dist/index.html and src/data/recorded.json."
           git ls-files --error-unmatch frontend/web/dist/index.html frontend/web/src/data/recorded.json > /dev/null || { echo "$stale"; exit 1; }
           git diff --exit-code frontend/web/dist/index.html || { echo "$stale"; exit 1; }
           git diff --exit-code --stat frontend/web/src/data/recorded.json || { echo "$stale"; exit 1; }
+      - name: Built-page checks (npm run test:dist)
+        run: npm run test:dist
