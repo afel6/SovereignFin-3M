@@ -15,7 +15,20 @@ const ROUTE_NAMES: Record<string, string> = {
   anomaly: 'Anomaly scores',
   kg: 'Knowledge graph',
 };
+/** Plain words for every warning code the server sends (orchestrator/messages.py W_*). */
 const WARNING_WORDS: Record<string, string> = {
+  ROUTING_FALLBACK: 'the planning reply could not be read, so fixed rules chose the sources',
+  NO_MATCHING_QUERY: 'no database query fits this question, so the database was not asked',
+  PERIOD_NOT_COVERED: 'the synthetic ERP data does not cover the period named, so it was not used',
+  DATES_IGNORED: 'dates outside the years named in the question were left out',
+  TOO_MANY_COMPANIES: 'more companies are named than one answer covers, so only the best matches were used',
+  OTHER_COMPANY_PASSAGES_DROPPED: '10-K passages about companies the question does not name were left out',
+  SQL_NOT_RUN: 'a database query was refused, so its rows are missing',
+  ANOMALY_NOT_RUN: 'an anomaly score lookup was refused, so its scores are missing',
+  ANOMALY_TRUNCATED: 'the top anomaly scores read hold none in the period named, and more were not read',
+  KG_NOT_READY: 'the knowledge graph is not built, so it gave no facts',
+  UNKNOWN_COMPANY: 'a company the question names is not in the filings or the synthetic ERP data',
+  OUT_OF_CORPUS_YEAR: 'the company filings do not cover a year the question names',
   PRUNED: 'sentences the evidence did not support were removed',
   UNVERIFIED: 'the check could not tie the answer to its evidence',
 };

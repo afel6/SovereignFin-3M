@@ -7,7 +7,11 @@ import type { AskResponse, CompanyShape, HealthReply, Recorded, ShapeName, Shape
 
 export { MSG };
 export type Mode = 'live' | 'recorded';
-export const HEALTH_TIMEOUT_MS = 1500;
+/** /health checks Qdrant (up to 5 s, rag_engine/store.py QUERY_TIMEOUT_S) and then Postgres (up to 2 s,
+ * orchestrator/app.py POSTGRES_CONNECT_TIMEOUT_S) one after the other, so a degraded reply can take 7 s. */
+const SERVER_HEALTH_WAIT_MS = 7000;
+const HEALTH_MARGIN_MS = 1000;
+export const HEALTH_TIMEOUT_MS = SERVER_HEALTH_WAIT_MS + HEALTH_MARGIN_MS;
 export const DASHBOARD_TIMEOUT_MS = 15_000;
 export const ASK_TIMEOUT_MS = 95_000;
 export const MAX_QUESTION_CHARS = 2000;

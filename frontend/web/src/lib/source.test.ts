@@ -13,7 +13,7 @@ const REPLY: AskResponse = {
   latency_ms: 10, mode: 'cloud', warnings: [],
 };
 const RECORDED_PROBE = { mode: 'recorded', health: null };
-const SLOW_MS = 1600;
+const SLOW_MS = HEALTH_TIMEOUT_MS + 100;
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -121,6 +121,22 @@ describe('probeHealth', () => {
     now = POSTGRES_DOWN_HEALTH_MS;
     call.respond(200).body(DEGRADED);
     expect(await p).toEqual({ mode: 'live', health: DEGRADED });
+  });
+
+  it('a degraded health that arrives after the server waited out both its Qdrant and its Postgres limits is live', async () => {
+    // /health checks Qdrant (rag_engine/store.py QUERY_TIMEOUT_S = 5 s), then Postgres (2 s), one after the other.
+    const BOTH_DOWN_HEALTH_MS = 7100;
+    const bothDown: HealthReply = { status: 'degraded', components: { llm: 'up', qdrant: 'down', postgres: 'down' } };
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const fake = installFakeFetch();
+    const p = probeHealth();
+    const call = await fake.call(0);
+    await vi.advanceTimersByTimeAsync(BOTH_DOWN_HEALTH_MS);
+    now = BOTH_DOWN_HEALTH_MS;
+    call.respond(200).body(bothDown);
+    expect(await p).toEqual({ mode: 'live', health: bothDown });
   });
 
   it('detectMode returns the mode', async () => {
