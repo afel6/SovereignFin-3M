@@ -3,6 +3,7 @@
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.tokens import Token, TokenType
 
 # The functions a chart query may call, by the name the returned SQL gives them.
 ALLOWED_FUNCTIONS = frozenset(
@@ -32,6 +33,8 @@ _SYNTAX = (exp.And, exp.Or, exp.Case, exp.Exists, exp.Collate, exp.Array)
 
 _FUNCTION_SCHEMA = "pg_catalog"
 
+_PAREN_DEPTH = {TokenType.L_PAREN: 1, TokenType.R_PAREN: -1}
+
 
 class UnsafeSQLError(Exception):
     def __init__(self, reason: str):
@@ -54,20 +57,33 @@ def _schema_allowed(node: exp.Func) -> bool:
     return name == _FUNCTION_SCHEMA
 
 
+def _closes_at_end(tokens: list[Token], start: int) -> bool:
+    depth = 0
+    for index in range(start, len(tokens)):
+        depth += _PAREN_DEPTH.get(tokens[index].token_type, 0)
+        if depth == 0:
+            return index == len(tokens) - 1
+    return False
+
+
 def _written_name(node: exp.Func) -> str | None:
     """The name the call has in the SQL the guard returns, as PostgreSQL reads it.
 
-    A quoted name keeps its case; an unquoted one folds ASCII letters only, so a name
-    with any other letter is never a listed one. None when the SQL is no `name(` call.
+    None unless the node is written as one call, `name(...)` or `prefix.name(...)`,
+    so an operator such as `lower(x) ~ 'a'` is never read as its left operand. A quoted
+    name keeps its case; an unquoted one folds ASCII letters only.
     """
     written = node.parent if _prefixed(node) else node
-    head, paren, _ = written.sql(dialect="postgres", comments=False).partition("(")
-    if not paren or not head.isascii():
+    tokens = sqlglot.tokenize(written.sql(dialect="postgres", comments=False), read="postgres")
+    call = 3 if _prefixed(node) else 1
+    if len(tokens) <= call or tokens[call].token_type != TokenType.L_PAREN:
         return None
-    name = head.rpartition(".")[2]
-    if len(name) > 1 and name[0] == name[-1] == '"':
-        return name[1:-1]
-    return name.lower()
+    if not _closes_at_end(tokens, call):
+        return None
+    name = tokens[call - 1]
+    if name.token_type == TokenType.IDENTIFIER:
+        return name.text
+    return name.text.lower() if name.text.isascii() else None
 
 
 def _function_allowed(node: exp.Func) -> bool:
