@@ -22,7 +22,7 @@ EXPECTED_ALLOWED = {
     "M7": {"evaluation/safety/"},
     "M8": {"evaluation/benchmark/", "docs/presentation/"},
 }
-EXCLUDED = {"M6": ("frontend/fallback/",), "M8": ("docs/presentation/core/",)}
+EXCLUDED = {"M6": ("frontend/fallback/", "frontend/web/"), "M8": ("docs/presentation/core/",)}
 
 OPEN_PREFIX = "```contract"
 ID_RE = re.compile(r"^[a-z0-9_-]+$")

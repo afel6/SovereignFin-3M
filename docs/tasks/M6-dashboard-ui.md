@@ -41,8 +41,9 @@ You create and change files only under these paths:
 - `frontend/`
 
 The folder `frontend/fallback/` holds the maintainer's dashboard and stays untouched: never change,
-add or delete a file there, and never import from it. Your app is `frontend/app.py` and your tests
-are in `frontend/tests/`.
+add or delete a file there, and never import from it. The same holds for `frontend/web/`, the
+app page the maintainers built. Your app is `frontend/app.py` and your tests are in
+`frontend/tests/`.
 
 Every other path is off-limits: other folders, every `api.py`, `orchestrator/api_contract.py`,
 `pyproject.toml`, `uv.lock`, `.github/`, `AGENTS.md`, `CLAUDE.md`. A CI check rejects a pull request
@@ -113,6 +114,9 @@ An answer may state the period its named-query rows cover; for a query with no d
 An answer that cites knowledge-graph facts may end with "These are only the closest matches the
 knowledge graph returned, so the list may be incomplete."
 ```
+
+A 200 reply may also end with one more field, `trace`: the steps of answering and their times
+(`docs/contracts.md`, "Ask trace"). The mock server sends it too; the dashboard may ignore it.
 
 ```contract chart-spec
 ChartSpec (orchestrator/api_contract.py; import it from there, never redefine it):
