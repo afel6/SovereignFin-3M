@@ -1,0 +1,127 @@
+// The flat graph: Sigma on the page theme, positions from layout2d, then a short ForceAtlas2 settle in a worker.
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import Graph from 'graphology';
+import forceAtlas2 from 'graphology-layout-forceatlas2';
+import FA2Layout from 'graphology-layout-forceatlas2/worker';
+import Sigma from 'sigma';
+import { layout2d, type GraphModel } from '@/lib/graph';
+import { dur, useReducedMotion } from '@/lib/motion';
+import { readToken, useThemeVersion } from '@/lib/tokens';
+import GraphCanvas from './GraphCanvas';
+import { nodeColor, relationColor, type ViewProps } from './shared';
+
+const SPACE = { width: 1000, height: 700 } as const;
+const SETTLE_MS = 2000;
+const CAMERA_RATIO = 0.5;
+const NODE_SIZE = { company: 7, vendor: 4, sector: 8 } as const;
+const LATE_EDGE_SIZE = 2.5;
+
+/** Changes only when the set of nodes and links changes, not when labels or the selection do. */
+function structureKey(model: GraphModel): string {
+  return `${model.nodes.map((n) => n.id).join('\u0000')}|${model.edges.map((e) => `${e.source}>${e.target}:${e.relation}`).join('\u0000')}`;
+}
+
+/** True when a container is big enough for Sigma to draw in. */
+export function isDrawable(width: number, height: number): boolean {
+  return width > 0 && height > 0;
+}
+
+function buildSigmaGraph(p: ViewProps, el: HTMLElement): Graph {
+  const pos = layout2d(p.model, SPACE.width, SPACE.height);
+  const g = new Graph({ type: 'undirected', multi: false });
+  for (const n of p.model.nodes) {
+    const at = pos.get(n.id) ?? { x: 0, y: 0 };
+    g.addNode(n.id, { x: at.x, y: at.y, size: NODE_SIZE[n.type], label: n.label, color: nodeColor(n, p.sectors, el) });
+  }
+  for (const e of p.model.edges) {
+    if (e.source === e.target || !g.hasNode(e.source) || !g.hasNode(e.target)) continue;
+    const late = e.relation === 'pays_late_to';
+    g.mergeEdge(e.source, e.target, { color: relationColor(e.relation, el), size: late ? LATE_EDGE_SIZE : 1 });
+  }
+  return g;
+}
+
+function settle(g: Graph): () => void {
+  try {
+    const layout = new FA2Layout(g, { settings: forceAtlas2.inferSettings(g) });
+    layout.start();
+    const timer = setTimeout(() => layout.stop(), SETTLE_MS);
+    return () => { clearTimeout(timer); layout.kill(); };
+  } catch {
+    // A blocked worker leaves the positions layout2d already gave.
+    return () => undefined;
+  }
+}
+
+type Live = { labels: Set<string>; selected: string | null; accent: string };
+type Running = { sigma: Sigma | null; stopSettle: () => void };
+
+/** Builds the Sigma view in `el` and starts the settle; throws when the browser cannot draw it. */
+function createSigma(el: HTMLElement, p: ViewProps, live: MutableRefObject<Live>, pick: MutableRefObject<(id: string) => void>, reduced: boolean): { sigma: Sigma; stopSettle: () => void } {
+  const g = buildSigmaGraph(p, el);
+  const s = new Sigma(g, el, {
+    settings: { allowInvalidContainer: true },
+    nodeReducer: (id, data) => ({
+      ...data,
+      label: live.current.labels.has(id) ? data.label : null,
+      color: id === live.current.selected ? live.current.accent : data.color,
+      highlighted: id === live.current.selected,
+    }),
+  });
+  s.on('clickNode', ({ node }) => {
+    pick.current(node);
+    const at = s.getNodeDisplayData(node);
+    if (at) void s.getCamera().animate({ x: at.x, y: at.y, ratio: CAMERA_RATIO }, { duration: dur('slow', reduced), easing: 'cubicInOut' });
+  });
+  return { sigma: s, stopSettle: reduced ? () => undefined : settle(g) };
+}
+
+export function GraphFlat(props: ViewProps) {
+  const { model, selected, onSelect } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const sigma = useRef<Sigma | null>(null);
+  const live = useRef({ labels: new Set<string>(), selected: null as string | null, accent: '' });
+  const pick = useRef(onSelect);
+  const reduced = useReducedMotion();
+  const theme = useThemeVersion();
+  const [failed, setFailed] = useState(false);
+  const key = useMemo(() => structureKey(model), [model]);
+  const latest = useRef(props);
+
+  useEffect(() => {
+    pick.current = onSelect;
+    latest.current = props;
+    live.current = {
+      labels: new Set(model.nodes.filter((n) => n.labelOn).map((n) => n.id)),
+      selected,
+      accent: readToken('accent'),
+    };
+    sigma.current?.refresh();
+  });
+
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const run: Running = { sigma: null, stopSettle: (): void => undefined };
+    const create = (): void => {
+      try {
+        Object.assign(run, createSigma(el, latest.current, live, pick, reduced));
+        sigma.current = run.sigma;
+      } catch {
+        setFailed(true);
+      }
+    };
+    // Sigma refuses a container with no size, so it starts on the first size that has one.
+    const watcher = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.contentRect;
+      if (!box || !isDrawable(box.width, box.height)) return;
+      if (run.sigma) run.sigma.resize();
+      else create();
+    });
+    watcher.observe(el);
+    return () => { watcher.disconnect(); run.stopSettle(); run.sigma?.kill(); sigma.current = null; };
+  }, [key, theme, reduced]);
+
+  if (failed) return <GraphCanvas {...props} />;
+  return <div ref={host} role="img" aria-label="Knowledge graph, flat view" style={{ width: '100%', height: props.height }} />;
+}

@@ -1,0 +1,55 @@
+// What the three graph views (3D, flat, canvas) share: props, relation words and node colours.
+import { readToken, type TokenName } from '@/lib/tokens';
+import type { GraphModel, ViewNode } from '@/lib/graph';
+import type { Relation } from '@/lib/types';
+
+export interface ViewProps {
+  model: GraphModel;
+  selected: string | null;
+  showAll: boolean;
+  /** Company sectors in alphabetical order; a company's colour is its index here. */
+  sectors: readonly string[];
+  /** Height of the drawing area in CSS pixels. */
+  height: number;
+  onSelect: (id: string) => void;
+  /** False while the graph tab is hidden. */
+  active: boolean;
+}
+
+export const RELATION_LABEL: Record<Relation, string> = {
+  supplied_by: 'Supplied by',
+  pays_late_to: 'Pays late to',
+  shares_vendor_with: 'Shares a vendor with',
+  operates_in_sector: 'Operates in sector',
+};
+
+export const RELATION_WORDS: Record<Relation, string> = {
+  supplied_by: 'is supplied by',
+  pays_late_to: 'pays late to',
+  shares_vendor_with: 'shares a vendor with',
+  operates_in_sector: 'operates in',
+};
+
+export const RELATION_TOKEN: Record<Relation, TokenName> = {
+  supplied_by: 'ink-3',
+  pays_late_to: 'warn',
+  shares_vendor_with: 'accent',
+  operates_in_sector: 'ink',
+};
+
+const SECTOR_TOKENS = 9;
+
+export function nodeToken(node: ViewNode, sectors: readonly string[]): TokenName {
+  if (node.type === 'vendor') return 'ink-3';
+  if (node.type === 'sector') return 'ink';
+  const idx = Math.max(0, sectors.indexOf(node.sector ?? ''));
+  return `sec-${Math.min(SECTOR_TOKENS, idx + 1)}` as TokenName;
+}
+
+export function nodeColor(node: ViewNode, sectors: readonly string[], el?: Element): string {
+  return readToken(nodeToken(node, sectors), el);
+}
+
+export function relationColor(relation: Relation, el?: Element): string {
+  return readToken(RELATION_TOKEN[relation], el);
+}

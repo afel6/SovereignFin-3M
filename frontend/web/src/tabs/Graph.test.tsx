@@ -1,0 +1,82 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/webgl', () => ({ hasWebGL: () => true }));
+vi.mock('@/tabs/graph/Graph3D', () => ({ default: () => <div data-testid="3d-view" /> }));
+vi.mock('@/tabs/graph/GraphFlat', () => ({ GraphFlat: () => <div data-testid="flat-view" /> }));
+
+import { NOTE, factsOf } from '@/lib/graph';
+import { SNAPSHOT } from '@/lib/source';
+import Graph from '@/tabs/Graph';
+import { renderInApp } from '@/test/renderInApp';
+
+const kg = SNAPSHOT.kg;
+const apple = kg.nodes.find((n) => n.label === 'Apple Inc.')!;
+const realWidth = window.innerWidth;
+
+function setup(width: number) {
+  window.innerWidth = width;
+  return renderInApp(<Graph active />).state;
+}
+
+async function pickApple(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(await screen.findByRole('textbox', { name: 'Find a node' }), 'Apple');
+  const hits = await screen.findAllByText('Apple Inc.');
+  await user.click(hits[0]!);
+}
+
+beforeEach(() => { window.innerWidth = 1280; });
+afterEach(() => { window.innerWidth = realWidth; });
+
+describe('Graph tab views', () => {
+  it('shows the flat view with the narrow note on a phone width', async () => {
+    setup(400);
+    expect(await screen.findByTestId('flat-view')).toBeInTheDocument();
+    expect(screen.getByText(NOTE.narrow)).toBeInTheDocument();
+    expect(screen.queryByTestId('3d-view')).toBeNull();
+  });
+
+  it('loads the 3D view on a wide screen and switches to flat on request', async () => {
+    const user = userEvent.setup();
+    setup(1280);
+    expect(await screen.findByTestId('3d-view')).toBeInTheDocument();
+    expect(screen.queryByText(NOTE.narrow)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Flat view' }));
+    expect(await screen.findByTestId('flat-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('3d-view')).toBeNull();
+  });
+});
+
+describe('Graph tab search and facts', () => {
+  it('shows the facts of the picked node with their sources', async () => {
+    const user = userEvent.setup();
+    setup(1280);
+    await pickApple(user);
+    const facts = factsOf(kg, apple.id);
+    expect(facts.length).toBeGreaterThan(0);
+    const panel = await screen.findByRole('region', { name: /facts/i });
+    await waitFor(() => expect(within(panel).getAllByRole('listitem')).toHaveLength(facts.length));
+    expect(within(panel).getAllByText(facts[0]!.source_ref, { exact: false }).length).toBeGreaterThan(0);
+  });
+
+  it('hands the question about late vendors to the agent', async () => {
+    const user = userEvent.setup();
+    const app = setup(1280);
+    await pickApple(user);
+    await user.click(await screen.findByRole('button', { name: 'Ask the agent' }));
+    expect(app.askAgent).toHaveBeenCalledWith('Which vendors does Apple Inc. pay late?');
+  });
+});
+
+describe('Graph tab show all', () => {
+  it('toggles the button and notes the cap', async () => {
+    const user = userEvent.setup();
+    setup(1280);
+    const btn = await screen.findByRole('button', { name: 'Show all 6,447 facts' });
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
+    await user.click(btn);
+    expect(btn).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByText(/Showing the 800 most connected of 1,866 nodes/)).toBeInTheDocument();
+  });
+});

@@ -37,3 +37,6 @@ Thumbs.db
 .team/
 .claude/agent-memory-local/
 **/.claude/settings.local.json
+
+# App UI (frontend/web): dependencies are installed by npm ci, never committed
+frontend/web/node_modules/

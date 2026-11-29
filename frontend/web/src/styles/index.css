@@ -1,0 +1,48 @@
+/* Tailwind 4 without its preflight reset: the component styles below set every element they use. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./tokens.css";
+@import "./app.css";
+
+/* shadcn/ui names mapped onto the design tokens, so utilities such as bg-card or text-muted-foreground follow the theme. */
+@theme inline {
+  --color-background: var(--bg);
+  --color-card: var(--surface);
+  --color-muted: var(--surface-2);
+  --color-foreground: var(--ink);
+  --color-muted-foreground: var(--ink-2);
+  --color-caption: var(--ink-3);
+  --color-border: var(--rule);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-ink);
+  --color-accent: var(--accent-soft);
+  --color-destructive: var(--risk);
+  --color-risk-soft: var(--risk-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --font-sans: var(--sans);
+  --font-serif: var(--serif);
+}
+
+/* Motion tokens (src/lib/motion.ts holds the same values for scripts). */
+:root {
+  --dur-instant: 80ms;
+  --dur-fast: 160ms;
+  --dur-base: 240ms;
+  --dur-slow: 400ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* The page has no doctype (the Artifact host wraps it), so browsers use quirks mode, where tables do not inherit fonts. */
+table { font: inherit; color: inherit; }
+
+/* The 3D graph sits on a night-ink well in both themes so the bloom glow reads (tokens.css gives .kg-stage the dark set). */
+.kg-stage { background: var(--bg); color: var(--ink); }
+
+/* Visually hidden text is absolutely positioned; pinned to its containing block's corner, text inside a sideways-scrolling
+   table cannot widen the page at 400 px. */
+.sr { top: 0; left: 0; }

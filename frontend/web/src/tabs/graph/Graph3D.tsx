@@ -1,0 +1,196 @@
+// The 3D graph: three.js through 3d-force-graph, on a dark stage. Loaded only when the 3D view shows.
+import { useEffect, useRef, type MutableRefObject } from 'react';
+import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
+import SpriteText from 'three-spritetext';
+import { Vector2, type Object3D } from 'three';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { particleEdges, type ViewNode } from '@/lib/graph';
+import { dur, useReducedMotion } from '@/lib/motion';
+import { readToken, useThemeVersion } from '@/lib/tokens';
+import type { KgEdge, Relation } from '@/lib/types';
+import { nodeColor, RELATION_TOKEN, type ViewProps } from './shared';
+
+// Stronger settings wash the dense centre of a company neighbourhood out to white on the dark stage.
+const BLOOM = { strength: 0.55, radius: 0.3, threshold: 0.45 } as const;
+const PARTICLES = { count: 2, speed: 0.005, width: 1.6 } as const;
+const ARROW_LENGTH = 3.5;
+const WARMUP_TICKS = 60;
+const COOLDOWN_MS = 4000;
+const FIT_PADDING = 40;
+const FLY_DISTANCE = 80;
+const LABEL_HEIGHT = 4;
+const LABEL_LIFT = 8;
+const LATE_LINK_WIDTH = 1.5;
+const LINK_OPACITY = 0.3;
+const MAX_PIXEL_RATIO = 2;
+const ORBIT_DEGREES = 40;
+const ORBIT_MS = 2400;
+const DEGREES_PER_SPEED_UNIT_PER_S = 6;
+const ORBIT_SPEED = ORBIT_DEGREES / (ORBIT_MS / 1000) / DEGREES_PER_SPEED_UNIT_PER_S;
+const INTERRUPTS = ['pointerdown', 'wheel', 'keydown'] as const;
+
+type GNode = ViewNode & { x?: number; y?: number; z?: number };
+type GLink = { source: string | GNode; target: string | GNode; relation: Relation };
+type Rotor = { autoRotate: boolean; autoRotateSpeed: number };
+
+const endId = (end: string | GNode): string => (typeof end === 'object' ? end.id : end);
+const linkKey = (l: GLink): string => `${endId(l.source)}>${endId(l.target)}:${l.relation}`;
+const edgeKey = (e: KgEdge): string => `${e.source}>${e.target}:${e.relation}`;
+
+function tooltip(node: GNode): HTMLElement {
+  const el = document.createElement('div');
+  el.textContent = `${node.label} (${node.type})`;
+  return el;
+}
+
+function applyPause(g: ForceGraph3DInstance, run: boolean): void {
+  if (run) g.resumeAnimation(); else g.pauseAnimation();
+}
+
+/** Turns the camera 40 degrees round the graph; the first pointer, wheel or key stops it. Returns the stop function. */
+function startOrbit(g: ForceGraph3DInstance, el: HTMLElement): () => void {
+  const rotor = g.controls() as Rotor;
+  rotor.autoRotateSpeed = ORBIT_SPEED;
+  rotor.autoRotate = true;
+  const stop = (): void => {
+    rotor.autoRotate = false;
+    clearTimeout(timer);
+    for (const type of INTERRUPTS) (type === 'keydown' ? window : el).removeEventListener(type, stop);
+  };
+  const timer = setTimeout(stop, ORBIT_MS);
+  for (const type of INTERRUPTS) (type === 'keydown' ? window : el).addEventListener(type, stop);
+  return stop;
+}
+
+function flyTo(g: ForceGraph3DInstance, node: GNode, ms: number): void {
+  const [x, y, z] = [node.x ?? 0, node.y ?? 0, node.z ?? 0];
+  const len = Math.hypot(x, y, z);
+  const k = len > 0 ? 1 + FLY_DISTANCE / len : 1;
+  const to = len > 0 ? { x: x * k, y: y * k, z: z * k } : { x: 0, y: 0, z: FLY_DISTANCE };
+  g.cameraPosition(to, { x, y, z }, ms);
+}
+
+type Live = { onSelect: (id: string) => void; reduced: boolean; active: boolean; height: number };
+type Stage = { g: ForceGraph3DInstance; bloom: UnrealBloomPass; destroy: () => void };
+type ModelArgs = Pick<ViewProps, 'model' | 'selected' | 'showAll' | 'sectors'> & { reduced: boolean };
+
+function configure(g: ForceGraph3DInstance, el: HTMLElement, height: number): void {
+  // A transparent clear lets the stage's night-ink CSS background show; a WebGL clear colour comes out lighter
+  // than the token once the bloom composer has run.
+  g.showNavInfo(false).backgroundColor('rgba(0,0,0,0)').width(el.clientWidth || window.innerWidth).height(height)
+    .linkDirectionalArrowLength(ARROW_LENGTH).linkOpacity(LINK_OPACITY)
+    .nodeLabel((n) => tooltip(n as GNode)).warmupTicks(WARMUP_TICKS).cooldownTime(COOLDOWN_MS);
+  g.renderer().setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+}
+
+function addBloom(g: ForceGraph3DInstance, el: HTMLElement, height: number): UnrealBloomPass {
+  const pass = new UnrealBloomPass(new Vector2(el.clientWidth || 1, height), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+  // OutputPass converts the composer's linear result to sRGB, so the stage keeps its night-ink colour.
+  g.postProcessingComposer().addPass(pass);
+  g.postProcessingComposer().addPass(new OutputPass());
+  return pass;
+}
+
+/** Wires the intro orbit and node clicks; returns the function that stops the orbit. */
+function wireInteraction(g: ForceGraph3DInstance, el: HTMLElement, live: MutableRefObject<Live>): () => void {
+  let introDone = false;
+  let stopOrbit = (): void => undefined;
+  g.onEngineStop(() => {
+    if (introDone) return;
+    introDone = true;
+    g.zoomToFit(dur('camera', live.current.reduced), FIT_PADDING);
+    if (!live.current.reduced) stopOrbit = startOrbit(g, el);
+  });
+  g.onNodeClick((n) => {
+    live.current.onSelect((n as GNode).id);
+    flyTo(g, n as GNode, dur('camera', live.current.reduced));
+  });
+  return () => stopOrbit();
+}
+
+function createStage(el: HTMLDivElement, live: MutableRefObject<Live>, hidden: MutableRefObject<boolean>): Stage {
+  const g = new ForceGraph3D(el, { controlType: 'orbit' });
+  configure(g, el, live.current.height);
+  const bloom = addBloom(g, el, live.current.height);
+  const stopOrbit = wireInteraction(g, el, live);
+  const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (el.clientWidth > 0) g.width(el.clientWidth); });
+  resize?.observe(el);
+  const onVisible = (): void => { hidden.current = document.hidden; applyPause(g, live.current.active && !hidden.current); };
+  document.addEventListener('visibilitychange', onVisible);
+  hidden.current = document.hidden;
+  applyPause(g, live.current.active && !hidden.current);
+  const destroy = (): void => {
+    document.removeEventListener('visibilitychange', onVisible);
+    resize?.disconnect();
+    stopOrbit();
+    g._destructor();
+  };
+  return { g, bloom, destroy };
+}
+
+function labelObject(node: GNode, color: string): Object3D {
+  if (!node.labelOn) return null as unknown as Object3D;
+  const sprite = new SpriteText(node.label, LABEL_HEIGHT, color);
+  sprite.position.y = LABEL_LIFT;
+  return sprite;
+}
+
+/** Pushes the model into the graph, keeping each node's position; returns the nodes now shown. */
+function applyModel(g: ForceGraph3DInstance, el: HTMLElement, p: ModelArgs, known: Map<string, GNode>): Map<string, GNode> {
+  const { model, selected, showAll, sectors, reduced } = p;
+  const next = new Map<string, GNode>();
+  for (const n of model.nodes) next.set(n.id, Object.assign(known.get(n.id) ?? {}, n));
+  const particles = new Set(reduced ? [] : particleEdges(model, selected, showAll).map(edgeKey));
+  const labelColor = readToken('ink', el);
+  const links: GLink[] = model.edges.map((e) => ({ source: e.source, target: e.target, relation: e.relation }));
+  g.nodeColor((n) => nodeColor(n as GNode, sectors, el))
+    .linkColor((l) => readToken(RELATION_TOKEN[(l as GLink).relation], el))
+    .linkWidth((l) => ((l as GLink).relation === 'pays_late_to' ? LATE_LINK_WIDTH : 0))
+    .linkDirectionalParticles((l) => (particles.has(linkKey(l as GLink)) ? PARTICLES.count : 0))
+    .linkDirectionalParticleSpeed(PARTICLES.speed).linkDirectionalParticleWidth(PARTICLES.width)
+    .nodeThreeObject((n) => labelObject(n as GNode, labelColor))
+    .nodeThreeObjectExtend(true)
+    .graphData({ nodes: [...next.values()], links });
+  return next;
+}
+
+export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active }: ViewProps) {
+  const stage = useRef<HTMLDivElement>(null);
+  const graph = useRef<ForceGraph3DInstance | null>(null);
+  const bloom = useRef<UnrealBloomPass | null>(null);
+  const nodes = useRef(new Map<string, GNode>());
+  const hidden = useRef(false);
+  const reduced = useReducedMotion();
+  const theme = useThemeVersion();
+  const live = useRef<Live>({ onSelect, reduced, active, height });
+  live.current = { onSelect, reduced, active, height };
+
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const made = createStage(el, live, hidden);
+    graph.current = made.g;
+    bloom.current = made.bloom;
+    const known = nodes.current;
+    return () => {
+      made.destroy();
+      graph.current = null;
+      bloom.current = null;
+      known.clear();
+    };
+  }, []);
+
+  useEffect(() => { graph.current?.height(height); }, [height]);
+  useEffect(() => { if (graph.current) applyPause(graph.current, active && !hidden.current); }, [active]);
+  useEffect(() => { if (bloom.current) bloom.current.enabled = !showAll; }, [showAll]);
+
+  useEffect(() => {
+    const g = graph.current;
+    const el = stage.current;
+    if (!g || !el) return;
+    nodes.current = applyModel(g, el, { model, selected, showAll, sectors, reduced }, nodes.current);
+  }, [model, selected, showAll, sectors, reduced, theme]);
+
+  return <div ref={stage} className="kg-stage" role="img" aria-label="Knowledge graph, drawn in 3D" style={{ width: '100%', height }} />;
+}
