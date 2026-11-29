@@ -90,3 +90,23 @@ describe('Late payment panel', () => {
     expect(firstIncompleteMonth('2023-06-30')).toBe('2023-03');
   });
 });
+
+describe('Show the numbers tables', () => {
+  const table = (c: HTMLElement, caption: string): HTMLTableElement => {
+    const found = Array.from(c.querySelectorAll('details table')).find((t) => t.querySelector('caption')?.textContent === caption);
+    if (!found) throw new Error(`no table "${caption}"`);
+    return found as HTMLTableElement;
+  };
+  const cells = (t: HTMLTableElement, col: number): string[] =>
+    Array.from(t.querySelectorAll('tbody tr')).map((tr) => tr.children[col]?.textContent ?? '');
+
+  it('groups the invoice counts in thousands, as the amounts are', async () => {
+    const c = await renderData();
+    const days = SNAPSHOT.data.days_to_pay.rows;
+    const vendors = SNAPSHOT.data.top_vendors.rows;
+    expect(days.some((r) => r.invoice_count >= 1000)).toBe(true);
+    expect(vendors.some((r) => r.txn_count >= 1000)).toBe(true);
+    expect(cells(table(c, 'Paid invoices per days-to-pay bucket'), 1)).toEqual(days.map((r) => fmt.int(r.invoice_count)));
+    expect(cells(table(c, 'Vendors with the most spend'), 3)).toEqual(vendors.map((r) => fmt.int(r.txn_count)));
+  });
+});

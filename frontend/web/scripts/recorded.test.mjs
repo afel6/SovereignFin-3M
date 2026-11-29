@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { asAskResponse } from '../src/lib/askShape.ts';
 import { buildRecorded, main } from './recorded.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,16 @@ describe('buildRecorded on the repository', () => {
       for (const c of a.citations) expect(c.text.length).toBeGreaterThan(0);
       expect(a.trace.length).toBeGreaterThan(0);
       expect(a.not_recorded).toEqual([]);
+    }
+  });
+
+  it('sample replies, recorded from the live system, pass the answer shape check the live page applies', () => {
+    const dir = path.join(ROOT, 'frontend', 'explorer', 'samples');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+    expect(files).toHaveLength(SAMPLE_COUNT);
+    for (const f of files) {
+      const body = JSON.parse(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')).body);
+      expect(asAskResponse(body), f).toBe(body);
     }
   });
 
