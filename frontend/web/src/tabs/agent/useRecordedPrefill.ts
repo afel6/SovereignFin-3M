@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { useApp } from '@/app/context';
 import { useCompanyNames } from '@/app/useShape';
 import { RECORDED } from '@/lib/source';
@@ -34,17 +35,24 @@ function sameQuestion(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-/** Looks up each new prefill among the recorded answers: `onHit` gets the saved answer, `onMiss` the nearby ones. */
-export function useRecordedPrefill(onHit: (hit: RecordedAnswer) => void, onMiss: (missing: Missing) => void): void {
+/** The question with no recorded answer and the recorded answers about the companies it names. */
+function nearby(question: string, names: Map<string, string>): Missing {
+  const companies = companiesIn(question, names);
+  return { question, ids: new Set(RECORDED.answers.filter((a) => mentions(a, companies)).map((a) => a.id)) };
+}
+
+/** Looks up each new prefill among the recorded answers: `onHit` gets the saved answer; a question with none becomes
+ * `missing`, with the nearby answers worked out from the company names on every render, so a prefill that comes before
+ * the names have loaded still finds them. `clearMissing` goes back to the full list. */
+export function useRecordedPrefill(onHit: (hit: RecordedAnswer) => void): { missing: Missing | null; clearMissing: () => void } {
   const { agentPrefill } = useApp();
   const names = useCompanyNames();
+  const [missed, setMissed] = useState<string | null>(null);
   usePrefill(agentPrefill, (q) => {
     const hit = RECORDED.answers.find((a) => sameQuestion(a.question, q));
-    if (hit) {
-      onHit(hit);
-      return;
-    }
-    const companies = companiesIn(q, names);
-    onMiss({ question: q, ids: new Set(RECORDED.answers.filter((a) => mentions(a, companies)).map((a) => a.id)) });
+    setMissed(hit ? null : q);
+    if (hit) onHit(hit);
   });
+  const missing = useMemo(() => (missed === null ? null : nearby(missed, names)), [missed, names]);
+  return { missing, clearMissing: () => setMissed(null) };
 }

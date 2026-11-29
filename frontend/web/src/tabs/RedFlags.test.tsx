@@ -172,6 +172,18 @@ describe('Red flags tab with the committed snapshot', () => {
     expect(await screen.findByText(`Showing ${shown} of ${fmt.int(total)} flagged invoices of ${ticker}, highest amount first`)).toBeInTheDocument();
   });
 
+  it('says the tied scores are ordered by transaction id only while the rows are sorted by score', async () => {
+    expect(new Set(RED.top_flags.rows.map((r) => r.score)).size).toBe(1);
+    renderTab();
+    const tie = `All ${TABLE_ROWS} listed flags tie at score ${fmt.score(RED.top_flags.rows[0].score)}; ties are ordered by transaction id.`;
+    expect(await screen.findByText(tie)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Sort by'), 'amount:-1');
+    expect((await screen.findAllByText(/, highest amount first$/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/ties are ordered/)).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Sort by'), 'score:1');
+    expect(await screen.findByText(tie)).toBeInTheDocument();
+  });
+
   it('opens the company of a clicked ticker', async () => {
     const state = renderTab();
     const ticker = RED.top_flags.rows[0].ticker;

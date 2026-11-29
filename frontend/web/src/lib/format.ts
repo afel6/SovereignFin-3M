@@ -26,7 +26,9 @@ export const fmt = {
     return `$${value.toFixed(digits)}${suffix}`;
   },
   /** A count and its noun, singular for exactly 1: count(1, 'fact') is "1 fact", count(1200, 'fact') "1,200 facts". */
-  count: (n: number, one: string, many = `${one}s`): string => `${fmt.int(n)} ${n === 1 ? one : many}`,
+  count: (n: number, one: string, many = `${one}s`): string => `${fmt.int(n)} ${fmt.word(n, one, many)}`,
+  /** The word that goes with a count, `one` for exactly 1: word(1, 'is', 'are') is "is", word(3, 'second') "seconds". */
+  word: (n: number, one: string, many = `${one}s`): string => (n === 1 ? one : many),
   pct: (x: number, digits = 1): string => `${(x * 100).toFixed(digits)}%`,
   /** Four decimals; a score below 1 is never shown as 1.0000. */
   score: (x: number): string => (x < 1 ? Math.min(x, SCORE_CEILING) : x).toFixed(SCORE_DECIMALS),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SNAPSHOT } from '@/lib/source';
 import type { RedflagsShape } from '@/lib/types';
-import { companyFlagged, countParts, kindTotal, listing, sortPhrase, type CountInput, type KindFilter, type Sort } from './flagRows';
+import { companyFlagged, countParts, kindTotal, listing, sortPhrase, tieNote, type CountInput, type KindFilter, type Sort } from './flagRows';
 
 const RED = SNAPSHOT.redflags;
 const BY_SCORE: Sort = { key: 'score', dir: -1 };
@@ -53,6 +53,17 @@ describe('countParts', () => {
     expect(line(c)).not.toMatch(/of 0 /);
   });
 
+  it('words one listed flag of a company with no total in the singular', () => {
+    const c = input(RED, null, 1, { company: { ticker: 'NO-SUCH', total: null } });
+    expect(line(c)).toBe('Showing 1 listed flag of NO-SUCH, highest score first');
+  });
+
+  it('words one listed flag of a kind and a company in the singular', () => {
+    const filter = { kind: 'split_payment' };
+    const c = input(RED, filter, 1, { company: { ticker: 'AAPL', total: 40 } });
+    expect(line(c)).toBe(`1 of the ${listing(RED, filter).rows.length} listed flags of this kind is of AAPL, highest score first`);
+  });
+
   it('with a reason and a company, counts among the listed flags of that kind only: no total of one company and one kind is known', () => {
     const filter = { kind: 'split_payment' };
     const c = input(RED, filter, 2, { company: { ticker: 'AAPL', total: 40 } });
@@ -78,5 +89,25 @@ describe('countParts', () => {
     const ofKind = RED.reasons.rows.find((r) => r.reason_kind === null)!.invoice_count;
     const c = input(RED, filter, 3);
     expect(line(c)).toBe(`3 of the ${RED.top_flags.rows.length} listed flags are of this kind, out of ${ofKind} flagged invoices of this kind in all, highest score first`);
+  });
+});
+
+describe('tieNote', () => {
+  // sortRows orders equal values by transaction id, ascending, in either direction.
+  const tied = RED.top_flags.rows.slice(0, 3).map((r, i) => ({ ...r, score: 0.99, txn_id: 30 - i }));
+  const NOTE = 'All 3 listed flags tie at score 0.9900; ties are ordered by transaction id.';
+
+  it.each([[{ key: 'score', dir: -1 }], [{ key: 'score', dir: 1 }]] as [Sort][])('states the tie order under %j', (sort) => {
+    expect(tieNote(tied, sort)).toBe(NOTE);
+  });
+
+  it.each(['amount', 'invoice_date', 'paid_on'] as const)('says nothing under the %s sort, which orders the rows itself', (key) => {
+    expect(tieNote(tied, { key, dir: -1 })).toBeNull();
+    expect(tieNote(tied, { key, dir: 1 })).toBeNull();
+  });
+
+  it('says nothing when the scores differ or fewer than two rows are listed', () => {
+    expect(tieNote([tied[0], { ...tied[1], score: 0.5 }], BY_SCORE)).toBeNull();
+    expect(tieNote(tied.slice(0, 1), BY_SCORE)).toBeNull();
   });
 });

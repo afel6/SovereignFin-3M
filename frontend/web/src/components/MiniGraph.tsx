@@ -1,5 +1,6 @@
 // A small drawing of one company and its vendors: dashed warn lines are late payments.
 import { companyNode } from '@/lib/companies';
+import { fmt } from '@/lib/format';
 import type { KgShape } from '@/lib/types';
 
 const W = 380;
@@ -42,7 +43,7 @@ export function MiniGraph({ ticker, vendors: all }: { ticker: string; vendors: M
   const cx = W / 2;
   const cy = H / 2;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" width="100%" role="img" aria-label={`${ticker} and ${count} ${all.length === 1 ? 'vendor' : 'vendors'}`}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" width="100%" role="img" aria-label={`${ticker} and ${count} ${fmt.word(all.length, 'vendor')}`}>
       {vendors.map((v, i) => {
         const a = (i / vendors.length) * Math.PI * 2 - Math.PI / 2;
         const x = cx + Math.cos(a) * RADIUS_X;

@@ -7,10 +7,14 @@ import { fmt } from '@/lib/format';
 import type { DaysRow, Panel as PanelData } from '@/lib/types';
 import { useTokens } from './useTokens';
 
-/** ", in N-day buckets" when every bucket spans the same N days (both ends counted), else nothing. */
-function bucketWords(rows: DaysRow[]): string {
+/** ", in N-day buckets" when every bucket spans the same N days (both ends counted) and that N is the bucket_days the
+ * query binds, where the snapshot records it; else nothing. */
+function bucketWords(rows: DaysRow[], params: Record<string, unknown>): string {
   const widths = new Set(rows.map((r) => r.days_to - r.days_from + 1));
-  return widths.size === 1 ? `, in ${[...widths][0]}-day buckets` : '';
+  const [width] = widths;
+  const recorded = params.bucket_days;
+  const agrees = typeof recorded !== 'number' || recorded === width;
+  return widths.size === 1 && agrees ? `, in ${width}-day buckets` : '';
 }
 
 export function DaysPanel({ panel }: { panel: PanelData<DaysRow> }) {
@@ -23,7 +27,7 @@ export function DaysPanel({ panel }: { panel: PanelData<DaysRow> }) {
   return (
     <Panel title="Days to pay" source={panel.query} kind="q" className="span-4">
       <EChart option={option} ariaLabel={label} />
-      <p className="note">{`${fmt.count(total, 'paid invoice')}, counted from invoice date to payment date${bucketWords(rows)}.`}</p>
+      <p className="note">{`${fmt.count(total, 'paid invoice')}, counted from invoice date to payment date${bucketWords(rows, panel.params)}.`}</p>
       <NumbersTable
         caption="Paid invoices per days-to-pay bucket" columns={['Days to pay', 'Invoices', 'Amount']}
         rows={rows.map((r) => [daysLabel(r), fmt.int(r.invoice_count), fmt.usd(r.total_amount)])}

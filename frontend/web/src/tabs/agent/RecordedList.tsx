@@ -3,7 +3,7 @@ import { RECORDED } from '@/lib/source';
 import type { RecordedAnswer } from '@/lib/types';
 import { AnswerCard, viewOfRecorded } from './AnswerCard';
 import { ALL_KINDS, RecordedPicker, type Group } from './RecordedPicker';
-import { useRecordedPrefill, type Missing } from './useRecordedPrefill';
+import { useRecordedPrefill } from './useRecordedPrefill';
 
 /** Recorded mode: choose a saved reply by group, kind and question; shows no input. */
 export default function RecordedList() {
@@ -12,7 +12,6 @@ export default function RecordedList() {
   const [picked, setPicked] = useState<RecordedAnswer | null>(
     RECORDED.answers.find((a) => a.group === 'sample') ?? RECORDED.answers[0] ?? null,
   );
-  const [missing, setMissing] = useState<Missing | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
 
@@ -20,16 +19,12 @@ export default function RecordedList() {
     if (focusTick > 0) title.current?.focus();
   }, [focusTick]);
 
-  useRecordedPrefill(
-    (hit) => {
-      setGroup(hit.group);
-      setKind(ALL_KINDS);
-      setPicked(hit);
-      setMissing(null);
-      setFocusTick((n) => n + 1);
-    },
-    setMissing,
-  );
+  const { missing, clearMissing } = useRecordedPrefill((hit) => {
+    setGroup(hit.group);
+    setKind(ALL_KINDS);
+    setPicked(hit);
+    setFocusTick((n) => n + 1);
+  });
 
   const inGroup = useMemo(() => RECORDED.answers.filter((a) => a.group === group), [group]);
   const kinds = useMemo(() => [...new Set(inGroup.map((a) => a.kind))], [inGroup]);
@@ -46,10 +41,10 @@ export default function RecordedList() {
         shown={shown}
         pickedId={picked?.id ?? null}
         missing={missing}
-        onGroup={(g) => { setGroup(g); setKind(ALL_KINDS); setMissing(null); }}
-        onKind={(k) => { setKind(k); setMissing(null); }}
+        onGroup={(g) => { setGroup(g); setKind(ALL_KINDS); clearMissing(); }}
+        onKind={(k) => { setKind(k); clearMissing(); }}
         onPick={(a) => { setPicked(a); setFocusTick((n) => n + 1); }}
-        onShowAll={() => setMissing(null)}
+        onShowAll={clearMissing}
       />
       <section className="panel span-8">
         <h3>Recorded answer</h3>

@@ -46,9 +46,9 @@ export function windowSentence(windows: WindowsPanel): string {
   const parts = windows.rows.map((r, i) => {
     const where = Object.hasOwn(WINDOW_WORDS, r.window) ? WINDOW_WORDS[r.window] : r.window;
     const share = r.window === 'train' && total > 0 ? ` (${fmt.pct(r.flagged / total, 0)})` : '';
-    return `${fmt.int(r.flagged)}${share}${i === 0 ? ` ${r.flagged === 1 ? 'is' : 'are'} in ` : ' in '}${where}`;
+    return `${fmt.int(r.flagged)}${share}${i === 0 ? ` ${fmt.word(r.flagged, 'is', 'are')} in ` : ' in '}${where}`;
   });
-  if (windows.outside) parts.push(`${fmt.int(outside)}${parts.length === 0 ? ` ${outside === 1 ? 'is' : 'are'}` : ''} in no window`);
+  if (windows.outside) parts.push(`${fmt.int(outside)}${parts.length === 0 ? ` ${fmt.word(outside, 'is', 'are')}` : ''} in no window`);
   return `Of ${fmt.count(total, 'flag')}, ${joinAnd(parts)}.`;
 }
 

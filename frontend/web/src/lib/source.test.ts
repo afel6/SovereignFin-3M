@@ -213,6 +213,7 @@ describe('ask', () => {
 
   it.each([
     ['20', 'LLM unavailable (try again in 20 seconds)'],
+    ['1', 'LLM unavailable (try again in 1 second)'],
     ['2.5', 'LLM unavailable'],
     ['soon', 'LLM unavailable'],
   ])('503 with Retry-After %s', async (ra, msg) => {

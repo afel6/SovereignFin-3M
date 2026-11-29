@@ -137,7 +137,7 @@ export function FlagTable({ redflags, filter, onFilter, openCompany }: FlagTable
     listing: base, filter, shown: rows.length, listed: redflags.top_flags.rows.length,
     allTotal: redflags.top_flags.rows[0]?.total_rows ?? 0, ofKind: kindTotal(redflags, filter), company, sort,
   });
-  const tie = tieNote(rows);
+  const tie = tieNote(rows, sort);
   // Rows 1-8 fade in on the tab's first visit only; rows a filter or sort brings in later just move.
   const entrance = useEntrance();
   const [firstPaint, setFirstPaint] = useState(true);

@@ -1,4 +1,5 @@
 // One request to the local server: timer plus monotonic-clock limit, whole body read, friendly one-line errors.
+import { fmt } from '@/lib/format';
 
 export const MSG = {
   unreadable: 'The server sent a reply this page cannot read.',
@@ -44,7 +45,7 @@ export function interpret(res: Response, data: unknown): FetchResult {
     const retry = headers.get('Retry-After');
     const suffix =
       status === HTTP_UNAVAILABLE && retry !== null && DIGITS_ONLY.test(retry)
-        ? ` (try again in ${retry} ${Number(retry) === 1 ? 'second' : 'seconds'})`
+        ? ` (try again in ${retry} ${fmt.word(Number(retry), 'second')})`
         : '';
     return { ok: false, error: detail + suffix };
   }

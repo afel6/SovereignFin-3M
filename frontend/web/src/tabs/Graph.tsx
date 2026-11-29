@@ -149,6 +149,9 @@ export default function Graph({ active }: { active: boolean }) {
   const webgl = hasWebGL();
   const { view, note } = pickView({ webgl, width, reducedMotion: reduced, choice });
   const shownNode: KgNode | null = kg.nodes.find((n) => n.id === (selected ?? focusId)) ?? null;
+  // The drawing is one node's neighbourhood, or under Show all the most connected nodes of the whole graph.
+  const centre = kg.nodes.find((n) => n.id === focusId)?.label ?? 'the graph';
+  const drawingTitle = filter.showAll ? 'Facts across the graph' : `Facts around ${centre}`;
   const patch = (next: Partial<GraphFilter>): void => setFilter((f) => ({ ...f, ...next }));
   const props: ViewProps = {
     model, selected, showAll: filter.showAll, sectors, onSelect: setSelected, active, positions,
@@ -164,7 +167,7 @@ export default function Graph({ active }: { active: boolean }) {
         {...toolbarHandlers({ filter, model, view, patch, setSelected, setChoice })}
       />
       <div className="grid-12">
-        <Panel title={`Facts around ${shownNode?.label ?? 'the graph'}`} {...prov} className="span-8">
+        <Panel title={drawingTitle} {...prov} className="span-8">
           <Drawing view={view} props={props} />
         </Panel>
         <Panel title="Selected node" {...prov} className="span-4">

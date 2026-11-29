@@ -25,4 +25,9 @@ describe('MiniGraph', () => {
     render(<MiniGraph ticker="ACME" vendors={miniVendors(kgWith(3), 'ACME')} />);
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe('ACME and its 3 vendors');
   });
+
+  it('names a single vendor in the singular', () => {
+    render(<MiniGraph ticker="ACME" vendors={miniVendors(kgWith(1), 'ACME')} />);
+    expect(screen.getByRole('img').getAttribute('aria-label')).toBe('ACME and its 1 vendor');
+  });
 });

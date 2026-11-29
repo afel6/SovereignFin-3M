@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useApp } from '@/app/context';
 import { WRONG_SHAPES } from '@/test/askShapes';
@@ -12,7 +12,9 @@ import { MSG, RECORDED } from '@/lib/source';
 import type { AskResponse, RecordedAnswer } from '@/lib/types';
 import { AnswerCard, viewOfRecorded } from '@/tabs/agent/AnswerCard';
 import RecordedList from '@/tabs/agent/RecordedList';
+import { companiesIn } from '@/tabs/agent/useRecordedPrefill';
 import { StreamRail, WaitingRail } from '@/tabs/agent/Trace';
+import { readSource } from '@/test/readSource';
 import { renderInApp } from '@/test/renderInApp';
 
 vi.mock('@/tabs/Graph', () => ({ default: () => <div /> }));
@@ -34,7 +36,6 @@ const REPLY: AskResponse = {
   warnings: [],
 };
 const NOT_FOUND = 'The requested call was not made';
-const FS: unknown = await import('node:fs' as string);
 
 afterEach(() => {
   document.documentElement.removeAttribute('data-theme');
@@ -192,7 +193,11 @@ describe('Agent tab live stream', () => {
     expect(fake.calls.filter((c) => c.url === '/ask')).toHaveLength(0);
   });
 
-  const crashing = WRONG_SHAPES.filter(([name]) => ['an object with none of the fields', 'null', 'a citation that is null', 'a chart with only its type', 'a trace step with no fields'].includes(name));
+  const CRASHING = ['an object with none of the fields', 'null', 'a citation that is null', 'a chart with only its type', 'a trace step with no fields'];
+  const crashing = WRONG_SHAPES.filter(([name]) => CRASHING.includes(name));
+  it('finds every shape it names among the wrong shapes, so a renamed one is not skipped', () => {
+    expect(crashing.map(([name]) => name)).toEqual(CRASHING);
+  });
   it.each(crashing)('says only that card cannot be read for an answer of the wrong shape (%s); earlier cards stay', async (_, data) => {
     const user = userEvent.setup();
     const fake = await renderLiveAgent();
@@ -300,19 +305,58 @@ describe('Recorded answer picker', () => {
     const title = screen.getByRole('heading', { level: 4, name: second.question });
     expect(title).toHaveFocus();
   });
+
+  it('shows the recorded answer to a prefilled question, whatever its case and spaces, in its own group', async () => {
+    const recorded = RECORDED.answers.find((a) => a.group === 'benchmark')!;
+    renderInApp(<RecordedList />, { agentPrefill: { question: `  ${recorded.question.toUpperCase()} `, seq: 1 } });
+    const title = await screen.findByRole('heading', { level: 4, name: recorded.question });
+    expect(title).toHaveFocus();
+    expect(screen.getByRole('combobox', { name: /Group/ })).toHaveValue('benchmark');
+    expect(screen.queryByText(/No recorded answer for/)).toBeNull();
+  });
+
+  it('lists the recorded answers about the company a question it has no answer for names, once the names have loaded', async () => {
+    const user = userEvent.setup();
+    const question = 'Which vendors does Hilton Worldwide Holdings Inc. pay late?';
+    expect(RECORDED.answers.some((a) => a.question === question)).toBe(false);
+    renderInApp(<RecordedList />, { agentPrefill: { question, seq: 1 } });
+    expect(await screen.findByText(`No recorded answer for “${question}”.`, { exact: false })).toBeInTheDocument();
+    const about = questionsOf((a) => a.ticker === 'HLT');
+    expect(about.length).toBeGreaterThan(0);
+    await waitFor(() => expect(listed()).toEqual(about));
+    await user.click(screen.getByRole('button', { name: 'Show all recorded answers' }));
+    expect(listed()).toEqual(questionsOf((a) => a.group === 'sample'));
+    expect(screen.queryByText(/No recorded answer for/)).toBeNull();
+  });
+
+  it('finds a company by its ticker as a whole word or by its name without the legal suffix', () => {
+    const names = new Map([['AAPL', 'Apple Inc.'], ['BRK.B', 'Berkshire Hathaway Inc.']]);
+    expect([...companiesIn('Which vendors did apple pay late?', names)]).toEqual([['AAPL', 'apple']]);
+    expect([...companiesIn('Is AAPL late?', names).keys()]).toEqual(['AAPL']);
+    expect([...companiesIn('Is AAPLX late?', names).keys()]).toEqual([]);
+    expect([...companiesIn('Show BRKXB', names).keys()]).toEqual([]);
+    expect([...companiesIn('Show BRK.B', names).keys()]).toEqual(['BRK.B']);
+  });
 });
 
 describe('Step rail width', () => {
-  type Fs = { readFileSync: (path: string, encoding: 'utf8') => string };
-  /** The declarations of the app.css rule for exactly `selector` (vitest hands CSS imports over empty). */
+  /** The declarations of the app.css rule for exactly `selector`. */
   const rule = (selector: string): string => {
-    const css = (FS as Fs).readFileSync('src/styles/app.css', 'utf8');
+    const css = readSource('src/styles/app.css');
     const at = css.indexOf(`${selector}{`);
     return at < 0 ? '' : css.slice(at + selector.length + 1, css.indexOf('}', at));
   };
 
   it('scrolls the rail sideways in its own row, so eight steps never widen a 400 px page', () => {
     expect(rule('.ag-steps').split(';')).toContain('overflow-x:auto');
+  });
+
+  it('shades the edge the steps run past, with covers in the card colour that hide the shade at the ends', () => {
+    const background = rule('.ag-steps').split(';').find((d) => d.startsWith('background:')) ?? '';
+    expect(background).toContain('linear-gradient(to right,var(--surface) 40%,transparent) left center/32px 100% no-repeat local');
+    expect(background).toContain('linear-gradient(to left,var(--surface) 40%,transparent) right center/32px 100% no-repeat local');
+    expect(background).toMatch(/radial-gradient\(farthest-side at 0 50%,[^;]*--ink-3[^;]*left center\/16px 100% no-repeat scroll/);
+    expect(background).toMatch(/radial-gradient\(farthest-side at 100% 50%,[^;]*--ink-3[^;]*right center\/16px 100% no-repeat scroll/);
   });
 
   it('lets the keyboard reach a recorded trace and a live stream rail, which may scroll', () => {

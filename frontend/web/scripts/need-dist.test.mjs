@@ -38,8 +38,7 @@ describe('need-dist', () => {
   it('writes that one line to stderr and returns 1 when the page is missing', () => {
     const written = [];
     expect(main(join(tempDir(), 'index.html'), { write: (text) => written.push(text) })).toBe(1);
-    expect(written).toEqual([`${MISSING}
-`]);
+    expect(written).toEqual([`${MISSING}\n`]);
   });
 
   it('writes nothing and returns 0 when the page is there', () => {

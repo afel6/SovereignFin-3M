@@ -33,9 +33,8 @@ vi.mock('graphology-layout-forceatlas2/worker', () => ({
 
 import { buildGraph, neighbourIds, RELATIONS } from '@/lib/graph';
 import { FOCUS, KG as kg, RICH_MODEL as rich, viewProps } from '@/test/graphFixture';
+import { readSource } from '@/test/readSource';
 import { flatColors, GraphFlat } from './GraphFlat';
-
-const FS: unknown = await import('node:fs' as string);
 
 type Report = (w: number, h: number) => void;
 const watchers = { report: null as Report | null, disconnects: 0 };
@@ -249,10 +248,7 @@ describe('GraphFlat seeding limits', () => {
 });
 
 describe('GraphFlat label colours', () => {
-  // Vitest hands CSS imports over empty, so tokens.css is read from disk (the runner starts in frontend/web); the
-  // page's types have no Node, so fs is typed here.
-  type Fs = { readFileSync: (path: string, encoding: 'utf8') => string };
-  const tokensCss = (FS as Fs).readFileSync('src/styles/tokens.css', 'utf8');
+  const tokensCss = readSource('src/styles/tokens.css');
   type Reducer = (id: string, data: Record<string, unknown>) => Record<string, unknown>;
   const AA = 4.5;
   /** The token blocks of tokens.css: light, the system-dark one and the forced-dark one. */

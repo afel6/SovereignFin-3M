@@ -102,52 +102,53 @@ describe('App navigation and theme', () => {
     expect(window.location.hash).toBe('#data');
   });
 
+  /** Records the element each scrollIntoView call is made on (`mock.contexts`) over the stand-in setup.ts installs;
+   * mockRestore puts that stand-in back for the rest of the file. */
+  const recordScrolls = () => vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined);
+
   it('scrolls the chosen tab into view in the strip, which runs past the edge on a phone', async () => {
-    const scrolled: { el: Element; opts: unknown }[] = [];
-    const scrollIntoView = vi.fn(function (this: Element, opts: unknown) { scrolled.push({ el: this, opts }); });
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true });
+    const scrolls = recordScrolls();
+    window.location.hash = '#evidence';
     try {
       await renderRecorded();
-      await userEvent.click(await screen.findByRole('tab', { name: 'Evidence' }));
-      await waitFor(() => expect(scrolled.at(-1)?.el).toBe(screen.getByRole('tab', { name: 'Evidence' })));
-      expect(scrolled.at(-1)?.opts).toMatchObject({ block: 'nearest', inline: 'nearest' });
+      const evidence = await screen.findByRole('tab', { name: 'Evidence' });
+      await waitFor(() => expect(scrolls.mock.contexts.at(-1)).toBe(evidence));
+      scrolls.mockClear();
+      await userEvent.click(screen.getByRole('tab', { name: 'Data' }));
+      await waitFor(() => expect(scrolls.mock.contexts.at(-1)).toBe(screen.getByRole('tab', { name: 'Data' })));
+      expect(scrolls.mock.calls.at(-1)?.[0]).toMatchObject({ block: 'nearest', inline: 'nearest' });
     } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      scrolls.mockRestore();
     }
   });
 
   it('scrolls the tab named in the address into view on a direct load, with no click', async () => {
-    const scrolled: Element[] = [];
-    const scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true });
-    window.location.hash = '#evidence';
+    const scrolls = recordScrolls();
+    window.location.hash = '#data';
     try {
       await renderRecorded();
-      const evidence = await screen.findByRole('tab', { name: 'Evidence' });
-      await waitFor(() => expect(scrolled).toContain(evidence));
+      const data = await screen.findByRole('tab', { name: 'Data' });
+      await waitFor(() => expect(scrolls.mock.contexts.at(-1)).toBe(data));
     } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      scrolls.mockRestore();
     }
   });
 
   it('scrolls the chosen tab into view again once the web fonts have loaded and widened the tabs', async () => {
-    const scrolled: Element[] = [];
-    const scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true });
+    const scrolls = recordScrolls();
     let fontsLoaded = (): void => undefined;
     const ready = new Promise<void>((resolve) => { fontsLoaded = resolve; });
     Object.defineProperty(document, 'fonts', { value: { ready }, configurable: true });
-    window.location.hash = '#evidence';
+    window.location.hash = '#agent';
     try {
       await renderRecorded();
-      const evidence = await screen.findByRole('tab', { name: 'Evidence' });
-      await waitFor(() => expect(scrolled).toContain(evidence));
-      const before = scrolled.length;
+      const agent = await screen.findByRole('tab', { name: 'Agent' });
+      await waitFor(() => expect(scrolls.mock.contexts.at(-1)).toBe(agent));
+      scrolls.mockClear();
       await act(async () => { fontsLoaded(); await ready; });
-      expect(scrolled.length).toBeGreaterThan(before);
-      expect(scrolled.at(-1)).toBe(evidence);
+      expect(scrolls.mock.contexts.at(-1)).toBe(agent);
     } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      scrolls.mockRestore();
       delete (document as { fonts?: unknown }).fonts;
     }
   });

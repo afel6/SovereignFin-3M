@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppState } from '@/app/context';
 import { monthsBetween } from '@/lib/format';
 import { SNAPSHOT } from '@/lib/source';
-import type { Exhibit, ExhibitRow, FlagRow, Panel, RedflagsShape, WindowRow, WindowsPanel } from '@/lib/types';
+import type { Exhibit, ExhibitRow, FlagRow, Panel, ReasonRow, RedflagsShape, WindowRow, WindowsPanel } from '@/lib/types';
 import RedFlags from '@/tabs/RedFlags';
 import { renderInApp } from '@/test/renderInApp';
 
@@ -117,6 +117,23 @@ describe('Red flags tab with other red-flags data', () => {
     expect(vi.mocked(state.openCompany).mock.calls[0][0]).toBe(EXHIBIT_TICKER);
   });
 
+  it('words a case of one flagged invoice in the singular: title and chart label', async () => {
+    const rows = [exhibitRow(FLAGGED_DATES[0], 0, true), ...OTHER_DATES.map((d, i) => exhibitRow(d, 5 + i, false))];
+    renderWith({ exhibit: { ...exhibit, rows } });
+    expect(await screen.findByRole('heading', { name: '1 invoice in 1 day, just under the $10,000 approval limit' })).toBeInTheDocument();
+    expect(screen.getByRole('img', {
+      name: '3 invoices from one vendor; 1 is flagged and sits just under the $10,000.00 approval limit.',
+    })).toBeInTheDocument();
+  });
+
+  it('words the chart label of several flagged invoices in the plural', async () => {
+    renderWith({ exhibit });
+    await screen.findByRole('heading', { name: /approval limit/ });
+    expect(screen.getByRole('img', {
+      name: '7 invoices from one vendor; 5 are flagged and sit just under the $10,000.00 approval limit.',
+    })).toBeInTheDocument();
+  });
+
   const tag = () => document.querySelector('.exhibit .ex-head .tag')?.textContent ?? null;
 
   it.each([
@@ -167,6 +184,18 @@ describe('Red flags tab with other red-flags data', () => {
     expect(screen.queryByTestId('windows-note')).toBeNull();
   });
 
+  it('words a first window of one flag in the singular', async () => {
+    renderWith({ windows: windows(1, 300, 412) });
+    expect(await screen.findByText(
+      'Of 713 flags, 1 (0%) is in the training window, 300 in validation and 412 in the held-out test window.',
+    )).toBeInTheDocument();
+  });
+
+  it('words one flag in no window, with no window rows, in the singular', async () => {
+    renderWith({ windows: { ...panel<WindowRow>([]), outside: { invoices: 9, flagged: 1 } } });
+    expect(await screen.findByText('Of 1 flag, 1 is in no window.')).toBeInTheDocument();
+  });
+
   it('counts flags outside every window in the total and shows the panel note when present', async () => {
     const note = 'Some scored invoices fall in no model window: their event date is after the test window.';
     renderWith({ windows: { ...windows(1700, 300, 400), outside: { invoices: 900, flagged: 100 }, note } });
@@ -188,6 +217,26 @@ describe('Red flags tab with other red-flags data', () => {
     renderWith({ exhibit: undefined, exhibit_note: undefined });
     expect(await screen.findByText('This snapshot has no exhibit case to draw.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open the company with the most flags' })).toBeInTheDocument();
+  });
+});
+
+describe('Red flags headline', () => {
+  const flagged = SNAPSHOT.summary.totals.rows[0].flagged_count;
+  const reasons = (noReason: number): Panel<ReasonRow> => panel<ReasonRow>([
+    { reason_kind: 'weekend_payment', invoice_count: flagged - noReason, flagged_amount: 1 },
+    { reason_kind: null, invoice_count: noReason, flagged_amount: 1 },
+  ]);
+
+  const lead = async (): Promise<string> => (await screen.findByText(/^Out of /)).textContent ?? '';
+
+  it('says how many flags name their rule, in the singular for one', async () => {
+    renderWith({ reasons: reasons(flagged - 1) });
+    expect(await lead()).toMatch(/\. 1 of the flags names the rule the invoice or its payment broke,/);
+  });
+
+  it('says how many flags name their rule, in the plural for two', async () => {
+    renderWith({ reasons: reasons(flagged - 2) });
+    expect(await lead()).toMatch(/\. 2 of the flags name the rule the invoice or its payment broke,/);
   });
 });
 

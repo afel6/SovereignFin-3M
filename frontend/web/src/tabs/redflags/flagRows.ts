@@ -77,7 +77,7 @@ export interface CountInput {
 
 export interface CountParts { before: string; after: string }
 
-const are = (n: number): string => (n === 1 ? 'is' : 'are');
+const are = (n: number): string => fmt.word(n, 'is', 'are');
 
 /** The count line of one company: against its flagged invoices with no reason filter; with one, among the listed
  * flags of that kind only, since no total of one company's flags of one kind is known. */
@@ -85,7 +85,7 @@ function companyParts(c: CountInput, ticker: string, total: number | null, order
   if (c.filter !== null) {
     return { before: '', after: ` of the ${fmt.int(c.listing.rows.length)} listed flags of this kind ${are(c.shown)} of ${ticker}${order}` };
   }
-  if (total === null) return { before: 'Showing ', after: ` listed ${c.shown === 1 ? 'flag' : 'flags'} of ${ticker}${order}` };
+  if (total === null) return { before: 'Showing ', after: ` listed ${fmt.word(c.shown, 'flag')} of ${ticker}${order}` };
   return { before: 'Showing ', after: ` of ${fmt.count(total, 'flagged invoice')} of ${ticker}${order}` };
 }
 
@@ -101,8 +101,9 @@ export function countParts(c: CountInput): CountParts {
   return { before: '', after: ` of the ${fmt.int(c.listed)} listed flags ${are(c.shown)} of this kind${inAll}${order}` };
 }
 
-/** The sentence when every listed score is the same, else null. */
-export function tieNote(rows: FlagRow[]): string | null {
-  if (rows.length < 2 || rows.some((r) => r.score !== rows[0].score)) return null;
+/** The sentence when every listed score is the same and the rows are sorted by score, so the transaction id alone
+ * orders them (as sortRows breaks ties); else null. */
+export function tieNote(rows: FlagRow[], sort: Sort): string | null {
+  if (sort.key !== 'score' || rows.length < 2 || rows.some((r) => r.score !== rows[0].score)) return null;
   return `All ${rows.length} listed flags tie at score ${fmt.score(rows[0].score)}; ties are ordered by transaction id.`;
 }

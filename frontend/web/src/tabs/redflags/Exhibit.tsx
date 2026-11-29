@@ -51,7 +51,7 @@ function inWindow(date: string, w: WindowRow): boolean {
 }
 
 /** The tag of the window the anchor's event date (payment date, else invoice date) falls in; null when unknown. */
-export function windowTag(exhibit: ExhibitData, windows: readonly WindowRow[] | undefined): string | null {
+function windowTag(exhibit: ExhibitData, windows: readonly WindowRow[] | undefined): string | null {
   const anchor = exhibit.rows.find((r) => r.txn_id === exhibit.anchor_txn_id);
   if (!anchor || !windows) return null;
   const at = windows.find((w) => inWindow(anchor.paid_on ?? anchor.invoice_date, w));
@@ -149,8 +149,9 @@ function Chart({ rows, threshold }: { rows: ExhibitRow[]; threshold: number | nu
   const bw = W / Math.max(rows.length, 1);
   const bars = rows.map((r, i) => ({ r, i, x: i * bw + bw * BAR_INSET, w: bw * BAR_WIDTH }));
   const flagged = bars.filter((b) => b.r.flagged);
-  const limit = threshold === null ? '' : ` and sit just under the ${fmt.usd(threshold)} approval limit`;
-  const label = `${fmt.count(rows.length, 'invoice')} from one vendor; ${flagged.length} ${flagged.length === 1 ? 'is' : 'are'} flagged${limit}.`;
+  const n = flagged.length;
+  const limit = threshold === null ? '' : ` and ${fmt.word(n, 'sits', 'sit')} just under the ${fmt.usd(threshold)} approval limit`;
+  const label = `${fmt.count(rows.length, 'invoice')} from one vendor; ${n} ${fmt.word(n, 'is', 'are')} flagged${limit}.`;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" width="100%" aria-label={label}>
       {bars.map((b) => <Bar key={b.r.txn_id} b={b} y={y} still={still} />)}
@@ -171,7 +172,7 @@ function Case({ exhibit, windows, openCompany }: Pick<ExhibitProps, 'windows' | 
   const inDays = `in ${fmt.count(days, 'day')}`;
   const title = exhibit.threshold === null
     ? `${fmt.count(n, 'flagged invoice')} ${inDays} from one vendor`
-    : `${fmt.count(n, 'invoice')} ${inDays}, ${n === 1 ? 'just' : 'each just'} under the $${fmt.int(exhibit.threshold)} approval limit`;
+    : `${fmt.count(n, 'invoice')} ${inDays}, ${fmt.word(n, 'just', 'each just')} under the $${fmt.int(exhibit.threshold)} approval limit`;
   const tag = windowTag(exhibit, windows);
   const span = paid.length === 0 ? '' : `, ${fmt.date(paid[0])} to ${fmt.date(paid[paid.length - 1])}`;
   return (

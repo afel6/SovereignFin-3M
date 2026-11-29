@@ -98,7 +98,7 @@ function useActiveTabInView(tab: TabId, reduced: boolean, shown: boolean): RefOb
       active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
     };
     show();
-    // jsdom and older browsers have no FontFaceSet; its ready promise resolves even when a font fails to load.
+    // A browser without FontFaceSet has no document.fonts; its ready promise resolves even when a font fails to load.
     void document.fonts?.ready.then(show);
     return () => { live = false; };
   }, [tab, reduced, shown]);

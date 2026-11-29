@@ -75,8 +75,10 @@ function streamBody(onAbort: (stop: () => void) => void): { body: ReadableStream
     start(c) { ctrl = c; },
     cancel() { cancelled = true; },
   });
+  // A closed, errored or cancelled stream's controller throws a TypeError: the reader already cancelled or the stream
+  // already ended, so the bytes have nowhere to go. Any other error is a misused fake and fails the test.
   const safely = (act: () => void): void => {
-    try { act(); } catch { /* the reader already cancelled or the stream already ended */ }
+    try { act(); } catch (e) { if (!(e instanceof TypeError)) throw e; }
   };
   onAbort(() => safely(() => ctrl.error(abortError())));
   const controls: FakeStream = {

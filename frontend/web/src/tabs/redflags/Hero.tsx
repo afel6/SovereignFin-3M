@@ -93,7 +93,7 @@ export function Hero({ summary, query, redflags, children }: HeroProps) {
         </div>
         <p className="lead">
           {`Out of ${fmt.count(summary.txn_count, 'invoice')} from ${fmt.count(summary.company_count, 'company', 'companies')}, ${period}. `}
-          {`${fmt.int(named)} of the flags ${named === 1 ? 'names' : 'name'} the rule the invoice or its payment broke, so an analyst can check them in seconds.`}
+          {`${fmt.int(named)} of the flags ${fmt.word(named, 'names', 'name')} the rule the invoice or its payment broke, so an analyst can check them in seconds.`}
         </p>
         <dl className="kpis">
           <AmountKpi row={summary} query={query} delayMs={KPI_DELAYS_MS[0]} />

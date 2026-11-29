@@ -13,3 +13,15 @@ describe('fmt.count', () => {
     expect(fmt.count(n, one, many)).toBe(text);
   });
 });
+
+describe('fmt.word', () => {
+  it.each([
+    [1, 'is', 'are', 'is'],
+    [0, 'is', 'are', 'are'],
+    [2, 'is', 'are', 'are'],
+    [1, 'second', undefined, 'second'],
+    [20, 'second', undefined, 'seconds'],
+  ] as [number, string, string | undefined, string][])('words %i as "%s" or "%s"', (n, one, many, word) => {
+    expect(fmt.word(n, one, many)).toBe(word);
+  });
+});

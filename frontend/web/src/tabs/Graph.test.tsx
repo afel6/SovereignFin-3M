@@ -27,7 +27,7 @@ vi.mock('@/tabs/graph/GraphFlat', async () => {
   };
 });
 
-import { NOTE, factsOf } from '@/lib/graph';
+import { NOTE, RELATIONS, buildGraph, defaultFocus, factsOf } from '@/lib/graph';
 import { SNAPSHOT } from '@/lib/source';
 import { fmt } from '@/lib/format';
 import Graph from '@/tabs/Graph';
@@ -206,6 +206,31 @@ describe('Graph tab show all', () => {
     await user.click(btn);
     expect(btn).toHaveAttribute('aria-pressed', 'true');
     expect(await screen.findByText(/Showing the 800 most connected of 1,866 nodes/)).toBeInTheDocument();
+  });
+});
+
+describe('Graph tab drawing title', () => {
+  const focus = kg.nodes.find((n) => n.id === defaultFocus(kg))!;
+  const drawn = buildGraph(kg, { focus: focus.id, sector: null, relations: RELATIONS.filter((r) => r !== 'shares_vendor_with'), showAll: false }, null);
+  const title = (name: string | RegExp) => screen.findByRole('heading', { level: 3, name });
+
+  it('names the company the drawing is around, and no one company under Show all', async () => {
+    const user = userEvent.setup();
+    setup(1280);
+    expect(await title(`Facts around ${focus.label}`)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Show all 6,447 facts' }));
+    expect(await title('Facts across the graph')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 3, name: /^Facts around/ })).toBeNull();
+  });
+
+  it('keeps naming the centre of the drawing when a node in it is selected', async () => {
+    const user = userEvent.setup();
+    const near = drawn.nodes.find((n) => n.type === 'vendor' && kg.nodes.filter((m) => m.label === n.label).length === 1)!;
+    setup(1280);
+    await user.type(await screen.findByRole('textbox', { name: 'Find a node' }), near.label);
+    await user.click(within(await screen.findByRole('list', { name: 'Matching nodes' })).getByRole('button', { name: near.label }));
+    expect(await screen.findByRole('heading', { level: 4, name: near.label })).toBeInTheDocument();
+    expect(await title(`Facts around ${focus.label}`)).toBeInTheDocument();
   });
 });
 
