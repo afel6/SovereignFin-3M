@@ -64,9 +64,10 @@ def test_panel_values_are_json_safe(db):
     }
     db.returns["run_named"] = lambda name, params: [row]
     out = shapes._panel("dash_company", {"ticker": "AAPL"})
+    assert db.calls[0][1] == ("dash_company", {"ticker": "AAPL"})
     assert out == {
         "query": "dash_company",
-        "params": {"ticker": "AAPL"},
+        "params": {"ticker": "AAPL", "min_score": 0.5, "min_days_late": 15},
         "rows": [
             {
                 "d": 1.5,
@@ -86,20 +87,25 @@ def test_panel_values_are_json_safe(db):
 
 
 def test_summary_shape(db):
-    """Fails if summary is not one dash_summary panel under totals."""
-    assert shapes.build_shape("summary") == {"totals": expected_panel("dash_summary", {})}
+    """Fails if summary is not one dash_summary panel under totals with its flag score."""
+    totals = expected_panel("dash_summary", {"min_score": 0.5})
+    assert shapes.build_shape("summary") == {"totals": totals}
     assert [(c[0], c[1]) for c in db.calls] == [("run_named", ("dash_summary", {}))]
 
 
 def test_data_shape(db):
-    """Catches a data shape with a missing or mismatched panel key."""
+    """Catches a mismatched panel key, a fixed bind left out of params or sent by the caller."""
     names = {
-        "spend_sector_month": "dash_spend_sector_month",
-        "top_vendors": "dash_top_vendors",
-        "late_rate": "dash_late_rate",
-        "days_to_pay": "dash_days_to_pay",
+        "spend_sector_month": ("dash_spend_sector_month", {}),
+        "top_vendors": ("dash_top_vendors", {"limit": 100}),
+        "late_rate": ("dash_late_rate", {"min_days_late": 15}),
+        "days_to_pay": ("dash_days_to_pay", {"bucket_days": 5}),
     }
-    assert shapes.build_shape("data") == {k: expected_panel(q, {}) for k, q in names.items()}
+    shape = shapes.build_shape("data")
+    assert shape == {k: expected_panel(q, params) for k, (q, params) in names.items()}
+    assert shape["late_rate"]["params"] == {"min_days_late": 15}
+    assert shape["days_to_pay"]["params"] == {"bucket_days": 5}
+    assert [c[1] for c in db.calls] == [(q, {}) for q, _ in names.values()]
 
 
 def test_build_shape_rejects_unknown_name_and_params(db):
@@ -121,10 +127,13 @@ def test_build_company_calls_and_shape(db):
         ("late_payments", late),
         ("vendor_payments", {**unb, "limit": 10}),
     ]
+    company = {"ticker": "MSFT", "min_score": 0.5, "min_days_late": 15}
     assert out == {
         "ticker": "MSFT",
-        "company": expected_panel("dash_company", {"ticker": "MSFT"}),
-        "top_flags": expected_panel("dash_top_flags", {"limit": 10, "ticker": "MSFT"}),
+        "company": expected_panel("dash_company", company),
+        "top_flags": expected_panel(
+            "dash_top_flags", {"limit": 10, "ticker": "MSFT", "min_score": 0.5}
+        ),
         "late_payments": expected_panel("late_payments", late),
         "vendors": expected_panel("vendor_payments", {**unb, "limit": 10}),
     }

@@ -173,24 +173,24 @@ def test_heatmap_states_event_months(red):
     """Fails if the heatmap panel lacks month_basis 'event' or changes its query or params."""
     assert shapes.build_shape("redflags")["heatmap"] == {
         "query": "dash_flag_heatmap",
-        "params": {},
+        "params": {"min_score": 0.5},
         "rows": [{"name": "dash_flag_heatmap", "month": "2023-01-01"}],
         "month_basis": "event",
     }
 
 
 def test_top_flags_and_reasons_unchanged(red):
-    """Fails if top_flags gains a kind param or a key, or the limit of 100 changes."""
+    """Fails if top_flags gains a kind param or a key, the limit of 100 or a fixed bind changes."""
     shape = shapes.build_shape("redflags")
     assert shape["top_flags"] == {
         "query": "dash_top_flags",
-        "params": {"limit": 100, "ticker": None},
+        "params": {"limit": 100, "ticker": None, "min_score": 0.5},
         "rows": [json_row(flag_row(None))],
     }
     assert {"limit": 100, "ticker": None} in calls_to(red, "dash_top_flags")
     assert shape["reasons"] == {
         "query": "dash_flag_reasons",
-        "params": {},
+        "params": {"min_score": 0.5},
         "rows": [{"name": "dash_flag_reasons", "month": "2023-01-01"}],
     }
 
@@ -203,7 +203,8 @@ def test_top_by_kind_has_a_top_25_panel_per_kind(red):
         params = {"limit": 25, "ticker": None, "kind": kind}
         assert params in calls_to(red, "dash_top_flags")
         rows = [] if kind == NO_FLAG_KIND else [json_row(flag_row(kind))]
-        assert by_kind[kind] == {"query": "dash_top_flags", "params": params, "rows": rows}
+        shown = {**params, "min_score": 0.5}
+        assert by_kind[kind] == {"query": "dash_top_flags", "params": shown, "rows": rows}
 
 
 def test_kind_with_no_flags_is_an_empty_panel(red):
@@ -217,7 +218,8 @@ def test_windows_are_bound_from_the_training_split(red):
     windows = shapes.build_shape("redflags")["windows"]
     bound = bound_windows(rdl_engine.data.WINDOWS)
     assert calls_to(red, "dash_flag_windows") == [bound]
-    assert windows["params"] == {k: None if v is None else v.isoformat() for k, v in bound.items()}
+    dates = {k: None if v is None else v.isoformat() for k, v in bound.items()}
+    assert windows["params"] == {**dates, "min_score": 0.5}
     assert windows["query"] == "dash_flag_windows"
 
 

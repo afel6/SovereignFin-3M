@@ -108,12 +108,17 @@ def _json_value(value: object) -> object:
 
 
 def _panel(query: str, params: Mapping[str, object] | None = None) -> dict[str, Any]:
-    """One named query's rows, JSON-safe, with the query and parameters that gave them."""
+    """One named query's rows, JSON-safe, with the query and every parameter it bound.
+
+    The params are the caller's and the values the query binds itself (queries.FIXED_PARAMS,
+    which win as they do in run_named), such as the late-payment grace days.
+    """
     bound = dict(params or {})
     rows = queries.run_named(query, bound)
+    used = {**bound, **queries.FIXED_PARAMS.get(query, {})}
     return {
         "query": query,
-        "params": {key: _json_value(value) for key, value in bound.items()},
+        "params": {key: _json_value(value) for key, value in used.items()},
         "rows": [{key: _json_value(value) for key, value in row.items()} for row in rows],
     }
 
