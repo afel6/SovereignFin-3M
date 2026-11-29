@@ -108,7 +108,7 @@ jobs:
     # skipped required check would let a stale page through.
     name: web
     runs-on: ubuntu-latest
-    # Locally npm ci 30-74 s, tests 51-118 s, check:rebuild (two builds) 19-62 s, test:dist 10 s; 15 min only catches a hang.
+    # Locally npm ci 27-44 s, tests 64-67 s, check:rebuild (two builds) 32 s, test:dist 2-3 s; 15 min only catches a hang.
     timeout-minutes: 15
     defaults:
       run:
