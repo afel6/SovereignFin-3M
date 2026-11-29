@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 from pathlib import Path
 
@@ -8,17 +9,20 @@ import pytest
 
 from atlas_kv.api import Triple
 from atlas_kv.contrib import extract_triples as m5
+from orchestrator import llm
 from orchestrator.llm import LLMError
 
+CONTEXT = "Acme sells cloud computing services in Texas."
 
-def cleaned(count=1):
+
+def cleaned(count=1, context=CONTEXT):
     return pd.DataFrame(
         [
             {
                 "row_id": f"row-{i}",
                 "ticker": "ACME",
                 "company_name": "Acme Corp",
-                "context": "Acme sells cloud computing services in Texas.",
+                "context": context,
             }
             for i in range(count)
         ]
@@ -39,6 +43,21 @@ def fake(*items):
         return schema.model_validate({"candidates": items})
 
     return complete
+
+
+def recording(calls, *items):
+    def complete(*args, **kwargs):
+        calls.append(args)
+        return fake(*items)(*args, **kwargs)
+
+    return complete
+
+
+def one_line(text):
+    lines = text.splitlines()
+    assert len(lines) == 1, text
+    assert lines[0].startswith("extract_triples: ")
+    return lines[0]
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +98,15 @@ def test_grounding(overrides, tail, reason):
     assert triple.extractor
 
 
+def test_grounding_uses_casefold_not_lower():
+    triples, rejected, errors = m5.extract_triples(
+        cleaned(context="Acme has its head office on the Straße in Berlin."),
+        complete=fake(candidate(relation="headquartered_in", tail="STRASSE")),
+    )
+    assert (rejected, errors) == ({}, {})
+    assert [triple.tail for triple in triples] == ["STRASSE"]
+
+
 def test_multiple_candidates():
     triples, rejected, errors = m5.extract_triples(
         cleaned(),
@@ -87,6 +115,56 @@ def test_multiple_candidates():
     assert len(triples) == 1
     assert rejected == {"empty_tail": 1, "tail_not_in_context": 1}
     assert not errors
+
+
+def test_malformed_candidate_keeps_the_valid_ones(monkeypatch):
+    malformed = [candidate(confidence=None), candidate(tail=None), candidate(relation=7), "x"]
+    reply = json.dumps({"candidates": [candidate(), *malformed]})
+    stub = llm.StubLLM([reply])
+    monkeypatch.setattr(llm, "stub", stub)
+    triples, rejected, errors = m5.extract_triples(cleaned())
+    assert [(triple.tail, triple.confidence) for triple in triples] == [
+        ("cloud computing services", 0.9)
+    ]
+    assert rejected == {"malformed_candidate": len(malformed)}
+    assert not errors
+    assert len(stub.calls) == 1
+    system_message = stub.calls[0].messages[0]["content"]
+    assert '"required": ["relation", "tail", "confidence"]' in system_message
+
+
+def test_identical_triples_are_kept_once():
+    triples, rejected, errors = m5.extract_triples(
+        cleaned(2),
+        complete=fake(
+            candidate(),
+            candidate(confidence=0.5),
+            candidate(tail=" cloud computing services "),
+            candidate(tail="Texas"),
+            candidate(relation="uses_technology"),
+        ),
+    )
+    assert (rejected, errors) == ({}, {})
+    assert [
+        (triple.source_id, triple.relation.value, triple.tail, triple.confidence)
+        for triple in triples
+    ] == [
+        (row_id, relation, tail, confidence)
+        for row_id in ("row-0", "row-1")
+        for relation, tail, confidence in [
+            ("offers_product", "cloud computing services", 0.9),
+            ("offers_product", "Texas", 0.9),
+            ("uses_technology", "cloud computing services", 0.9),
+        ]
+    ]
+
+
+def test_extractor_reads_the_model_variable_as_given(monkeypatch):
+    monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.delenv("SF_LLM_BASE_URL", raising=False)
+    monkeypatch.setenv("SF_LLM_FAST_MODEL", " test/model ")
+    (triple,), _, _ = m5.extract_triples(cleaned(), complete=fake(candidate()))
+    assert triple.extractor == "llm: test/model "
 
 
 def test_failed_row_does_not_stop_extraction():
@@ -103,21 +181,117 @@ def test_failed_row_does_not_stop_extraction():
     assert errors == {"rate_limited": 1}
 
 
+def test_cli_summary_line(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "cleaned.parquet"
+    cleaned(3).to_parquet(source, index=False)
+    replies = iter(
+        [
+            fake(candidate()),
+            fake(candidate(tail="quantum networks")),
+            None,
+        ]
+    )
+
+    def complete(*args, **kwargs):
+        reply = next(replies)
+        if reply is None:
+            raise LLMError("rate_limited", "Test rate limit")
+        return reply(*args, **kwargs)
+
+    monkeypatch.setattr(m5, "complete_json", complete)
+    argv = ["--cleaned", str(source), "--out", str(tmp_path / "t.parquet"), "--delay-seconds", "0"]
+    assert m5.main(argv) == 0
+    captured = capsys.readouterr()
+    assert captured.out == (
+        "accepted=1 rejected={'tail_not_in_context': 1} errors={'rate_limited': 1}\n"
+    )
+    assert captured.err == ""
+
+
 def test_cli_unconfigured(tmp_path, monkeypatch, capsys):
     source = tmp_path / "cleaned.parquet"
     output = tmp_path / "triples.parquet"
     cleaned().to_parquet(source, index=False)
+    message = "Cloud mode is not configured: set the test provider."
 
     def complete(*args, **kwargs):
-        raise LLMError("not_configured", "Test missing configuration")
+        raise LLMError("not_configured", message)
 
     monkeypatch.setattr(m5, "complete_json", complete)
     assert m5.main(["--cleaned", str(source), "--out", str(output)]) == 1
     captured = capsys.readouterr()
-    lines = (captured.out + captured.err).splitlines()
-    assert len(lines) == 1
-    assert "not configured" in lines[0].lower()
+    assert captured.out == ""
+    assert one_line(captured.err) == f"extract_triples: {message}"
+    assert "Traceback" not in captured.err
     assert not output.exists()
+
+
+@pytest.mark.parametrize("option", [["--limit", "-1"], ["--delay-seconds", "nan"]])
+def test_cli_bad_option_is_one_line(tmp_path, monkeypatch, capsys, option):
+    source = tmp_path / "cleaned.parquet"
+    cleaned().to_parquet(source, index=False)
+    calls = []
+    monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
+    argv = ["--cleaned", str(source), "--out", str(tmp_path / "t.parquet"), *option]
+    assert m5.main(argv) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    one_line(captured.err)
+    assert calls == []
+
+
+@pytest.mark.parametrize("column", m5.INPUT_COLUMNS)
+def test_cli_null_in_required_column_is_one_line(tmp_path, monkeypatch, capsys, column):
+    source = tmp_path / "cleaned.parquet"
+    frame = cleaned(2)
+    frame.loc[1, column] = None
+    frame.to_parquet(source, index=False)
+    calls = []
+    monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
+    assert m5.main(["--cleaned", str(source), "--out", str(tmp_path / "t.parquet")]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    one_line(captured.err)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        ["--out", "folder"],
+        ["--out", "file/triples.parquet"],
+        ["--out", "t.parquet", "--sample-out", "folder"],
+        ["--out", "t.parquet", "--sample-out", "file/sample.csv"],
+    ],
+)
+def test_cli_unwritable_output_fails_before_any_llm_call(tmp_path, monkeypatch, capsys, target):
+    source = tmp_path / "cleaned.parquet"
+    cleaned().to_parquet(source, index=False)
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
+    paths = [value if value.startswith("--") else str(tmp_path / value) for value in target]
+    assert m5.main(["--cleaned", str(source), *paths]) == 1
+    assert calls == []
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    one_line(captured.err)
+
+
+def test_cli_write_failure_is_one_line(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "cleaned.parquet"
+    cleaned().to_parquet(source, index=False)
+    monkeypatch.setattr(m5, "complete_json", fake(candidate()))
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(m5.pq, "write_table", fail)
+    assert m5.main(["--cleaned", str(source), "--out", str(tmp_path / "t.parquet")]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "disk full" not in one_line(captured.err)
 
 
 @pytest.mark.parametrize("delay", [0, 0.25])
@@ -170,13 +344,13 @@ def test_sample_cap(tmp_path, monkeypatch):
     source = tmp_path / "cleaned.parquet"
     output = tmp_path / "triples.parquet"
     sample = tmp_path / "sample.csv"
-    cleaned().to_parquet(source, index=False)
-    monkeypatch.setattr(m5, "complete_json", fake(*[candidate()] * 201))
-    assert (
-        m5.main(["--cleaned", str(source), "--out", str(output), "--sample-out", str(sample)]) == 0
-    )
-    assert pq.read_table(output).num_rows == 201
-    assert len(sample.read_text(encoding="utf-8").splitlines()) == 201
+    cleaned(m5.SAMPLE_MAX_ROWS + 1).to_parquet(source, index=False)
+    monkeypatch.setattr(m5, "complete_json", fake(candidate()))
+    argv = ["--cleaned", str(source), "--out", str(output), "--sample-out", str(sample)]
+    assert m5.main([*argv, "--delay-seconds", "0"]) == 0
+    assert pq.read_table(output).num_rows == m5.SAMPLE_MAX_ROWS + 1
+    header_and_rows = sample.read_text(encoding="utf-8").splitlines()
+    assert len(header_and_rows) == m5.SAMPLE_MAX_ROWS + 1
 
 
 def test_cli_zero_rows_writes_typed_parquet(tmp_path, monkeypatch):
@@ -207,13 +381,15 @@ def test_cli_missing_input_is_one_line(tmp_path, capsys):
         )
         == 1
     )
-    assert len(capsys.readouterr().out.splitlines()) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    one_line(captured.err)
 
 
 @pytest.mark.needs_data
 def test_live_extraction(tmp_path, monkeypatch):
     monkeypatch.setenv("SF_LLM_PROVIDER", "nvidia")
-    source = Path("data/processed/cleaned_10k_reports.parquet")
+    source = Path(__file__).parents[3] / "data" / "processed" / "cleaned_10k_reports.parquet"
     assert source.is_file(), "Build the reference cleaned Parquet file before the live test."
     key_configured = bool(os.environ.get("NVIDIA_API_KEY", "").strip())
     assert key_configured, "Load NVIDIA_API_KEY before the live test."

@@ -9,12 +9,12 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Protocol
+from typing import Annotated, Any, Protocol
 
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError, WithJsonSchema
 
 from atlas_kv.api import Triple
 from atlas_kv.schema import Relation
@@ -57,7 +57,11 @@ class Candidate(BaseModel):
 
 
 class CandidateBatch(BaseModel):
-    candidates: list[Candidate]
+    """Model output; each candidate is validated alone, so a malformed one costs only itself."""
+
+    candidates: Annotated[
+        list[Any], WithJsonSchema({"type": "array", "items": Candidate.model_json_schema()})
+    ]
 
 
 class CompleteCandidates(Protocol):
@@ -86,11 +90,31 @@ def _rejection(candidate: Candidate, tail: str, context: str) -> str | None:
     return None
 
 
+def _screen(items: list[Any], context: str) -> tuple[list[Candidate], Counter[str]]:
+    """Split one reply into grounded candidates, tails stripped, and rejection counts."""
+    folded_context = context.casefold()
+    accepted: list[Candidate] = []
+    rejections: Counter[str] = Counter()
+    for item in items:
+        try:
+            candidate = Candidate.model_validate(item)
+        except ValidationError:
+            rejections["malformed_candidate"] += 1
+            continue
+        tail = candidate.tail.strip()
+        reason = _rejection(candidate, tail, folded_context)
+        if reason is None:
+            accepted.append(candidate.model_copy(update={"tail": tail}))
+        else:
+            rejections[reason] += 1
+    return accepted, rejections
+
+
 def _extractor_name() -> str:
-    provider = os.environ.get("SF_LLM_PROVIDER", "").strip() or "nvidia"
+    provider = os.environ.get("SF_LLM_PROVIDER", "") or "nvidia"
     if provider == "stub":
         return "llm:stub"
-    model = os.environ.get("SF_LLM_FAST_MODEL", "").strip()
+    model = os.environ.get("SF_LLM_FAST_MODEL", "")
     if provider == "nvidia":
         model = model or DEFAULT_MODELS["fast"]
     return f"llm:{model or provider}"
@@ -102,12 +126,13 @@ def extract_triples(
     complete: CompleteCandidates | None = None,
     delay_seconds: float = 0,
 ) -> tuple[list[Triple], Counter[str], Counter[str]]:
-    """Return accepted triples, rejection counts, and LLM error counts."""
+    """Return accepted triples (each row_id, relation and tail once), rejection and error counts."""
     complete = complete_json if complete is None else complete
     extractor = _extractor_name()
     triples: list[Triple] = []
     rejections: Counter[str] = Counter()
     errors: Counter[str] = Counter()
+    seen: set[tuple[str, str, str]] = set()
     rows = cleaned.loc[:, list(INPUT_COLUMNS)].itertuples(index=False, name=None)
     for index, (row_id, ticker, company_name, context) in enumerate(rows):
         if index and delay_seconds:
@@ -120,18 +145,18 @@ def extract_triples(
                 raise
             errors[error.kind] += 1
             continue
-        folded_context = context.casefold()
-        for candidate in batch.candidates:
-            tail = candidate.tail.strip()
-            reason = _rejection(candidate, tail, folded_context)
-            if reason is not None:
-                rejections[reason] += 1
+        accepted, row_rejections = _screen(batch.candidates, context)
+        rejections.update(row_rejections)
+        for candidate in accepted:
+            key = (row_id, candidate.relation, candidate.tail)
+            if key in seen:
                 continue
+            seen.add(key)
             triples.append(
                 Triple(
                     head=company_name,
                     relation=Relation(candidate.relation),
-                    tail=tail,
+                    tail=candidate.tail,
                     ticker=ticker,
                     source="tenk",
                     source_id=row_id,
@@ -144,16 +169,29 @@ def extract_triples(
 
 def _write_outputs(triples: list[Triple], parquet_path: Path, sample_path: Path | None) -> None:
     rows = [triple.model_dump(mode="json") for triple in triples]
-    parquet_path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pylist(rows, schema=TRIPLE_SCHEMA), parquet_path)
     if sample_path is not None:
-        sample_path.parent.mkdir(parents=True, exist_ok=True)
         with sample_path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(
                 handle, fieldnames=list(Triple.model_fields), lineterminator="\n"
             )
             writer.writeheader()
             writer.writerows(rows[:SAMPLE_MAX_ROWS])
+
+
+def _prepare_outputs(paths: list[Path]) -> bool:
+    """Create each output's folder; False when one cannot be made or an output is a folder."""
+    try:
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    return not any(path.is_dir() for path in paths)
+
+
+def _fail(message: str) -> int:
+    print(f"extract_triples: {message}", file=sys.stderr)
+    return 1
 
 
 class CliParser(argparse.ArgumentParser):
@@ -180,30 +218,27 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as error:
         return int(error.code)
     except (OSError, ValueError):
-        print("extract_triples: could not resolve the input or output paths.")
-        return 1
+        return _fail("could not resolve the input or output paths.")
 
     try:
         cleaned = pd.read_parquet(args.cleaned, columns=list(INPUT_COLUMNS))
     except (OSError, ValueError, pa.ArrowException):
-        print("extract_triples: could not read the cleaned Parquet or its required columns.")
-        return 1
+        return _fail("could not read the cleaned Parquet or its required columns.")
     if args.limit is not None:
         cleaned = cleaned.head(args.limit)
     if any(not isinstance(value, str) for column in INPUT_COLUMNS for value in cleaned[column]):
-        print("extract_triples: required columns must contain strings without nulls.")
-        return 1
+        return _fail("required columns must contain strings without nulls.")
+    if not _prepare_outputs([path for path in (args.out, args.sample_out) if path is not None]):
+        return _fail("could not prepare the output files; check --out and --sample-out.")
 
     try:
         triples, rejections, errors = extract_triples(cleaned, delay_seconds=args.delay_seconds)
-    except LLMError:
-        print("extract_triples: the LLM is not configured. Check the provider settings.")
-        return 1
+    except LLMError as error:
+        return _fail(str(error))
     try:
         _write_outputs(triples, args.out, args.sample_out)
     except (OSError, ValueError, pa.ArrowException):
-        print("extract_triples: could not write the output files.")
-        return 1
+        return _fail("could not write the output files.")
 
     print(f"accepted={len(triples)} rejected={dict(rejections)} errors={dict(errors)}")
     return 0
