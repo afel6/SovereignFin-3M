@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { FakeFetch } from '@/test/fakeFetch';
+import { App } from '@/app/App';
+import { fmt } from '@/lib/format';
+import { SNAPSHOT } from '@/lib/source';
+import { installFakeFetch, type FakeFetch } from '@/test/fakeFetch';
 import { OK, renderLiveApp, renderRecordedApp } from '@/test/live';
+import { atUrl } from '@/test/pageUrl';
 import type { HealthReply } from '@/lib/types';
 
 const graphBroken = vi.hoisted(() => ({ on: false }));
@@ -46,17 +50,63 @@ async function renderRecorded(): Promise<void> {
 }
 
 describe('App modes', () => {
-  it('a failed health probe shows the recorded badge and banner', async () => {
-    await renderRecorded();
-    await waitFor(() => expect(screen.getByTestId('mode-badge')).toHaveTextContent('Recorded snapshot'));
-    const banner = await screen.findByText(/^Recorded snapshot: no local server answered/);
-    expect(banner.closest('[role="status"]') ?? banner).toHaveAttribute('role', 'status');
+  const SAVED = `${fmt.date(SNAPSHOT.generated_at.slice(0, 10))} (code ${SNAPSHOT.code_version}). The Agent tab replays recorded answers.`;
+  const RECORDED_FOOTER = `Snapshot generated ${SNAPSHOT.generated_at} from code ${SNAPSHOT.code_version}.`;
+  const RECORDED_TITLE = 'Every value on this page is read from the snapshot saved inside it.';
+  const footer = (): string => screen.getByRole('contentinfo').textContent ?? '';
+  const banner = (start: string) => screen.findByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').startsWith(start));
+
+  async function expectRecorded(words: string): Promise<void> {
+    const line = await banner('Recorded snapshot: ');
+    expect(line).toHaveAttribute('role', 'status');
+    expect(line).toHaveTextContent(`Recorded snapshot: ${words} ${SAVED}`);
+    expect(screen.getByTestId('mode-badge')).toHaveTextContent('Recorded snapshot');
+    expect(screen.getByTestId('mode-badge')).toHaveAttribute('title', RECORDED_TITLE);
+    expect(footer()).toContain(RECORDED_FOOTER);
+  }
+
+  it('opened from a file, says it asks no server, and asks none', async () => {
+    const fake = installFakeFetch();
+    await atUrl('file:///C:/app/dist/index.html', async () => {
+      render(<App />);
+      await expectRecorded('opened from a file, this page asks no server and shows data saved on');
+      expect(fake.calls).toHaveLength(0);
+    });
   });
 
-  it('a degraded health reply with postgres down is live and says so', async () => {
+  it('at an address that is not the local server, says that address gave no health reply', async () => {
+    await atUrl('https://example.org/app', async () => {
+      const fake = await renderRecordedApp();
+      await expectRecorded('this page did not come from the local server, and its address gave no health reply, so it shows data saved on');
+      expect(fake.calls.map((c) => c.url)).toEqual(['/health']);
+      expect(screen.queryByText(/local server answered/)).toBeNull();
+    });
+  });
+
+  it('at a local address whose health probe fails, says no local server answered', async () => {
+    const fake = await renderRecordedApp();
+    await expectRecorded('no local server answered the health check, so this page shows data saved on');
+    expect(fake.calls.map((c) => c.url)).toEqual(['/health']);
+  });
+
+  it('live with every source up shows no band and says the data is live', async () => {
+    await renderLiveApp(OK);
+    await waitFor(() => expect(screen.getByTestId('mode-badge')).toHaveTextContent(`Live: ${window.location.host}`));
+    expect(screen.getByTestId('mode-badge')).toHaveAttribute('title', 'This page asks the local server on this machine for its data and answers.');
+    expect(footer()).toBe('Live data from the local server on this machine. Numbers marked ✓ are recomputed by python verify.py.');
+    expect(screen.queryByText(/^Recorded snapshot:|is down:/)).toBeNull();
+  });
+
+  it('live with postgres down says which panels show the snapshot, in the band and the footer', async () => {
     await renderLive(POSTGRES_DOWN);
     await waitFor(() => expect(screen.getByTestId('mode-badge')).toHaveTextContent(`Live: ${window.location.host}`));
-    expect(await screen.findByText('Postgres is down: dashboard panels show the recorded snapshot.')).toBeInTheDocument();
+    expect(await screen.findByText('Postgres is down: panels the server cannot fill from the database show the recorded snapshot.')).toBeInTheDocument();
+    expect(footer()).toBe(
+      'Live from the local server on this machine, but Postgres is down: panels the server cannot fill from the database'
+      + ` show the snapshot generated ${SNAPSHOT.generated_at} from code ${SNAPSHOT.code_version}.`
+      + ' Numbers marked ✓ are recomputed by python verify.py.',
+    );
+    expect(footer()).not.toContain('Live data from');
   });
 
   it('recorded mode never shows a question input on the Agent tab', async () => {

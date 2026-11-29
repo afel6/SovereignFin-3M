@@ -4,7 +4,9 @@ import { READABLE, WRONG_SHAPES } from '@/test/askShapes';
 import { installFakeFetch } from '@/test/fakeFetch';
 import {
   ASK_TIMEOUT_MS, HEALTH_TIMEOUT_MS, MSG, SNAPSHOT, ask, detectMode, getCompany, getShape, probeHealth, questionProblem,
+  recordedReason,
 } from '@/lib/source';
+import { atUrl } from '@/test/pageUrl';
 import type { AskResponse, HealthReply } from '@/lib/types';
 
 const DEGRADED: HealthReply = { status: 'degraded', components: { llm: 'up', qdrant: 'up', postgres: 'down' } };
@@ -33,17 +35,21 @@ describe('probeHealth', () => {
   });
 
   it('asks nothing from a page opened from disk: there is no server to ask, so it is recorded at once', async () => {
-    // vitest's jsdom environment exposes its JSDOM instance, whose URL can be changed for one test.
-    const dom = (globalThis as unknown as { jsdom: { reconfigure: (o: { url: string }) => void } }).jsdom;
-    const before = window.location.href;
     const fake = installFakeFetch();
-    dom.reconfigure({ url: 'file:///C:/app/dist/index.html' });
-    try {
+    await atUrl('file:///C:/app/dist/index.html', async () => {
       expect(await probeHealth()).toEqual(RECORDED_PROBE);
       expect(fake.calls).toHaveLength(0);
-    } finally {
-      dom.reconfigure({ url: before });
-    }
+    });
+  });
+
+  it.each([
+    ['file:///C:/app/dist/index.html', 'disk'],
+    ['http://127.0.0.1:8000/app', 'local'],
+    ['http://localhost:5173/', 'local'],
+    ['https://example.org/app', 'elsewhere'],
+    ['http://192.168.1.5:8000/app', 'elsewhere'],
+  ])('says why a page at %s runs recorded: %s', async (url, why) => {
+    expect(await atUrl(url, recordedReason)).toBe(why);
   });
 
   it('asks exactly /health', async () => {

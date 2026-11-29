@@ -27,11 +27,12 @@ vi.mock('@/tabs/graph/GraphFlat', async () => {
   };
 });
 
-import { NOTE, RELATIONS, buildGraph, defaultFocus, factsOf } from '@/lib/graph';
+import { DEFAULT_RELATIONS, NOTE, buildGraph, factsOf } from '@/lib/graph';
 import { SNAPSHOT } from '@/lib/source';
 import { fmt } from '@/lib/format';
 import Graph from '@/tabs/Graph';
 import FactsPanel from '@/tabs/graph/FactsPanel';
+import { FOCUS } from '@/test/graphFixture';
 import { holdMotionClock } from '@/test/motionClock';
 import { renderInApp } from '@/test/renderInApp';
 import { reduceMotion } from '@/test/reducedMotion';
@@ -167,12 +168,12 @@ describe('Graph tab search and facts', () => {
     for (const f of fields) expect(f.id || f.getAttribute('name'), f.outerHTML.slice(0, 60)).toBeTruthy();
   });
 
-  it('hands the question about late vendors to the agent', async () => {
+  it('hands the agent a question about a company that the knowledge graph answers', async () => {
     const user = userEvent.setup();
     const app = setup(1280);
     await pickApple(user);
     await user.click(await screen.findByRole('button', { name: 'Ask the agent' }));
-    expect(app.askAgent).toHaveBeenCalledWith('Which vendors does Apple Inc. pay late?');
+    expect(app.askAgent).toHaveBeenCalledWith('Which companies share a vendor with Apple Inc.?');
   });
 
   it('asks which companies buy from a vendor, and which operate in a sector', async () => {
@@ -210,8 +211,8 @@ describe('Graph tab show all', () => {
 });
 
 describe('Graph tab drawing title', () => {
-  const focus = kg.nodes.find((n) => n.id === defaultFocus(kg))!;
-  const drawn = buildGraph(kg, { focus: focus.id, sector: null, relations: RELATIONS.filter((r) => r !== 'shares_vendor_with'), showAll: false }, null);
+  const focus = kg.nodes.find((n) => n.id === FOCUS)!;
+  const drawn = buildGraph(kg, { focus: FOCUS, sector: null, relations: DEFAULT_RELATIONS, showAll: false }, null);
   const title = (name: string | RegExp) => screen.findByRole('heading', { level: 3, name });
 
   it('names the company the drawing is around, and no one company under Show all', async () => {
@@ -231,6 +232,16 @@ describe('Graph tab drawing title', () => {
     await user.click(within(await screen.findByRole('list', { name: 'Matching nodes' })).getByRole('button', { name: near.label }));
     expect(await screen.findByRole('heading', { level: 4, name: near.label })).toBeInTheDocument();
     expect(await title(`Facts around ${focus.label}`)).toBeInTheDocument();
+  });
+
+  it('names the new centre when the company chosen moves the drawing', async () => {
+    const user = userEvent.setup();
+    expect(apple.id).not.toBe(FOCUS);
+    setup(1280);
+    expect(await title(`Facts around ${focus.label}`)).toBeInTheDocument();
+    await user.selectOptions(await screen.findByRole('combobox', { name: /Company/ }), apple.id);
+    expect(await title('Facts around Apple Inc.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 3, name: `Facts around ${focus.label}` })).toBeNull();
   });
 });
 

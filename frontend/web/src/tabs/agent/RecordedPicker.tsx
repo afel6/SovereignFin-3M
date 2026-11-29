@@ -54,7 +54,7 @@ export function RecordedPicker(p: RecordedPickerProps) {
       <p className="note">{NOTE_TOP}</p>
       {p.missing && (
         <p className="note" role="status">
-          {`No recorded answer for “${p.missing.question}”. With the local server running, this tab sends questions to the agent.`}
+          {`No recorded answer for “${p.missing.question}”. Opened from the local server at /app, this tab sends questions to the agent.`}
         </p>
       )}
       <Filters {...p} />

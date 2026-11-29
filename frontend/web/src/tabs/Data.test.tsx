@@ -71,9 +71,11 @@ describe('Late payment panel', () => {
     expect(cell.title).toBe(`${sector}, ${fmt.month(month)}: ${lateN} of ${fmt.int(paid)} paid late, ${pct}`);
   });
 
-  const energy = (months: string[]) => months.map((m) => ({
-    sector: 'Energy', month: `${m}-01`, invoice_count: 10, paid_count: 10, late_count: 1, late_rate: 0.1,
-  }));
+  // 1 of 10 paid late before Mar 2023 and 5 of 10 from then on, so the All share shows which months it left out.
+  const energy = (months: string[]) => months.map((m) => {
+    const lateCount = m < '2023-03' ? 1 : 5;
+    return { sector: 'Energy', month: `${m}-01`, invoice_count: 10, paid_count: 10, late_count: lateCount, late_rate: lateCount / 10 };
+  });
   const ROW_MONTHS = ['2023-01', '2023-02', '2023-03', '2023-04', '2023-06'];
   // The axis runs a month past the last row: the data still ends on Jun 30.
   const AXIS = ['2023-01', '2023-02', '2023-03', '2023-04', '2023-05', '2023-06', '2023-07'];
@@ -87,7 +89,7 @@ describe('Late payment panel', () => {
     expect(container.textContent).toContain('Months from Mar 2023 on are hatched');
     expect(container.textContent).toContain('plus the 15-day grace, some invoices could not be late by Jun 30, 2023, the end of the data');
     expect(container.textContent).toContain('Late means paid more than 15 days after the due date.');
-    // The All share leaves the hatched months out: 2 of 20.
+    // The All share leaves the hatched months out: 2 of 20, not the 17 of 50 of every month.
     expect(container.querySelector('td.tot')?.textContent).toBe('10.0%');
   });
 
@@ -106,9 +108,9 @@ describe('Late payment panel', () => {
     expect(hatchedOf(container)).toEqual([]);
     expect(container.textContent).not.toMatch(/hatched|grace|Late means|Incomplete month/);
     expect(container.querySelector('.legend .d-inc')).toBeNull();
-    // Every month counts in the All share: 5 of 50.
-    expect(container.querySelector('td.tot')?.textContent).toBe('10.0%');
-    expect(container.textContent).toContain('Across all months, 10.0% of paid invoices (5 of 50) were late.');
+    // Every month counts in the All share: 17 of 50, not the 2 of 20 a cut at a 15-day grace would leave.
+    expect(container.querySelector('td.tot')?.textContent).toBe('34.0%');
+    expect(container.textContent).toContain('Across all months, 34.0% of paid invoices (17 of 50) were late.');
   });
 
   it('states the 15-day grace the committed snapshot records', async () => {

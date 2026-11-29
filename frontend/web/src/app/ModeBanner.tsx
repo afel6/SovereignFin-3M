@@ -1,14 +1,22 @@
 import { fmt } from '@/lib/format';
-import { SNAPSHOT, type Mode } from '@/lib/source';
+import { recordedReason, SNAPSHOT, type Mode, type RecordedReason } from '@/lib/source';
 import type { HealthReply } from '@/lib/types';
 
+/** Panels with their own files (knowledge graph, results) and data the server built before stay live. */
+export const POSTGRES_DOWN_PANELS = 'panels the server cannot fill from the database show';
 const DOWN_TEXT: [keyof HealthReply['components'], string][] = [
-  ['postgres', 'Postgres is down: dashboard panels show the recorded snapshot.'],
+  ['postgres', `Postgres is down: ${POSTGRES_DOWN_PANELS} the recorded snapshot.`],
   ['llm', 'The language model is down: questions to the agent will fail.'],
   ['qdrant', 'Qdrant is down: questions about 10-K filings will fail.'],
 ];
 
 const BAND = 'mt-4 grid gap-1 rounded-md bg-muted px-4 py-3 text-[13px] text-muted-foreground [&_p]:m-0';
+/** What the page did before it fell back to the snapshot, up to "data saved on <date>". */
+const RECORDED_WHY: Record<RecordedReason, string> = {
+  disk: 'opened from a file, this page asks no server and shows',
+  local: 'no local server answered the health check, so this page shows',
+  elsewhere: 'this page did not come from the local server, and its address gave no health reply, so it shows',
+};
 
 /** The band under the header: says when the page shows the recorded snapshot or a live component is down. */
 export function ModeBanner({ mode, health }: { mode: Mode; health: HealthReply | null }) {
@@ -16,7 +24,7 @@ export function ModeBanner({ mode, health }: { mode: Mode; health: HealthReply |
     return (
       <div className={BAND}>
         <p role="status">
-          Recorded snapshot: no local server answered, so this page shows data saved on{' '}
+          Recorded snapshot: {RECORDED_WHY[recordedReason()]} data saved on{' '}
           {fmt.date(SNAPSHOT.generated_at.slice(0, 10))} (code {SNAPSHOT.code_version}). The Agent tab replays recorded answers.
         </p>
       </div>

@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import { useShape } from '@/app/useShape';
 import { kgProvenance, Panel } from '@/components/Panel';
 import { SourceNote } from '@/components/SourceNote';
-import { buildGraph, defaultFocus, NARROW_PX, pickView, RELATIONS, type GraphFilter, type GraphModel, type GraphView } from '@/lib/graph';
+import { buildGraph, defaultFocus, DEFAULT_RELATIONS, NARROW_PX, pickView, RELATIONS, type GraphFilter, type GraphModel, type GraphView } from '@/lib/graph';
 import { durS, useReducedMotion } from '@/lib/motion';
 import { hasWebGL } from '@/lib/webgl';
 import type { KgNode, KgShape, Relation } from '@/lib/types';
@@ -100,10 +100,6 @@ function Drawing({ view, props }: { view: GraphView; props: ViewProps }) {
 function toggled(list: readonly Relation[], r: Relation): Relation[] {
   return RELATIONS.filter((x) => (x === r ? !list.includes(x) : list.includes(x)));
 }
-
-// A company's neighbourhood opens without shares_vendor_with: those company-to-company facts would join every
-// neighbour to every other and hide the company's own vendors. Its legend chip turns them on.
-const DEFAULT_RELATIONS: readonly Relation[] = RELATIONS.filter((r) => r !== 'shares_vendor_with');
 
 function sectorsOf(kg: KgShape | null): string[] {
   const set = new Set<string>();

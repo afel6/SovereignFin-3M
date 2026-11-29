@@ -7,7 +7,8 @@ import { useApp } from '@/app/context';
 import { RELATION_WORDS } from './shared';
 
 export function questionFor(node: KgNode): string {
-  if (node.type === 'company') return `Which vendors does ${node.label} pay late?`;
+  // The planner sends "Which vendors does X pay late?" to the database; this question goes to the knowledge graph.
+  if (node.type === 'company') return `Which companies share a vendor with ${node.label}?`;
   if (node.type === 'vendor') return `Which companies buy from ${node.label}?`;
   return `Which companies operate in ${node.label}?`;
 }

@@ -4,7 +4,7 @@ import { RICH_MODEL as rich, viewProps } from '@/test/graphFixture';
 import GraphCanvas, { nearestNode } from './GraphCanvas';
 
 type Pen = { lineWidth: number; globalAlpha: number };
-type Call = { name: string; args: number[] & string[]; pen: Pen };
+type Call = { name: string; args: unknown[]; pen: Pen };
 
 /** A 2D context that records every drawing call with the line width and alpha it was made with. */
 function recordingContext(): { calls: Call[] } {
@@ -12,7 +12,7 @@ function recordingContext(): { calls: Call[] } {
   const state: Record<string, unknown> = { lineWidth: 1, globalAlpha: 1 };
   const ctx = new Proxy(state, {
     get: (t, key: string) => (key in t ? t[key] : (...args: unknown[]) => {
-      calls.push({ name: key, args: args as Call['args'], pen: { lineWidth: t.lineWidth as number, globalAlpha: t.globalAlpha as number } });
+      calls.push({ name: key, args, pen: { lineWidth: t.lineWidth as number, globalAlpha: t.globalAlpha as number } });
     }),
     set: (t, key: string, value) => { t[key] = value; return true; },
   });
@@ -21,6 +21,13 @@ function recordingContext(): { calls: Call[] } {
 }
 
 const named = (calls: Call[], name: string): Call[] => calls.filter((c) => c.name === name);
+
+/** Argument `i` of a drawing call, which must be a number (an arc's x, y or radius). */
+function num(c: Call, i: number): number {
+  const v = c.args[i];
+  if (typeof v !== 'number') throw new Error(`${c.name} argument ${i} is not a number`);
+  return v;
+}
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -49,7 +56,7 @@ describe('GraphCanvas', () => {
     const company = rich.nodes.find((n) => n.type === 'company')!;
     const { calls } = recordingContext();
     render(<GraphCanvas {...viewProps(rich)} selected={company.id} />);
-    const radii = named(calls, 'arc').map((c) => c.args[2]);
+    const radii = named(calls, 'arc').map((c) => num(c, 2));
     const i = rich.nodes.indexOf(company);
     expect(radii[i]).toBe(9);
     expect(rich.nodes.filter((n, j) => n.type === 'company' && j !== i).every((n) => radii[rich.nodes.indexOf(n)] === 6)).toBe(true);
@@ -59,7 +66,7 @@ describe('GraphCanvas', () => {
     const { calls } = recordingContext();
     const props = viewProps(rich);
     render(<GraphCanvas {...props} />);
-    const at = named(calls, 'arc').map((c, i) => ({ id: rich.nodes[i]!.id, x: c.args[0], y: c.args[1] }));
+    const at = named(calls, 'arc').map((c, i) => ({ id: rich.nodes[i]!.id, x: num(c, 0), y: num(c, 1) }));
     const alone = at.find((p) => at.every((q) => q === p || Math.hypot(q.x - p.x, q.y - p.y) > 30))!;
     const canvas = screen.getByRole('img', { name: 'Knowledge graph, drawn in 2D' });
     fireEvent.click(canvas, { clientX: alone.x + 3, clientY: alone.y });

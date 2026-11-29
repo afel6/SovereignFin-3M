@@ -8,12 +8,13 @@ import { renderLiveApp } from '@/test/live';
 import { holdMotionClock } from '@/test/motionClock';
 import { reduceMotion } from '@/test/reducedMotion';
 import { frame } from '@/test/sse';
-import { MSG, RECORDED } from '@/lib/source';
+import { MSG, RECORDED, SNAPSHOT } from '@/lib/source';
 import type { AskResponse, RecordedAnswer } from '@/lib/types';
 import { AnswerCard, viewOfRecorded, viewOfReply } from '@/tabs/agent/AnswerCard';
 import RecordedList from '@/tabs/agent/RecordedList';
 import { companiesIn } from '@/tabs/agent/useRecordedPrefill';
 import { StreamRail, WaitingRail } from '@/tabs/agent/Trace';
+import { questionFor } from '@/tabs/graph/FactsPanel';
 import { readSource } from '@/test/readSource';
 import { renderInApp } from '@/test/renderInApp';
 
@@ -317,12 +318,18 @@ describe('Recorded answer picker', () => {
 
   it('lists the recorded answers about the company a question it has no answer for names, once the names have loaded', async () => {
     const user = userEvent.setup();
-    const question = 'Which vendors does Hilton Worldwide Holdings Inc. pay late?';
+    // The question the Knowledge graph tab hands over for a company node.
+    const hilton = SNAPSHOT.kg.nodes.find((n) => n.type === 'company' && n.label === 'Hilton Worldwide Holdings Inc.')!;
+    const question = questionFor(hilton);
+    expect(question).toBe('Which companies share a vendor with Hilton Worldwide Holdings Inc.?');
     expect(RECORDED.answers.some((a) => a.question === question)).toBe(false);
     renderInApp(<RecordedList />, { agentPrefill: { question, seq: 1 } });
-    expect(await screen.findByText(`No recorded answer for “${question}”.`, { exact: false })).toBeInTheDocument();
+    const none = await screen.findByText(`No recorded answer for “${question}”.`, { exact: false });
+    // A page opened from disk asks no server even while one runs: only the page the server sends at /app asks.
+    expect(none).toHaveTextContent('Opened from the local server at /app, this tab sends questions to the agent.');
     const about = questionsOf((a) => a.ticker === 'HLT');
-    expect(about.length).toBeGreaterThan(0);
+    // Among them the recorded knowledge-graph answer to the same question.
+    expect(about).toContain(RECORDED.answers.find((a) => a.id === 'kg:shares_vendor_with:HLT:0')!.question);
     await waitFor(() => expect(listed()).toEqual(about));
     await user.click(screen.getByRole('button', { name: 'Show all recorded answers' }));
     expect(listed()).toEqual(questionsOf((a) => a.group === 'sample'));
@@ -379,5 +386,24 @@ describe('Answer card warnings', () => {
     const line = screen.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').includes(code));
     const words = (line.textContent ?? '').replace(code, '').replace('Warning', '');
     expect(words).toMatch(/[a-z]{3,}/);
+  });
+
+  const wordsOf = (code: string): string => {
+    render(<AnswerCard view={viewOfReply('Which companies share a vendor with Apple Inc.?', { ...REPLY, warnings: [code] })} />);
+    return screen.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').includes(code)).textContent ?? '';
+  };
+
+  it('says the first companies named were kept, as many as the server keeps (orchestrator/entities.py MAX_TICKERS)', () => {
+    const found = /^MAX_TICKERS = (\d+)$/m.exec(readSource('../../orchestrator/entities.py'));
+    if (found === null) throw new Error('MAX_TICKERS not found in orchestrator/entities.py');
+    const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+    const words = wordsOf('TOO_MANY_COMPANIES');
+    expect(words).toContain(`only the first ${NUMBER_WORDS[Number(found[1])]} named were used`);
+    expect(words).not.toMatch(/best/);
+  });
+
+  it('says the knowledge graph may be built but have files that do not match (atlas_kv KGNotBuiltError)', () => {
+    expect(readSource('../../atlas_kv/api.py')).toMatch(/class KGNotBuiltError\(NotImplementedError\):\s+"""The knowledge-graph files are missing or do not match/);
+    expect(wordsOf('KG_NOT_READY')).toContain('the knowledge graph is not built or its files do not match, so it gave no facts');
   });
 });

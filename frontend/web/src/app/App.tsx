@@ -3,7 +3,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import { motion } from 'motion/react';
 import { Toaster } from 'sonner';
 import { AppContext, type AppState, type TabId } from '@/app/context';
-import { ModeBanner } from '@/app/ModeBanner';
+import { ModeBanner, POSTGRES_DOWN_PANELS } from '@/app/ModeBanner';
 import { applyTheme, nextTheme, readTheme, type Theme } from '@/app/theme';
 import { TabBoundary } from '@/components/TabBoundary';
 import { CompanyDrawer } from '@/components/CompanyDrawer';
@@ -55,7 +55,7 @@ function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW_QUERY).matches, () => false);
 }
 
-/** Asks the local server once; a reply that lands after cleanup is ignored. */
+/** Asks the page's own address for /health once; a reply that lands after cleanup is ignored. */
 function useProbe(): Probe | null {
   const [probe, setProbe] = useState<Probe | null>(null);
   useEffect(() => {
@@ -140,8 +140,8 @@ function ModeBadge({ probe }: { probe: Probe }) {
       className="mode"
       data-testid="mode-badge"
       title={recorded
-        ? 'This page does not call a server: every value is read from the snapshot inside it.'
-        : 'Data and answers come from the local server on this machine.'}
+        ? 'Every value on this page is read from the snapshot saved inside it.'
+        : 'This page asks the local server on this machine for its data and answers.'}
     >
       {recorded ? 'Recorded snapshot' : `Live: ${window.location.host}`}
     </span>
@@ -183,14 +183,21 @@ function Panels({ current, visitedGraph, visitedAgent }: { current: Current; vis
   );
 }
 
-function Footer({ live }: { live: boolean }) {
+const SNAPSHOT_MADE = `generated ${SNAPSHOT.generated_at} from code ${SNAPSHOT.code_version}`;
+const VERIFIED = 'Numbers marked ✓ are recomputed by python verify.py.';
+
+/** Where the numbers on screen come from: live (in part from the snapshot while Postgres is down), or the snapshot. */
+function sourceLine(probe: Probe | null): string {
+  if (probe?.mode !== 'live') return `Snapshot ${SNAPSHOT_MADE}.`;
+  return probe.health?.components.postgres === 'down'
+    ? `Live from the local server on this machine, but Postgres is down: ${POSTGRES_DOWN_PANELS} the snapshot ${SNAPSHOT_MADE}.`
+    : 'Live data from the local server on this machine.';
+}
+
+function Footer({ probe }: { probe: Probe | null }) {
   return (
     <footer>
-      <p className="note">
-        {live
-          ? 'Live data from the local server on this machine. Numbers marked ✓ are recomputed by python verify.py.'
-          : `Snapshot generated ${SNAPSHOT.generated_at} from code ${SNAPSHOT.code_version}. Numbers marked ✓ are recomputed by python verify.py.`}
-      </p>
+      <p className="note">{`${sourceLine(probe)} ${VERIFIED}`}</p>
     </footer>
   );
 }
@@ -232,9 +239,9 @@ export function App() {
               <ModeBanner mode={probe.mode} health={probe.health} />
               <Panels current={current} visitedGraph={visitedGraph} visitedAgent={visitedAgent} />
             </>
-          ) : <main><p className="note">Checking for the local server…</p></main>}
+          ) : <main><p className="note">Checking for a server at this page's address…</p></main>}
         </Tabs.Root>
-        <Footer live={probe?.mode === 'live'} />
+        <Footer probe={probe} />
       </div>
       <CompanyDrawer ticker={drawer?.ticker ?? null} opener={drawer?.opener ?? null} onClose={() => setDrawer(null)} />
       <Toaster position={narrow ? 'bottom-center' : 'bottom-right'} visibleToasts={TOAST_VISIBLE} duration={TOAST_MS} />

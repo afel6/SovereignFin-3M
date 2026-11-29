@@ -42,7 +42,7 @@ function nearby(question: string, names: Map<string, string>): Missing {
 }
 
 /** Looks up each new prefill among the recorded answers: `onHit` gets the saved answer; a question with none becomes
- * `missing`, with the nearby answers worked out from the company names on every render, so a prefill that comes before
+ * `missing`, with the nearby answers worked out from the company names as they load, so a prefill that comes before
  * the names have loaded still finds them. `clearMissing` goes back to the full list. */
 export function useRecordedPrefill(onHit: (hit: RecordedAnswer) => void): { missing: Missing | null; clearMissing: () => void } {
   const { agentPrefill } = useApp();

@@ -38,6 +38,9 @@ export function pickView(o: {
 }
 
 export const RELATIONS: readonly Relation[] = ['supplied_by', 'pays_late_to', 'shares_vendor_with', 'operates_in_sector'];
+// A company's neighbourhood opens without shares_vendor_with: those company-to-company facts would join every
+// neighbour to every other and hide the company's own vendors. Its legend chip turns them on.
+export const DEFAULT_RELATIONS: readonly Relation[] = RELATIONS.filter((r) => r !== 'shares_vendor_with');
 
 export interface GraphFilter { focus: string | null; sector: string | null; relations: readonly Relation[]; showAll: boolean }
 export interface ViewNode extends KgNode { degree: number; labelOn: boolean; late: boolean }

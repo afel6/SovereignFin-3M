@@ -7,6 +7,8 @@ import type { AskResponse, CompanyShape, HealthReply, Recorded, ShapeName, Shape
 
 export { MSG };
 export type Mode = 'live' | 'recorded';
+/** Why a recorded page runs on its snapshot: opened from disk, at the local server's address, or at another one. */
+export type RecordedReason = 'disk' | 'local' | 'elsewhere';
 /** /health checks Qdrant (up to 5 s, rag_engine/store.py QUERY_TIMEOUT_S) and then Postgres (up to 2 s,
  * orchestrator/app.py POSTGRES_CONNECT_TIMEOUT_S) one after the other, so a degraded reply can take 7 s. */
 const SERVER_HEALTH_WAIT_MS = 7000;
@@ -46,9 +48,19 @@ function asHealth(data: unknown): HealthReply | null {
 const recordedProbe = (): Probe => ({ mode: 'recorded', health: null });
 /** A page opened from disk has no server beside it: asking would only log a blocked request. */
 const FROM_DISK = 'file:';
+const WEB_PROTOCOLS = ['http:', 'https:'];
+/** The hosts the local server answers (orchestrator/app.py ALLOWED_HOSTS). */
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost'];
+
+/** Read from the page's address, as probeHealth reads it: only a page opened from disk asks no server. */
+export function recordedReason(): RecordedReason {
+  const { protocol, hostname } = window.location;
+  if (protocol === FROM_DISK) return 'disk';
+  return WEB_PROTOCOLS.includes(protocol) && LOCAL_HOSTS.includes(hostname) ? 'local' : 'elsewhere';
+}
 
 export async function probeHealth(): Promise<Probe> {
-  if (window.location.protocol === FROM_DISK) return recordedProbe();
+  if (recordedReason() === 'disk') return recordedProbe();
   const res = await fetchJson('/health', { method: 'GET' }, HEALTH_TIMEOUT_MS);
   const health = res.ok ? asHealth(res.data) : null;
   return health ? { mode: 'live', health } : recordedProbe();
