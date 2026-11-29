@@ -113,6 +113,18 @@ The research summary (versions, licences, UMD availability) is in `.team/notes/u
 - `/ask` response gains an optional `trace`: a list of `{step, ms, status}` for plan, each tool, write and
   check. The mock server returns a canned trace. The M6 brief gets one line saying the field may appear.
 - New read-only routes `/api/dashboard/*` and the static `/app`, documented in `docs/contracts.md`.
+- **Live trace streaming** (user, 2026-11-29: "Yes, stream it"): a new `POST /ask/stream` beside `/ask`, which stays
+  byte-for-byte unchanged (the evaluation runner and the M6 dashboard keep using it).
+  - Same request body, guards and limits as `/ask` (TrustedHost, request size, validation errors as a normal HTTP 422
+    before any stream starts, same timeout and safety filter). Reply: `text/event-stream`.
+  - Events: `step` with `{"step", "status": "running"}` when a trace step starts and `{"step", "status":
+    "ok"|"skipped"|"failed", "ms"}` when it ends; then exactly one final event, either `answer` (data = exactly the
+    `/ask` JSON body for that run, `trace` included) or `error` (`{"detail": one plain line}`, the same wording `/ask`
+    uses). Nothing follows the final event. All event data is plain text (D81).
+  - A client that disconnects cancels the run. The mock server streams its canned trace with short delays.
+  - The Agent tab in live mode uses the stream: each pipeline step lights when its event arrives, with its real time. It
+    falls back to `/ask` when the stream route is missing or the connection fails before the first event, and never
+    shows a step the server did not send. Recorded mode is unchanged ("Replay the trace" uses the recorded times).
 
 ### Quality bars
 
