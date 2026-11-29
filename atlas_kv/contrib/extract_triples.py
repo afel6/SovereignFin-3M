@@ -57,8 +57,8 @@ class Candidate(BaseModel):
 
 
 class CandidateBatch(BaseModel):
-    """Model output; each candidate is validated alone, so a malformed one costs only itself."""
-
+    # The model sees the Candidate schema; each item is validated alone in _screen, so one
+    # malformed candidate is counted and the reply's other candidates are kept.
     candidates: Annotated[
         list[Any], WithJsonSchema({"type": "array", "items": Candidate.model_json_schema()})
     ]
