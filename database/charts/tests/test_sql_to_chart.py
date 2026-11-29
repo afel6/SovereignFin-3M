@@ -89,6 +89,17 @@ def test_duplicate_columns_are_rejected():
         dataframe_to_chart(frame)
 
 
+@pytest.mark.parametrize("chart_type", ["bar", "line", "pie", "table"])
+def test_explicit_empty_y_is_rejected(chart_type):
+    with pytest.raises(ValueError, match="y must contain"):
+        dataframe_to_chart(pd.DataFrame({"value": [1]}), chart_type=chart_type, y=[])
+
+
+def test_boolean_values_are_not_converted_to_integers():
+    chart = dataframe_to_chart(pd.DataFrame({"flag": [True, False]}), chart_type="table")
+    assert chart.data == [{"flag": "True"}, {"flag": "False"}]
+
+
 def test_nonfinite_values_are_json_safe():
     frame = pd.DataFrame({"value": [float("inf"), float("-inf")]})
     chart = dataframe_to_chart(frame)

@@ -76,6 +76,7 @@ def test_rejects_attacks(sql, allowed):
     [
         ("SELECT * FROM vendors", 100),
         ("SELECT * FROM vendors LIMIT 10", 10),
+        ("SELECT * FROM vendors LIMIT 0", 0),
         ("SELECT * FROM vendors LIMIT 100", 100),
         ("SELECT * FROM vendors LIMIT 101", 100),
         ("SELECT * FROM vendors LIMIT ALL", 100),

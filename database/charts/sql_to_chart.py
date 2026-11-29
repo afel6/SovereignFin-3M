@@ -16,6 +16,8 @@ def _value(value):
         return None
     if isinstance(value, (datetime, date)):
         return value.isoformat()
+    if isinstance(value, bool):
+        return str(value)
     if isinstance(value, Integral):
         return int(value)
     if isinstance(value, (Real, Decimal)):
@@ -37,6 +39,8 @@ def dataframe_to_chart(
         raise ValueError("Unknown chart type")
     if x is not None and x not in df.columns:
         raise ValueError("Unknown x column")
+    if y is not None and not y:
+        raise ValueError("y must contain at least one column when provided")
     if y is not None and any(column not in df.columns for column in y):
         raise ValueError("Unknown y column")
     numeric = [column for column in df.columns if is_numeric_dtype(df[column])]
