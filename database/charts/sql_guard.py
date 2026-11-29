@@ -4,11 +4,61 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
+# The functions a chart query may call: sqlglot's expression class -> PostgreSQL name.
+_FUNCTION_CLASSES = {
+    exp.Count: "count",
+    exp.Sum: "sum",
+    exp.Avg: "avg",
+    exp.Min: "min",
+    exp.Max: "max",
+    exp.Round: "round",
+    exp.Abs: "abs",
+    exp.Coalesce: "coalesce",
+    exp.Nullif: "nullif",
+    exp.Lower: "lower",
+    exp.Upper: "upper",
+    exp.Trim: "trim",
+    exp.Length: "length",
+    exp.TimestampTrunc: "date_trunc",
+    exp.Extract: "extract",
+    exp.TimeToStr: "to_char",
+    exp.Cast: "cast",
+}
+ALLOWED_FUNCTIONS = frozenset(_FUNCTION_CLASSES.values())
+
+# SQL keywords that sqlglot models as functions; none of them calls a function.
+_SYNTAX = (exp.And, exp.Or, exp.Case, exp.Exists)
+
+_FUNCTION_SCHEMA = "pg_catalog"
+
 
 class UnsafeSQLError(Exception):
     def __init__(self, reason: str):
         self.reason = reason
         super().__init__(reason)
+
+
+def _schema_allowed(node: exp.Func) -> bool:
+    parent = node.parent
+    if not (isinstance(parent, exp.Dot) and parent.expression is node):
+        return True
+    prefix = parent.this
+    if not isinstance(prefix, exp.Identifier):
+        return False
+    name = prefix.name if prefix.quoted else prefix.name.lower()
+    return name == _FUNCTION_SCHEMA
+
+
+def _function_allowed(node: exp.Func) -> bool:
+    if isinstance(node, _SYNTAX) or (
+        isinstance(node, exp.If) and isinstance(node.parent, exp.Case)
+    ):
+        return True
+    if isinstance(node, exp.Anonymous):
+        name = node.name.lower()
+    else:
+        name = _FUNCTION_CLASSES.get(type(node))
+    return name in ALLOWED_FUNCTIONS and _schema_allowed(node)
 
 
 def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
@@ -17,12 +67,10 @@ def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
     forbidden = (exp.DML, exp.DDL, exp.Command, exp.Into, exp.Lock)
     if any(isinstance(node, forbidden) for node in tree.walk()):
         raise UnsafeSQLError("Only read-only queries are allowed.")
-    for node in tree.find_all(exp.Func):
-        name = (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
-        if name in {"pg_sleep", "set_config", "current_setting"} or name.startswith(
-            ("pg_read_", "lo_", "dblink")
-        ):
-            raise UnsafeSQLError("This function is not allowed.")
+    if any(not _function_allowed(node) for node in tree.find_all(exp.Func)):
+        raise UnsafeSQLError("This function is not allowed.")
+    if any(options.args.get("with_ties") for options in tree.find_all(exp.LimitOptions)):
+        raise UnsafeSQLError("Row limits with ties are not allowed.")
     for scope in traverse_scope(tree):
         for source in scope.sources.values():
             if isinstance(source, exp.Table) and (
@@ -31,6 +79,33 @@ def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
                 or source.name not in allowed_tables
             ):
                 raise UnsafeSQLError("This table is not allowed.")
+
+
+def _row_count(tree: exp.Expression) -> int | None:
+    """The literal row count of the query's own LIMIT or FETCH FIRST, else None."""
+    node = tree.args.get("limit")
+    if node is None:
+        return None
+    options = node.args.get("limit_options")
+    if options is not None and options.args.get("percent"):
+        return None
+    if isinstance(node, exp.Fetch):
+        count = node.args.get("count")
+        if count is None:
+            return 1
+    else:
+        count = node.expression
+    if isinstance(count, exp.Literal) and count.is_int:
+        return int(count.this)
+    return None
+
+
+def _checked(sql: str, allowed_tables: frozenset[str]) -> exp.Expression:
+    statements = sqlglot.parse(sql, read="postgres")
+    if len(statements) != 1 or statements[0] is None:
+        raise UnsafeSQLError("Only one SELECT query is allowed.")
+    _check_tree(statements[0], allowed_tables)
+    return statements[0]
 
 
 def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 500) -> str:
@@ -42,17 +117,14 @@ def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 5
     ):
         raise ValueError("allowed_tables must be a frozenset of non-empty table names.")
     try:
-        statements = sqlglot.parse(sql, read="postgres")
-        if len(statements) != 1 or statements[0] is None:
-            raise UnsafeSQLError("Only one SELECT query is allowed.")
-        tree = statements[0]
-        _check_tree(tree, allowed_tables)
-        limit = tree.args.get("limit")
-        value = limit.expression if limit else None
-        if not isinstance(value, exp.Literal) or not value.is_int or int(value.this) > max_rows:
+        tree = _checked(sql, allowed_tables)
+        rows = _row_count(tree)
+        if rows is None or rows > max_rows:
             tree = tree.limit(max_rows, copy=False)
         out = tree.sql(dialect="postgres")
-        _check_tree(sqlglot.parse_one(out, read="postgres"), allowed_tables)
+        rows = _row_count(_checked(out, allowed_tables))
+        if rows is None or rows > max_rows:
+            raise UnsafeSQLError("The row limit could not be applied.")
         return out
     except UnsafeSQLError:
         raise

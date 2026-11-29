@@ -55,6 +55,23 @@ from database.charts import UnsafeSQLError, ensure_read_only
         "WITH x AS (DELETE FROM vendors RETURNING id) SELECT 1",
         "WITH t AS (SELECT * FROM secrets) SELECT * FROM t",
         "SELECT * FROM vendors JOIN secrets ON true",
+        "SELECT query_to_xml('SELECT * FROM secrets', true, false, '')",
+        "SELECT table_to_xml('secrets', true, false, '')",
+        "SELECT pg_sleep_for('10 seconds')",
+        "SELECT pg_sleep_until('2030-01-01')",
+        "SELECT pg_ls_dir('.')",
+        "SELECT nextval('s')",
+        "SELECT pg_terminate_backend(1)",
+        "SELECT pg_advisory_lock(1)",
+        "SELECT now()",
+        "SELECT CURRENT_DATE",
+        "SELECT amount ^ 2 FROM payments",
+        "SELECT other.lower(name) FROM vendors",
+        "SELECT public.count(*) FROM vendors",
+        'SELECT "PG_CATALOG".count(*) FROM vendors',
+        "SELECT * FROM vendors CROSS JOIN LATERAL other.lower(name) AS l",
+        "SELECT * FROM vendors FETCH FIRST 5 ROWS WITH TIES",
+        "SELECT * FROM vendors LIMIT 5 WITH TIES",
         "SELECT 'abc",
         "SELECT 1 /* unterminated",
         "",
@@ -84,14 +101,64 @@ def test_rejects_attacks(sql, allowed):
         ("WITH t AS (SELECT * FROM vendors) SELECT * FROM t", 100),
         ("SELECT v.id FROM vendors v JOIN payments p ON p.vendor_id = v.id", 100),
         ("SELECT * FROM public.vendors", 100),
-        ("SELECT lower(name), count(*), now() FROM vendors GROUP BY 1", 100),
+        (
+            "SELECT upper(trim(name)), lower(name), length(name), count(*) FROM vendors "
+            "GROUP BY 1, 2, 3",
+            100,
+        ),
+        (
+            "SELECT date_trunc('month', paid_on), sum(amount), avg(amount), min(amount), "
+            "max(amount), round(abs(coalesce(nullif(amount, 0), 1)), 2) FROM payments GROUP BY 1",
+            100,
+        ),
+        (
+            "SELECT extract(year FROM paid_on), to_char(paid_on, 'YYYY'), CAST(amount AS int), "
+            "amount::int FROM payments",
+            100,
+        ),
+        ("SELECT pg_catalog.count(*), PG_CATALOG.lower(name) FROM vendors", 100),
+        (
+            "SELECT CASE WHEN amount > 1 THEN 'big' END FROM payments "
+            "WHERE amount > 0 AND (id = 1 OR EXISTS (SELECT 1 FROM vendors))",
+            100,
+        ),
+        ("SELECT * FROM vendors FETCH FIRST 10 ROWS ONLY", 10),
+        ("SELECT * FROM vendors FETCH FIRST ROW ONLY", 1),
+        ("SELECT * FROM vendors FETCH FIRST 1000 ROWS ONLY", 100),
+        ("SELECT * FROM vendors FETCH FIRST (1 + 1) ROWS ONLY", 100),
+        ("SELECT * FROM vendors OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY", 3),
     ],
 )
 def test_valid_queries(sql, limit, allowed):
     out = ensure_read_only(sql, allowed, 100)
     assert ensure_read_only(out, allowed, 100) == out
-    tree = sqlglot.parse_one(out, read="postgres")
-    assert int(tree.args["limit"].expression.this) == limit
+    assert _row_limit(sqlglot.parse_one(out, read="postgres")) == limit
+
+
+def _row_limit(tree):
+    node = tree.args["limit"]
+    count = node.args.get("count") if isinstance(node, exp.Fetch) else node.expression
+    return 1 if count is None else int(count.this)
+
+
+def test_reason_never_names_the_input(allowed):
+    for sql in ("SELECT * FROM secrets_x7q", "SELECT zz_fn_x7q(1) FROM vendors"):
+        with pytest.raises(UnsafeSQLError) as error:
+            ensure_read_only(sql, allowed)
+        assert "x7q" not in error.value.reason
+
+
+@pytest.mark.parametrize(
+    "generated",
+    [
+        "SELECT query_to_xml('q', true, false, '') FROM vendors LIMIT 1",
+        "SELECT * FROM vendors LIMIT 1000",
+    ],
+)
+def test_returned_sql_is_checked_again(allowed, monkeypatch, generated):
+    monkeypatch.setattr(exp.Expression, "sql", lambda *args, **kwargs: generated)
+    with pytest.raises(UnsafeSQLError):
+        ensure_read_only("SELECT * FROM vendors", allowed, 100)
 
 
 @pytest.mark.parametrize(
