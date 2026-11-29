@@ -80,7 +80,8 @@ function settle(g: Graph): () => void {
 }
 
 /** The flat view's colours from the theme tokens. It draws on --surface (its own background and the panel's): labels in
- * --ink, fact labels in --ink-2, and a hovered label's backdrop in --surface, all at AA contrast in both themes. */
+ * --ink, fact labels in --ink-2, and each label's plate and the hovered node's backdrop in --surface, all at AA contrast
+ * in both themes. */
 export interface FlatColors { accent: string; dim: string; label: string; edgeLabel: string; backdrop: string }
 
 export function flatColors(token: (name: TokenName) => string): FlatColors {
@@ -95,13 +96,16 @@ type Live = {
   colors: FlatColors;
 };
 
-/** How Sigma draws a node: labels only where allowed and lit; the selected node in the accent; dimmed when not lit. */
+/** How Sigma draws a node: labels where allowed and lit, and on the hovered node; each label on a plate of the stage
+ * colour, so the facts behind it do not cut its glyphs; the selected node in the accent; dimmed when not lit. */
 export function flatNode(id: string, data: Partial<NodeDisplayData>, live: Live): Partial<NodeDisplayData> {
   const off = live.near !== null && !live.near.has(id);
+  const named = id === live.hovered || (!off && live.labels.has(id));
   return {
     ...data,
-    label: !off && live.labels.has(id) ? data.label : null,
+    label: named ? data.label : null,
     labelColor: live.colors.label,
+    labelBackgroundColor: live.colors.backdrop,
     backdropColor: live.colors.backdrop,
     color: id === live.selected ? live.colors.accent : off ? live.colors.dim : data.color,
     highlighted: id === live.selected,

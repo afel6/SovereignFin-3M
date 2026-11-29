@@ -11,7 +11,9 @@ import { frame } from '@/test/sse';
 import { MSG, RECORDED } from '@/lib/source';
 import type { AskResponse, RecordedAnswer } from '@/lib/types';
 import { AnswerCard, viewOfRecorded } from '@/tabs/agent/AnswerCard';
-import { WaitingRail } from '@/tabs/agent/Trace';
+import RecordedList from '@/tabs/agent/RecordedList';
+import { StreamRail, WaitingRail } from '@/tabs/agent/Trace';
+import { renderInApp } from '@/test/renderInApp';
 
 vi.mock('@/tabs/Graph', () => ({ default: () => <div /> }));
 vi.mock('@/components/CompanyDrawer', () => ({
@@ -32,6 +34,7 @@ const REPLY: AskResponse = {
   warnings: [],
 };
 const NOT_FOUND = 'The requested call was not made';
+const FS: unknown = await import('node:fs' as string);
 
 afterEach(() => {
   document.documentElement.removeAttribute('data-theme');
@@ -189,7 +192,7 @@ describe('Agent tab live stream', () => {
     expect(fake.calls.filter((c) => c.url === '/ask')).toHaveLength(0);
   });
 
-  const crashing = WRONG_SHAPES.filter(([name]) => ['an object with none of the fields', 'a citation that is null', 'a chart with only its type', 'a trace step with no fields'].includes(name));
+  const crashing = WRONG_SHAPES.filter(([name]) => ['an object with none of the fields', 'null', 'a citation that is null', 'a chart with only its type', 'a trace step with no fields'].includes(name));
   it.each(crashing)('says only that card cannot be read for an answer of the wrong shape (%s); earlier cards stay', async (_, data) => {
     const user = userEvent.setup();
     const fake = await renderLiveAgent();
@@ -267,5 +270,56 @@ describe('Recorded answer trace', () => {
     render(<AnswerCard view={viewOfRecorded(recorded)} />);
     expect(bars()).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Replay the trace' })).toBeNull();
+  });
+});
+
+describe('Recorded answer picker', () => {
+  const listed = (): string[] => {
+    const panel = screen.getByRole('heading', { name: 'Questions' }).closest('section')!;
+    return [...panel.querySelectorAll('.ag-list button')].map((b) => b.textContent ?? '');
+  };
+  const questionsOf = (pick: (a: RecordedAnswer) => boolean): string[] => RECORDED.answers.filter(pick).map((a) => a.question);
+
+  it('lists the questions of the group chosen, of every kind, then only those of the kind chosen', async () => {
+    const user = userEvent.setup();
+    renderInApp(<RecordedList />);
+    expect(listed()).toEqual(questionsOf((a) => a.group === 'sample'));
+    await user.selectOptions(screen.getByRole('combobox', { name: /Group/ }), 'Benchmark');
+    expect(listed()).toEqual(questionsOf((a) => a.group === 'benchmark'));
+    await user.selectOptions(screen.getByRole('combobox', { name: /Kind/ }), 'sql');
+    expect(listed()).toEqual(questionsOf((a) => a.group === 'benchmark' && a.kind === 'sql'));
+  });
+
+  it('shows the answer to the question picked, marks it chosen and moves focus to its title', async () => {
+    const user = userEvent.setup();
+    renderInApp(<RecordedList />);
+    const [, second] = RECORDED.answers.filter((a) => a.group === 'sample');
+    const chip = screen.getByRole('button', { name: second.question });
+    await user.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    const title = screen.getByRole('heading', { level: 4, name: second.question });
+    expect(title).toHaveFocus();
+  });
+});
+
+describe('Step rail width', () => {
+  type Fs = { readFileSync: (path: string, encoding: 'utf8') => string };
+  /** The declarations of the app.css rule for exactly `selector` (vitest hands CSS imports over empty). */
+  const rule = (selector: string): string => {
+    const css = (FS as Fs).readFileSync('src/styles/app.css', 'utf8');
+    const at = css.indexOf(`${selector}{`);
+    return at < 0 ? '' : css.slice(at + selector.length + 1, css.indexOf('}', at));
+  };
+
+  it('scrolls the rail sideways in its own row, so eight steps never widen a 400 px page', () => {
+    expect(rule('.ag-steps').split(';')).toContain('overflow-x:auto');
+  });
+
+  it('lets the keyboard reach a recorded trace and a live stream rail, which may scroll', () => {
+    render(<AnswerCard view={viewOfRecorded({ ...RECORDED.answers[0], trace: [{ step: 'plan', ms: 900, status: 'ok' }], not_recorded: [] })} />);
+    expect(screen.getByRole('list', { name: 'Steps the agent took' })).toHaveAttribute('tabindex', '0');
+    cleanup();
+    render(<StreamRail steps={[{ step: 'plan', status: 'ok', ms: 900 }]} startedAt={null} />);
+    expect(screen.getByRole('list', { name: 'Steps the agent has taken so far' })).toHaveAttribute('tabindex', '0');
   });
 });

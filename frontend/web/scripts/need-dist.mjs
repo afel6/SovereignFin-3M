@@ -10,10 +10,14 @@ export function missingPage(page = PAGE) {
   return existsSync(page) ? null : MISSING;
 }
 
+/** Writes the line to `stderr` and returns 1 when `page` is missing; returns 0 when it is there. */
+export function main(page = PAGE, stderr = process.stderr) {
+  const line = missingPage(page);
+  if (line === null) return 0;
+  stderr.write(`${line}\n`);
+  return 1;
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const line = missingPage();
-  if (line !== null) {
-    process.stderr.write(`${line}\n`);
-    process.exitCode = 1;
-  }
+  process.exitCode = main();
 }

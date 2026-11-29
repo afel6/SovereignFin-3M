@@ -174,6 +174,27 @@ describe('Graph tab search and facts', () => {
     await user.click(await screen.findByRole('button', { name: 'Ask the agent' }));
     expect(app.askAgent).toHaveBeenCalledWith('Which vendors does Apple Inc. pay late?');
   });
+
+  it('asks which companies buy from a vendor, and which operate in a sector', async () => {
+    const user = userEvent.setup();
+    const vendor = kg.nodes.find((n) => n.type === 'vendor')!;
+    const sector = kg.nodes.find((n) => n.type === 'sector')!;
+    const view = renderInApp(<FactsPanel kg={kg} node={vendor} />);
+    await user.click(screen.getByRole('button', { name: 'Ask the agent' }));
+    expect(view.state.askAgent).toHaveBeenCalledWith(`Which companies buy from ${vendor.label}?`);
+    view.unmount();
+    const next = renderInApp(<FactsPanel kg={kg} node={sector} />);
+    await user.click(screen.getByRole('button', { name: 'Ask the agent' }));
+    expect(next.state.askAgent).toHaveBeenCalledWith(`Which companies operate in ${sector.label}?`);
+  });
+
+  it("opens the company's drawer from a company node, from the button that opened it", async () => {
+    const user = userEvent.setup();
+    const { state } = renderInApp(<FactsPanel kg={kg} node={apple} />);
+    const button = screen.getByRole('button', { name: 'Open company' });
+    await user.click(button);
+    expect(state.openCompany).toHaveBeenCalledWith('AAPL', button);
+  });
 });
 
 describe('Graph tab show all', () => {

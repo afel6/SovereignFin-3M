@@ -80,7 +80,7 @@ export function Trace({ trace, reveal }: { trace: TraceStep[] | undefined; revea
   if (!trace || trace.length === 0) return <p className="note">No step trace was recorded for this answer.</p>;
   const plan = revealPlan(trace);
   return (
-    <ol className="ag-steps" aria-label="Steps the agent took">
+    <ol className="ag-steps" aria-label="Steps the agent took" tabIndex={0}>
       {trace.map((s, i) => <StepItem key={i} step={s} slot={plan[i] ?? null} reveal={reveal && !reduced} />)}
     </ol>
   );
@@ -156,7 +156,7 @@ export function StreamRail({ steps, startedAt }: { steps: StreamStep[]; startedA
   const ended = startedAt === null;
   return (
     <div>
-      <ol className="ag-steps" aria-label="Steps the agent has taken so far">
+      <ol className="ag-steps" aria-label="Steps the agent has taken so far" tabIndex={0}>
         {steps.map((s) => <StreamItem key={s.step} s={s} reduced={reduced} ended={ended} />)}
       </ol>
       {startedAt !== null && <Elapsed startedAt={startedAt} />}

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MISSING, missingPage, PAGE } from './need-dist.mjs';
+import { main, MISSING, missingPage, PAGE } from './need-dist.mjs';
 
 const made = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -33,6 +33,21 @@ describe('need-dist', () => {
 
   it('checks the built page of this app by default', () => {
     expect(PAGE.replaceAll('\\', '/')).toMatch(/frontend\/web\/dist\/index\.html$/);
+  });
+
+  it('writes that one line to stderr and returns 1 when the page is missing', () => {
+    const written = [];
+    expect(main(join(tempDir(), 'index.html'), { write: (text) => written.push(text) })).toBe(1);
+    expect(written).toEqual([`${MISSING}
+`]);
+  });
+
+  it('writes nothing and returns 0 when the page is there', () => {
+    const page = join(tempDir(), 'index.html');
+    writeFileSync(page, '<title>x</title>');
+    const written = [];
+    expect(main(page, { write: (text) => written.push(text) })).toBe(0);
+    expect(written).toEqual([]);
   });
 
   it('exits 1 with that one line when run with no built page, and 0 when there is one', () => {

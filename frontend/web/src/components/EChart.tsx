@@ -39,7 +39,8 @@ export function EChart({ option, ariaLabel, height = DEFAULT_HEIGHT, onEvents }:
 
   useEffect(() => {
     const still = reduced || (!drawn.current && !entrance);
-    const merged = { ...option, aria: { enabled: true }, ...(still ? { animation: false } : {}) };
+    // No ECharts aria option: its generated text would overwrite the box's aria-label summary.
+    const merged = { ...option, ...(still ? { animation: false } : {}) };
     chart.current?.setOption(merged, true);
     drawn.current = true;
   }, [option, reduced, themeVersion, entrance]);

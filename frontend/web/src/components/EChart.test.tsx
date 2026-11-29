@@ -2,20 +2,24 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Every chart the page makes, with each option it was given, in order.
-const charts = vi.hoisted(() => ({ made: [] as { options: Record<string, unknown>[] }[] }));
-vi.mock('@/lib/echarts', () => ({
-  echarts: {
-    init: () => {
-      const chart = { options: [] as Record<string, unknown>[] };
-      charts.made.push(chart);
-      return {
-        setOption: (o: Record<string, unknown>) => { chart.options.push(o); },
-        resize: () => undefined, dispose: () => undefined, on: () => undefined, off: () => undefined,
-      };
+// Every chart the page makes, with each option it was given, in order; `real` hands the next charts to ECharts itself.
+const charts = vi.hoisted(() => ({ made: [] as { options: Record<string, unknown>[] }[], real: false }));
+vi.mock('@/lib/echarts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/echarts')>();
+  return {
+    echarts: {
+      init: (...args: Parameters<typeof actual.echarts.init>) => {
+        if (charts.real) return actual.echarts.init(...args);
+        const chart = { options: [] as Record<string, unknown>[] };
+        charts.made.push(chart);
+        return {
+          setOption: (o: Record<string, unknown>) => { chart.options.push(o); },
+          resize: () => undefined, dispose: () => undefined, on: () => undefined, off: () => undefined,
+        };
+      },
     },
-  },
-}));
+  };
+});
 vi.mock('@/tabs/Graph', () => ({ default: () => <div /> }));
 
 import { EChart } from '@/components/EChart';
@@ -26,7 +30,7 @@ import { reduceMotion } from '@/test/reducedMotion';
 const still = (o: Record<string, unknown>): boolean => o.animation === false;
 const firstDraws = (from: number) => charts.made.slice(from).map((c) => c.options[0]);
 
-beforeEach(() => { charts.made = []; });
+beforeEach(() => { charts.made = []; charts.real = false; });
 
 describe('EChart entrance, once per tab per session', () => {
   it('animates the Data tab on its first visit and draws its final state at once on a return', async () => {
@@ -61,5 +65,17 @@ describe('EChart entrance, once per tab per session', () => {
     const view = render(<EntranceScope name="reduced"><EChart option={{ series: [] }} ariaLabel="A chart" /></EntranceScope>);
     view.rerender(<EntranceScope name="reduced"><EChart option={{ series: [{ type: 'bar' }] }} ariaLabel="A chart" /></EntranceScope>);
     expect(charts.made[0].options.map(still)).toEqual([true, true]);
+  });
+});
+
+describe('EChart label', () => {
+  it('keeps its own summary as the label once ECharts has drawn, so a screen reader hears that summary', () => {
+    charts.real = true;
+    const label = 'Days to pay: 7 paid invoices; the most common wait is 10 to 19 days.';
+    const option = { xAxis: { type: 'category', data: ['0 to 9', '10 to 19'] }, yAxis: { type: 'value' }, series: [{ type: 'bar', data: [3, 4] }] };
+    render(<EChart option={option} ariaLabel={label} />);
+    const chart = screen.getByRole('img');
+    expect(chart.querySelector('svg')).not.toBeNull();
+    expect(chart).toHaveAttribute('aria-label', label);
   });
 });

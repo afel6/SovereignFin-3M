@@ -85,19 +85,29 @@ function useCurrentTab(): [Current, (id: TabId) => void] {
 
 interface HeaderProps { probe: Probe | null; tab: TabId; theme: Theme; saved: boolean; onTheme: () => void }
 
-/** Scrolls the strip so the chosen tab is in view: on a phone the five tabs run past the strip's edge. */
-function useActiveTabInView(tab: TabId, reduced: boolean): RefObject<HTMLDivElement | null> {
+/** Scrolls the strip so the chosen tab is in view: on a phone the five tabs run past the strip's edge. The strip
+ * appears only once the mode is known (`shown`), so a direct load to a later tab scrolls it in then, and again once
+ * the web fonts have loaded, since they widen the tabs. */
+function useActiveTabInView(tab: TabId, reduced: boolean, shown: boolean): RefObject<HTMLDivElement | null> {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const active = list.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]');
-    active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
-  }, [tab, reduced]);
+    let live = true;
+    const show = (): void => {
+      if (!live) return;
+      const active = list.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]');
+      active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    };
+    show();
+    // jsdom and older browsers have no FontFaceSet; its ready promise resolves even when a font fails to load.
+    void document.fonts?.ready.then(show);
+    return () => { live = false; };
+  }, [tab, reduced, shown]);
   return list;
 }
 
 function Header({ probe, tab, theme, saved, onTheme }: HeaderProps) {
   const reduced = useReducedMotion();
-  const list = useActiveTabInView(tab, reduced);
+  const list = useActiveTabInView(tab, reduced, probe !== null);
   return (
     <header>
       <div className="brand">Sovereign<span>Fin</span></div>

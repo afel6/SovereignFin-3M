@@ -4,6 +4,7 @@ import { claimText, PENDING_TEXT } from '@/lib/claims';
 import { fmt } from '@/lib/format';
 import { SNAPSHOT } from '@/lib/source';
 import Data from '@/tabs/Data';
+import { DaysPanel } from '@/tabs/data/DaysPanel';
 import { firstIncompleteMonth, LatePanel } from '@/tabs/data/LatePanel';
 import { renderInApp } from '@/test/renderInApp';
 
@@ -108,5 +109,39 @@ describe('Show the numbers tables', () => {
     expect(vendors.some((r) => r.txn_count >= 1000)).toBe(true);
     expect(cells(table(c, 'Paid invoices per days-to-pay bucket'), 1)).toEqual(days.map((r) => fmt.int(r.invoice_count)));
     expect(cells(table(c, 'Vendors with the most spend'), 3)).toEqual(vendors.map((r) => fmt.int(r.txn_count)));
+  });
+});
+
+describe('Panel notes', () => {
+  const noteOf = (c: HTMLElement, text: RegExp): string => {
+    const note = Array.from(c.querySelectorAll('p.note')).find((p) => text.test(p.textContent ?? ''));
+    if (!note) throw new Error(`no note matching ${String(text)}`);
+    return note.textContent ?? '';
+  };
+  const days = SNAPSHOT.data.days_to_pay;
+  const bucket = (from: number, to: number, count: number) => ({ days_from: from, days_to: to, invoice_count: count, total_amount: count });
+
+  it('keeps a space between the two sentences of the spend note', async () => {
+    const c = await renderData();
+    expect(noteOf(c, /Months with no invoices/)).toMatch(/a taller line means more spend\. Months with no invoices count as \$0\.$/);
+  });
+
+  it('names the bucket width the rows carry, counting both ends', () => {
+    const { container } = render(<DaysPanel panel={{ ...days, rows: [bucket(0, 9, 3), bucket(10, 19, 4)] }} />);
+    expect(noteOf(container, /counted from/)).toBe('7 paid invoices, counted from invoice date to payment date, in 10-day buckets.');
+  });
+
+  it('names five-day buckets for the committed rows, each five days wide', async () => {
+    expect(days.rows.every((r) => r.days_to - r.days_from === 4)).toBe(true);
+    const c = await renderData();
+    expect(noteOf(c, /counted from/)).toMatch(/, in 5-day buckets\.$/);
+  });
+
+  it('names no width when the buckets differ in width, or when there are none', () => {
+    const view = render(<DaysPanel panel={{ ...days, rows: [bucket(0, 4, 1), bucket(5, 14, 1)] }} />);
+    expect(noteOf(view.container, /counted from/)).toBe('2 paid invoices, counted from invoice date to payment date.');
+    view.unmount();
+    const none = render(<DaysPanel panel={{ ...days, rows: [] }} />);
+    expect(noteOf(none.container, /counted from/)).toBe('0 paid invoices, counted from invoice date to payment date.');
   });
 });

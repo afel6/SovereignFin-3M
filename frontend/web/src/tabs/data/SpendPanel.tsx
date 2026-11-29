@@ -33,8 +33,7 @@ export function SpendPanel({ panel, months }: { panel: PanelData<SpendRow>; mont
         <EChart option={option} ariaLabel={label} height={spendHeight(sectors.length, columns)} />
       </div>
       <p className="note">
-        {`${fmt.count(sectors.length, 'sector')} on one vertical scale, from $0 to ${fmt.usdShort(max)} a month, so a taller line means more spend.`}
-        Months with no invoices count as $0.
+        {`${fmt.count(sectors.length, 'sector')} on one vertical scale, from $0 to ${fmt.usdShort(max)} a month, so a taller line means more spend. Months with no invoices count as $0.`}
       </p>
       <NumbersTable caption="Spend per sector and invoice month" columns={['Sector', 'Month', 'Spend']} rows={rows} />
     </Panel>

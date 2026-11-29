@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FakeFetch } from '@/test/fakeFetch';
 import { OK, renderLiveApp, renderRecordedApp } from '@/test/live';
@@ -113,6 +113,42 @@ describe('App navigation and theme', () => {
       expect(scrolled.at(-1)?.opts).toMatchObject({ block: 'nearest', inline: 'nearest' });
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('scrolls the tab named in the address into view on a direct load, with no click', async () => {
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true });
+    window.location.hash = '#evidence';
+    try {
+      await renderRecorded();
+      const evidence = await screen.findByRole('tab', { name: 'Evidence' });
+      await waitFor(() => expect(scrolled).toContain(evidence));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('scrolls the chosen tab into view again once the web fonts have loaded and widened the tabs', async () => {
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true });
+    let fontsLoaded = (): void => undefined;
+    const ready = new Promise<void>((resolve) => { fontsLoaded = resolve; });
+    Object.defineProperty(document, 'fonts', { value: { ready }, configurable: true });
+    window.location.hash = '#evidence';
+    try {
+      await renderRecorded();
+      const evidence = await screen.findByRole('tab', { name: 'Evidence' });
+      await waitFor(() => expect(scrolled).toContain(evidence));
+      const before = scrolled.length;
+      await act(async () => { fontsLoaded(); await ready; });
+      expect(scrolled.length).toBeGreaterThan(before);
+      expect(scrolled.at(-1)).toBe(evidence);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      delete (document as { fonts?: unknown }).fonts;
     }
   });
 

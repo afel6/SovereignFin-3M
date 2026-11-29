@@ -135,6 +135,19 @@ describe('GraphFlat dimming', () => {
     expect(reducer(far.id, data).color).toBe(made.dim);
   });
 
+  it('names a hovered node that is not in the label set, and drops the name once the pointer leaves', () => {
+    const leaf = rich.nodes.find((n) => !n.labelOn)!;
+    render(<GraphFlat {...props} model={rich} selected={null} />);
+    act(() => watchers.report?.(300, 400));
+    const reducer = made.opts[0].nodeReducer as Reducer;
+    const data = { label: leaf.label };
+    expect(reducer(leaf.id, data).label).toBeNull();
+    act(() => made.handlers.get('enterNode')?.({ node: leaf.id }));
+    expect(reducer(leaf.id, data).label).toBe(leaf.label);
+    act(() => made.handlers.get('leaveNode')?.({ node: leaf.id }));
+    expect(reducer(leaf.id, data).label).toBeNull();
+  });
+
   it('dims nothing when no node is selected or hovered', () => {
     render(<GraphFlat {...props} model={rich} selected={null} />);
     act(() => watchers.report?.(300, 400));
@@ -278,7 +291,8 @@ describe('GraphFlat label colours', () => {
     }
   });
 
-  it('hands Sigma the label colours of the theme shown, and the new ones once the theme toggles', async () => {
+  // A label at rest sits on a plate of the stage colour, so the facts that cross behind it do not cut its glyphs.
+  it('hands Sigma the label colours and the resting label plate of the theme shown, and the new ones once the theme toggles', async () => {
     const [light, , dark] = blocks();
     setTokens(light);
     render(<GraphFlat {...props} model={rich} />);
@@ -287,14 +301,14 @@ describe('GraphFlat label colours', () => {
     const nodeReducer = () => made.opts.at(-1)!.nodeReducer as Reducer;
     const edgeReducer = () => made.opts.at(-1)!.edgeReducer as Reducer;
     const edge = () => (made.graphs.at(-1) as unknown as { edges: () => string[] }).edges()[0];
-    expect(nodeReducer()(node, {})).toMatchObject({ labelColor: light.ink, backdropColor: light.surface });
+    expect(nodeReducer()(node, {})).toMatchObject({ labelColor: light.ink, backdropColor: light.surface, labelBackgroundColor: light.surface });
     expect(edgeReducer()(edge(), {}).labelColor).toBe(light['ink-2']);
 
     setTokens(dark);
     await act(async () => { document.documentElement.dataset.theme = 'dark'; });
     act(() => watchers.report?.(300, 400));
     expect(made.opts.length).toBeGreaterThan(1);
-    expect(nodeReducer()(node, {})).toMatchObject({ labelColor: dark.ink, backdropColor: dark.surface });
+    expect(nodeReducer()(node, {})).toMatchObject({ labelColor: dark.ink, backdropColor: dark.surface, labelBackgroundColor: dark.surface });
     expect(edgeReducer()(edge(), {}).labelColor).toBe(dark['ink-2']);
   });
 });
