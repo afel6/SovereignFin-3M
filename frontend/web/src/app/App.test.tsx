@@ -89,6 +89,23 @@ describe('App modes', () => {
     expect(fake.calls.map((c) => c.url)).toEqual(['/health']);
   });
 
+  // A local server that sends the page but has no /health of its own (a static file server, a dev server whose
+  // proxy finds no API, one that sends the page for every path) answers the probe, just not with a health reply.
+  it.each<[number, string]>([
+    [404, '<html><body>Error response: File not found</body></html>'],
+    [502, 'Bad Gateway'],
+    [200, '<!doctype html><html><body>SovereignFin</body></html>'],
+  ])('at a local address whose server answers /health with %i and no health reply, does not say no local server answered', async (status, text) => {
+    const fake = installFakeFetch();
+    render(<App />);
+    (await fake.call(0)).respond(status).bodyText(text);
+    const line = await banner('Recorded snapshot: ');
+    expect(line).toHaveTextContent(SAVED);
+    expect(screen.getByTestId('mode-badge')).toHaveTextContent('Recorded snapshot');
+    expect(fake.calls.map((c) => c.url)).toEqual(['/health']);
+    expect(screen.queryByText(/no local server answered/)).toBeNull();
+  });
+
   it('live with every source up shows no band and says the data is live', async () => {
     await renderLiveApp(OK);
     await waitFor(() => expect(screen.getByTestId('mode-badge')).toHaveTextContent(`Live: ${window.location.host}`));
