@@ -48,7 +48,8 @@ export interface FlagRow {
 
 export interface ReasonRow { reason_kind: string | null; invoice_count: number; flagged_amount: number }
 
-export interface WindowRow { window: 'train' | 'validation' | 'test'; start: string; end: string; invoices: number; flagged: number }
+/** start or end null = an open bound (the window runs from the data's first or to its last date). */
+export interface WindowRow { window: 'train' | 'validation' | 'test'; start: string | null; end: string | null; invoices: number; flagged: number }
 
 export interface ExhibitRow {
   txn_id: number;

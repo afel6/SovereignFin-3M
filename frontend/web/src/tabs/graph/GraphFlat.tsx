@@ -8,7 +8,7 @@ import { layout2d, type GraphModel } from '@/lib/graph';
 import { dur, useReducedMotion } from '@/lib/motion';
 import { readToken, useThemeVersion } from '@/lib/tokens';
 import GraphCanvas from './GraphCanvas';
-import { nodeColor, relationColor, type ViewProps } from './shared';
+import { colorReader, type ViewProps } from './shared';
 
 const SPACE = { width: 1000, height: 700 } as const;
 const SETTLE_MS = 2000;
@@ -29,14 +29,17 @@ export function isDrawable(width: number, height: number): boolean {
 function buildSigmaGraph(p: ViewProps, el: HTMLElement): Graph {
   const pos = layout2d(p.model, SPACE.width, SPACE.height);
   const g = new Graph({ type: 'undirected', multi: false });
+  const colors = colorReader(el);
   for (const n of p.model.nodes) {
     const at = pos.get(n.id) ?? { x: 0, y: 0 };
-    g.addNode(n.id, { x: at.x, y: at.y, size: NODE_SIZE[n.type], label: n.label, color: nodeColor(n, p.sectors, el) });
+    g.addNode(n.id, { x: at.x, y: at.y, size: NODE_SIZE[n.type], label: n.label, color: colors.node(n, p.sectors) });
   }
   for (const e of p.model.edges) {
     if (e.source === e.target || !g.hasNode(e.source) || !g.hasNode(e.target)) continue;
+    // A pair that also pays late keeps the late look whichever fact is listed first.
+    if (e.relation !== 'pays_late_to' && g.hasEdge(e.source, e.target) && g.getEdgeAttribute(e.source, e.target, 'size') === LATE_EDGE_SIZE) continue;
     const late = e.relation === 'pays_late_to';
-    g.mergeEdge(e.source, e.target, { color: relationColor(e.relation, el), size: late ? LATE_EDGE_SIZE : 1 });
+    g.mergeEdge(e.source, e.target, { color: colors.relation(e.relation), size: late ? LATE_EDGE_SIZE : 1 });
   }
   return g;
 }

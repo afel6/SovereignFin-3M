@@ -1,12 +1,13 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const made = vi.hoisted(() => ({ opts: [] as Record<string, unknown>[], resize: 0, kill: 0, throwOnCreate: false }));
+const made = vi.hoisted(() => ({ graphs: [] as { getEdgeAttributes: (a: string, b: string) => Record<string, unknown> }[], opts: [] as Record<string, unknown>[], resize: 0, kill: 0, throwOnCreate: false }));
 vi.mock('sigma', () => ({
   default: class {
-    constructor(_g: unknown, _el: unknown, opts: Record<string, unknown>) {
+    constructor(g: (typeof made.graphs)[number], _el: unknown, opts: Record<string, unknown>) {
       if (made.throwOnCreate) throw new Error('Sigma: Container has no width.');
       made.opts.push(opts);
+      made.graphs.push(g);
     }
     on() { return this; }
     resize() { made.resize++; }
@@ -38,7 +39,7 @@ const model = buildGraph(kg, { focus: defaultFocus(kg), sector: null, relations:
 const props = { model, selected: null, showAll: false, sectors: [], height: 400, onSelect: vi.fn(), active: true };
 
 beforeEach(() => {
-  made.opts = []; made.resize = 0; made.kill = 0; made.throwOnCreate = false;
+  made.opts = []; made.graphs = []; made.resize = 0; made.kill = 0; made.throwOnCreate = false;
   watchers.report = null; watchers.disconnects = 0;
   vi.stubGlobal('ResizeObserver', FakeObserver);
 });
@@ -77,5 +78,22 @@ describe('GraphFlat sizing', () => {
     const { container } = render(<GraphFlat {...props} />);
     act(() => watchers.report?.(300, 400));
     expect(container.querySelector('canvas')).not.toBeNull();
+  });
+});
+
+describe('GraphFlat late edges', () => {
+  const node = (id: string, type: 'company' | 'vendor') => ({ id, type, label: id, sector: null, degree: 1, labelOn: false, late: false }) as unknown as typeof model.nodes[number];
+  const edge = (relation: 'supplied_by' | 'pays_late_to') => ({ source: 'c', target: 'v', relation, source_ref: 'x' });
+
+  it('keeps the warn colour and late size when supplied_by is listed after pays_late_to', () => {
+    document.documentElement.style.setProperty('--warn', '#aa5500');
+    document.documentElement.style.setProperty('--ink-3', '#777777');
+    const both = { ...model, nodes: [node('c', 'company'), node('v', 'vendor')], edges: [edge('pays_late_to'), edge('supplied_by')] };
+    render(<GraphFlat {...props} model={both} />);
+    watchers.report?.(300, 400);
+    const attrs = made.graphs[0]!.getEdgeAttributes('c', 'v');
+    document.documentElement.style.removeProperty('--warn');
+    document.documentElement.style.removeProperty('--ink-3');
+    expect(attrs).toMatchObject({ color: '#aa5500', size: 2.5 });
   });
 });

@@ -7,12 +7,13 @@ import { SNAPSHOT } from '@/lib/source';
 import { renderInApp } from '@/test/renderInApp';
 import { installFakeFetch, type FakeFetch } from '@/test/fakeFetch';
 
+const shapeOrigin = vi.hoisted(() => ({ value: 'live' as 'live' | 'recorded' }));
+
 vi.mock('@/app/useShape', async () => {
   const { SNAPSHOT: snap } = await import('@/lib/source');
   const { companyNames } = await import('@/lib/companies');
-  const kg = { data: snap.kg, origin: 'live' as const, error: null };
   const names = companyNames(snap.kg);
-  return { useShape: () => kg, useCompanyNames: () => names };
+  return { useShape: () => ({ data: snap.kg, origin: shapeOrigin.value, error: null }), useCompanyNames: () => names };
 });
 
 const APPLE = SNAPSHOT.companies.AAPL.company.rows[0].company_name;
@@ -48,6 +49,18 @@ describe('CompanyDrawer', () => {
     expect((await screen.findAllByText(APPLE)).length).toBeGreaterThan(0);
     await userEvent.click(screen.getByRole('button', { name: `Ask the agent about ${APPLE}` }));
     expect(askAgent).toHaveBeenCalledWith(`What are the red flags for ${APPLE}?`);
+  });
+
+  it('marks the Vendors section as read from the committed snapshot in recorded mode', async () => {
+    shapeOrigin.value = 'recorded';
+    try {
+      renderInApp(<CompanyDrawer ticker="AAPL" opener={null} onClose={vi.fn()} />);
+      const source = 'frontend/web/src/data/snapshot.json (kg), exported from the knowledge-graph triples';
+      expect(await screen.findByRole('button', { name: `Read from a committed results file: ${source}` })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Knowledge graph facts of AAPL/ })).toBeNull();
+    } finally {
+      shapeOrigin.value = 'live';
+    }
   });
 
   it('closes on Escape and returns focus to the opener', async () => {

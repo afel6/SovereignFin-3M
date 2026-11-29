@@ -7,15 +7,17 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { particleEdges, type ViewNode } from '@/lib/graph';
 import { dur, useReducedMotion } from '@/lib/motion';
-import { readToken, useThemeVersion } from '@/lib/tokens';
+import { useThemeVersion } from '@/lib/tokens';
 import type { KgEdge, Relation } from '@/lib/types';
-import { nodeColor, RELATION_TOKEN, type ViewProps } from './shared';
+import { colorReader, type ViewProps } from './shared';
 
 // Stronger settings wash the dense centre of a company neighbourhood out to white on the dark stage.
 const BLOOM = { strength: 0.55, radius: 0.3, threshold: 0.45 } as const;
 const PARTICLES = { count: 2, speed: 0.005, width: 1.6 } as const;
 const ARROW_LENGTH = 3.5;
 const WARMUP_TICKS = 60;
+// A larger graph skips the up-front settle and finds its shape on screen.
+const WARMUP_NODE_LIMIT = 300;
 const COOLDOWN_MS = 4000;
 const FIT_PADDING = 40;
 const FLY_DISTANCE = 80;
@@ -80,7 +82,7 @@ function configure(g: ForceGraph3DInstance, el: HTMLElement, height: number): vo
   // than the token once the bloom composer has run.
   g.showNavInfo(false).backgroundColor('rgba(0,0,0,0)').width(el.clientWidth || window.innerWidth).height(height)
     .linkDirectionalArrowLength(ARROW_LENGTH).linkOpacity(LINK_OPACITY)
-    .nodeLabel((n) => tooltip(n as GNode)).warmupTicks(WARMUP_TICKS).cooldownTime(COOLDOWN_MS);
+    .nodeLabel((n) => tooltip(n as GNode)).cooldownTime(COOLDOWN_MS);
   g.renderer().setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
 }
 
@@ -142,15 +144,19 @@ function applyModel(g: ForceGraph3DInstance, el: HTMLElement, p: ModelArgs, know
   const next = new Map<string, GNode>();
   for (const n of model.nodes) next.set(n.id, Object.assign(known.get(n.id) ?? {}, n));
   const particles = new Set(reduced ? [] : particleEdges(model, selected, showAll).map(edgeKey));
-  const labelColor = readToken('ink', el);
+  const colors = colorReader(el);
+  const labelColor = colors.token('ink');
   const links: GLink[] = model.edges.map((e) => ({ source: e.source, target: e.target, relation: e.relation }));
-  g.nodeColor((n) => nodeColor(n as GNode, sectors, el))
-    .linkColor((l) => readToken(RELATION_TOKEN[(l as GLink).relation], el))
-    .linkWidth((l) => ((l as GLink).relation === 'pays_late_to' ? LATE_LINK_WIDTH : 0))
+  g.nodeColor((n) => colors.node(n as GNode, sectors))
+    .linkColor((l) => colors.relation((l as GLink).relation))
+    // Show-all draws thin lines without arrow cones: thousands of cone and cylinder meshes stall the page.
+    .linkDirectionalArrowLength(showAll ? 0 : ARROW_LENGTH)
+    .linkWidth((l) => (!showAll && (l as GLink).relation === 'pays_late_to' ? LATE_LINK_WIDTH : 0))
     .linkDirectionalParticles((l) => (particles.has(linkKey(l as GLink)) ? PARTICLES.count : 0))
     .linkDirectionalParticleSpeed(PARTICLES.speed).linkDirectionalParticleWidth(PARTICLES.width)
     .nodeThreeObject((n) => labelObject(n as GNode, labelColor))
     .nodeThreeObjectExtend(true)
+    .warmupTicks(model.nodes.length <= WARMUP_NODE_LIMIT ? WARMUP_TICKS : 0)
     .graphData({ nodes: [...next.values()], links });
   return next;
 }

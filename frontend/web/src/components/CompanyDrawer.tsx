@@ -4,9 +4,10 @@ import { motion } from 'motion/react';
 import { useApp } from '@/app/context';
 import { useShape } from '@/app/useShape';
 import { MiniGraph, miniVendors } from '@/components/MiniGraph';
-import { Mark } from '@/components/Mark';
+import { Mark, type MarkKind } from '@/components/Mark';
 import { Sheet, SHEET_ENTER_MS } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
+import { kgProvenance } from '@/components/Panel';
 import { SourceNote } from '@/components/SourceNote';
 import { fmt } from '@/lib/format';
 import { durS, staggerMs, useReducedMotion } from '@/lib/motion';
@@ -23,7 +24,7 @@ export interface CompanyDrawerProps {
   onClose: () => void;
 }
 
-function Section({ i, title, source, children }: { i: number; title: string; source: string; children: ReactNode }) {
+function Section({ i, title, source, kind, children }: { i: number; title: string; source: string; kind?: MarkKind; children: ReactNode }) {
   const reduced = useReducedMotion();
   const delay = reduced ? 0 : (SHEET_ENTER_MS + staggerMs(i, 'items', false)) / MS_PER_S;
   return (
@@ -34,14 +35,14 @@ function Section({ i, title, source, children }: { i: number; title: string; sou
     >
       <h3>{title}</h3>
       {children}
-      <p className="src">Source: {source}<Mark kind="q" source={source} /></p>
+      <p className="src">Source: {source}{kind && <Mark kind={kind} source={source} />}</p>
     </motion.section>
   );
 }
 
 function AtAGlance({ c, query }: { c: CompanyRow; query: string }) {
   return (
-    <Section i={0} title="At a glance" source={query}>
+    <Section i={0} title="At a glance" source={query} kind="q">
       <dl className="dr-stats">
         <div><dt>Flagged invoices</dt><dd>{`${fmt.int(c.flagged_count)} of ${fmt.int(c.txn_count)}`}</dd></div>
         <div><dt>Flagged amount</dt><dd>{fmt.usdShort(c.flagged_amount)}</dd></div>
@@ -51,7 +52,7 @@ function AtAGlance({ c, query }: { c: CompanyRow; query: string }) {
   );
 }
 
-function Body({ data, kg, onAsk }: { data: CompanyShape; kg: KgShape | null; onAsk: (name: string) => void }) {
+function Body({ data, kg, kgOrigin, onAsk }: { data: CompanyShape; kg: KgShape | null; kgOrigin: 'live' | 'recorded'; onAsk: (name: string) => void }) {
   const c = data.company.rows[0];
   const name = c?.company_name ?? data.ticker;
   const vendors = kg ? miniVendors(kg, data.ticker) : [];
@@ -59,7 +60,7 @@ function Body({ data, kg, onAsk }: { data: CompanyShape; kg: KgShape | null; onA
     <>
       <p><span className="tag">{data.ticker}</span>{c && <> <span className="tag">{c.sector}</span></>}</p>
       {c && <AtAGlance c={c} query={data.company.query} />}
-      <Section i={1} title="Top flags" source={data.top_flags.query}>
+      <Section i={1} title="Top flags" source={data.top_flags.query} kind="q">
         <ul className="dr-list">
           {data.top_flags.rows.slice(0, TOP_FLAGS).map((r) => (
             <li key={r.txn_id}>
@@ -70,7 +71,7 @@ function Body({ data, kg, onAsk }: { data: CompanyShape; kg: KgShape | null; onA
           ))}
         </ul>
       </Section>
-      <Section i={2} title="Late payments" source={data.late_payments.query}>
+      <Section i={2} title="Late payments" source={data.late_payments.query} kind="q">
         {data.late_payments.rows.length === 0 ? <p className="note">No late payments recorded.</p> : (
           <ul className="dr-list">
             {data.late_payments.rows.map((r) => (
@@ -81,7 +82,7 @@ function Body({ data, kg, onAsk }: { data: CompanyShape; kg: KgShape | null; onA
           </ul>
         )}
       </Section>
-      <Section i={3} title="Vendors" source={`Knowledge graph facts of ${data.ticker} (supplied_by, pays_late_to)`}>
+      <Section i={3} title="Vendors" {...kgProvenance(kgOrigin)}>
         {vendors.length === 0 ? <p className="note">No vendor links recorded for this company.</p> : (
           <>
             <MiniGraph ticker={data.ticker} vendors={vendors} />
@@ -126,7 +127,7 @@ export function CompanyDrawer({ ticker, opener, onClose }: CompanyDrawerProps) {
       {result === null && <p className="note" role="status">Loading the company…</p>}
       {result !== null && result.data !== null && <SourceNote sourced={result} />}
       {result !== null && result.data === null && <p className="note" role="status">{result.error}</p>}
-      {result !== null && result.data !== null && <Body data={result.data} kg={kg ? kg.data : null} onAsk={ask} />}
+      {result !== null && result.data !== null && <Body data={result.data} kg={kg ? kg.data : null} kgOrigin={kg ? kg.origin : 'recorded'} onAsk={ask} />}
     </Sheet>
   );
 }

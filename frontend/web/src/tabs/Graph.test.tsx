@@ -80,3 +80,14 @@ describe('Graph tab show all', () => {
     expect(await screen.findByText(/Showing the 800 most connected of 1,866 nodes/)).toBeInTheDocument();
   });
 });
+
+describe('Graph tab provenance', () => {
+  it('marks the recorded graph as read from the committed snapshot, not a database query', async () => {
+    setup(1280);
+    await screen.findByTestId('3d-view');
+    const source = 'frontend/web/src/data/snapshot.json (kg), exported from the knowledge-graph triples';
+    expect(screen.getAllByText(`Source: ${source}`, { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: `Read from a committed results file: ${source}` }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Summed by a read-only database query/ })).toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
 // What the three graph views (3D, flat, canvas) share: props, relation words and node colours.
-import { readToken, type TokenName } from '@/lib/tokens';
+import type { TokenName } from '@/lib/tokens';
 import type { GraphModel, ViewNode } from '@/lib/graph';
 import type { Relation } from '@/lib/types';
 
@@ -46,10 +46,27 @@ export function nodeToken(node: ViewNode, sectors: readonly string[]): TokenName
   return `sec-${Math.min(SECTOR_TOKENS, idx + 1)}` as TokenName;
 }
 
-export function nodeColor(node: ViewNode, sectors: readonly string[], el?: Element): string {
-  return readToken(nodeToken(node, sectors), el);
+export interface ColorReader {
+  node: (node: ViewNode, sectors: readonly string[]) => string;
+  relation: (relation: Relation) => string;
+  token: (name: TokenName) => string;
 }
 
-export function relationColor(relation: Relation, el?: Element): string {
-  return readToken(RELATION_TOKEN[relation], el);
+/** Reads token colours from `el`: the style is computed once and each token is looked up once. */
+export function colorReader(el?: Element): ColorReader {
+  const style = getComputedStyle(el ?? document.documentElement);
+  const cache = new Map<TokenName, string>();
+  const token = (name: TokenName): string => {
+    let value = cache.get(name);
+    if (value === undefined) {
+      value = style.getPropertyValue(`--${name}`).trim();
+      cache.set(name, value);
+    }
+    return value;
+  };
+  return {
+    node: (node, sectors) => token(nodeToken(node, sectors)),
+    relation: (relation) => token(RELATION_TOKEN[relation]),
+    token,
+  };
 }

@@ -92,6 +92,16 @@ describe('Red flags tab with newer snapshot data', () => {
     expect(within(table).getByText(/Held-out test/)).toBeInTheDocument();
   });
 
+  it('draws the band when the training window has an open start (start null, as the live route sends it)', async () => {
+    const open = windows(1776, 317, 419);
+    const rows = open.rows.map((w) => (w.window === 'train' ? { ...w, start: null } : w));
+    renderWith({ heatmap: { ...BASE.heatmap, month_basis: 'event' }, windows: { ...open, rows } });
+    const table = await screen.findByRole('table', { name: /per company and event month/i });
+    expect(within(table).getByText(/Training window/)).toBeInTheDocument();
+    expect(within(table).getByText(/Held-out test/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be drawn/)).not.toBeInTheDocument();
+  });
+
   it('draws Exhibit A from the fixture: title, bars, labels, rule and company button', async () => {
     const state = renderWith({ exhibit });
     const dayMs = FLAGGED_DATES.map((d) => Date.parse(`${d}T00:00:00Z`));

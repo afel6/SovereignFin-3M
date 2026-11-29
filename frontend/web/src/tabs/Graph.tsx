@@ -1,7 +1,7 @@
 // The knowledge-graph tab: one company's neighbourhood (or every fact), with the facts of the selected node beside it.
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useShape } from '@/app/useShape';
-import { Panel } from '@/components/Panel';
+import { kgProvenance, Panel } from '@/components/Panel';
 import { SourceNote } from '@/components/SourceNote';
 import { buildGraph, defaultFocus, NARROW_PX, pickView, RELATIONS, type GraphFilter, type GraphModel, type GraphView } from '@/lib/graph';
 import { useReducedMotion } from '@/lib/motion';
@@ -18,7 +18,6 @@ const GraphFlat = lazy(() => import('./graph/GraphFlat').then((m) => ({ default:
 
 const FULL_HEIGHT = 560;
 const MINI_HEIGHT = 300;
-const SOURCE = 'data/kg/kg_triples.parquet';
 
 function useWidth(): number {
   const [width, setWidth] = useState(() => window.innerWidth);
@@ -96,6 +95,7 @@ export default function Graph({ active }: { active: boolean }) {
     height: width < NARROW_PX ? MINI_HEIGHT : FULL_HEIGHT,
   };
 
+  const prov = kgProvenance(shape.origin);
   return (
     <div>
       <SourceNote sourced={shape} />
@@ -104,10 +104,10 @@ export default function Graph({ active }: { active: boolean }) {
         {...toolbarHandlers({ filter, model, view, patch, setSelected, setChoice })}
       />
       <div className="grid-12">
-        <Panel title={`Facts around ${shownNode?.label ?? 'the graph'}`} source={SOURCE} kind="f" className="span-8">
+        <Panel title={`Facts around ${shownNode?.label ?? 'the graph'}`} {...prov} className="span-8">
           <Drawing view={view} props={props} />
         </Panel>
-        <Panel title="Selected node" source={SOURCE} kind="f" className="span-4">
+        <Panel title="Selected node" {...prov} className="span-4">
           <FactsPanel kg={kg} node={shownNode} />
         </Panel>
       </div>

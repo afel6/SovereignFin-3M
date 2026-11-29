@@ -1,8 +1,8 @@
 // The graph drawn on a plain 2D canvas: used when WebGL is missing.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { layout2d } from '@/lib/graph';
-import { readToken, useThemeVersion } from '@/lib/tokens';
-import { nodeColor, relationColor, type ViewProps } from './shared';
+import { useThemeVersion } from '@/lib/tokens';
+import { colorReader, type ViewProps } from './shared';
 
 const DEFAULT_WIDTH = 640;
 const HIT_RADIUS_PX = 14;
@@ -19,13 +19,16 @@ type Point = { x: number; y: number };
 function draw(ctx: CanvasRenderingContext2D, p: ViewProps, pos: Map<string, Point>, el: HTMLElement, w: number): void {
   ctx.clearRect(0, 0, w, p.height);
   ctx.lineWidth = 1;
-  for (const e of p.model.edges) {
+  const colors = colorReader(el);
+  // Late-payment edges are drawn after the others so they stay on top.
+  const edges = [...p.model.edges.filter((e) => e.relation !== 'pays_late_to'), ...p.model.edges.filter((e) => e.relation === 'pays_late_to')];
+  for (const e of edges) {
     const a = pos.get(e.source);
     const b = pos.get(e.target);
     if (!a || !b) continue;
     ctx.globalAlpha = e.relation === 'pays_late_to' ? 1 : EDGE_ALPHA;
     ctx.lineWidth = e.relation === 'pays_late_to' ? LATE_EDGE_WIDTH : 1;
-    ctx.strokeStyle = relationColor(e.relation, el);
+    ctx.strokeStyle = colors.relation(e.relation);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
@@ -39,15 +42,15 @@ function draw(ctx: CanvasRenderingContext2D, p: ViewProps, pos: Map<string, Poin
     if (!at) continue;
     const sel = n.id === p.selected;
     const r = NODE_RADIUS[n.type] + (sel ? SELECTED_EXTRA : 0);
-    ctx.fillStyle = nodeColor(n, p.sectors, el);
-    ctx.strokeStyle = readToken(sel ? 'accent' : n.late ? 'warn' : 'surface', el);
+    ctx.fillStyle = colors.node(n, p.sectors);
+    ctx.strokeStyle = colors.token(sel ? 'accent' : n.late ? 'warn' : 'surface');
     ctx.lineWidth = sel || n.late ? 2 : 1;
     ctx.beginPath();
     ctx.arc(at.x, at.y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     if (!n.labelOn) continue;
-    ctx.fillStyle = readToken('ink', el);
+    ctx.fillStyle = colors.token('ink');
     ctx.fillText(n.label, at.x + r + LABEL_OFFSET, at.y);
   }
 }

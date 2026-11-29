@@ -41,10 +41,10 @@ interface Segment { key: string; span: number; window: WindowRow['window'] | nul
 function bandSegments(windows: WindowRow[], months: string[]): Segment[] {
   const out: Segment[] = [];
   let pos = 0;
-  const sorted = [...windows].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
-  for (const w of sorted) {
-    const from = months.findIndex((m) => m >= w.start.slice(0, 7));
-    const last = months.findLastIndex((m) => m <= w.end.slice(0, 7));
+  // Rows come in model order (train, validation, test); a null start or end is an open bound (the data's first or last month).
+  for (const w of windows) {
+    const from = w.start === null ? 0 : months.findIndex((m) => m >= w.start!.slice(0, 7));
+    const last = w.end === null ? months.length - 1 : months.findLastIndex((m) => m <= w.end!.slice(0, 7));
     const start = Math.max(from, pos);
     if (from < 0 || last < start) continue;
     if (start > pos) out.push({ key: `gap-${pos}`, span: start - pos, window: null });
