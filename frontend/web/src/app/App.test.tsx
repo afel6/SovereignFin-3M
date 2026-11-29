@@ -83,9 +83,11 @@ describe('App modes', () => {
     });
   });
 
-  it('at a local address whose health probe fails, says no local server answered', async () => {
+  const LOCAL_WORDS = 'this local address gave no health reply, so this page shows data saved on';
+
+  it('at a local address whose health probe fails, says that address gave no health reply', async () => {
     const fake = await renderRecordedApp();
-    await expectRecorded('no local server answered the health check, so this page shows data saved on');
+    await expectRecorded(LOCAL_WORDS);
     expect(fake.calls.map((c) => c.url)).toEqual(['/health']);
   });
 
@@ -95,13 +97,11 @@ describe('App modes', () => {
     [404, '<html><body>Error response: File not found</body></html>'],
     [502, 'Bad Gateway'],
     [200, '<!doctype html><html><body>SovereignFin</body></html>'],
-  ])('at a local address whose server answers /health with %i and no health reply, does not say no local server answered', async (status, text) => {
+  ])('at a local address whose server answers /health with %i and no health reply, says that address gave no health reply, not that no server answered', async (status, text) => {
     const fake = installFakeFetch();
     render(<App />);
     (await fake.call(0)).respond(status).bodyText(text);
-    const line = await banner('Recorded snapshot: ');
-    expect(line).toHaveTextContent(SAVED);
-    expect(screen.getByTestId('mode-badge')).toHaveTextContent('Recorded snapshot');
+    await expectRecorded(LOCAL_WORDS);
     expect(fake.calls.map((c) => c.url)).toEqual(['/health']);
     expect(screen.queryByText(/no local server answered/)).toBeNull();
   });

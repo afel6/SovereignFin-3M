@@ -14,7 +14,9 @@ const BAND = 'mt-4 grid gap-1 rounded-md bg-muted px-4 py-3 text-[13px] text-mut
 /** What the page did before it fell back to the snapshot, up to "data saved on <date>". */
 const RECORDED_WHY: Record<RecordedReason, string> = {
   disk: 'opened from a file, this page asks no server and shows',
-  local: 'no local server answered the health check, so this page shows',
+  // A failed or late request and a reply that is no health reply (a file server's 404, a proxy's 5xx, a page sent
+  // for every path) all fit these words.
+  local: 'this local address gave no health reply, so this page shows',
   elsewhere: 'this page did not come from the local server, and its address gave no health reply, so it shows',
 };
 
