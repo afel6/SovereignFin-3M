@@ -13,6 +13,7 @@ from typing import Annotated, Any, Protocol
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+from pyarrow.fs import LocalFileSystem
 from pydantic import BaseModel, ValidationError, WithJsonSchema
 
 from atlas_kv.api import Triple
@@ -230,8 +231,14 @@ def main(argv: list[str] | None = None) -> int:
         return _fail("could not resolve the input or output paths.")
 
     try:
-        cleaned = pd.read_parquet(args.cleaned, columns=list(INPUT_COLUMNS))
-    except (OSError, ValueError, pa.ArrowException):
+        # Only the four columns are read: the pandas metadata a writer leaves (index columns,
+        # dtypes) may hold anything and is dropped. A column type annotation that cannot be
+        # decoded raises KeyError or TypeError from its registered pyarrow extension type.
+        table = pq.read_table(
+            args.cleaned, columns=list(INPUT_COLUMNS), filesystem=LocalFileSystem()
+        )
+        cleaned = table.replace_schema_metadata().to_pandas()
+    except (OSError, ValueError, KeyError, TypeError, pa.ArrowException):
         return _fail("could not read the cleaned Parquet or its required columns.")
     if args.limit is not None:
         cleaned = cleaned.head(args.limit)

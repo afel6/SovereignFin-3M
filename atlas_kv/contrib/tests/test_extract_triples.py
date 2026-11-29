@@ -421,6 +421,54 @@ def test_cli_missing_input_is_one_line(tmp_path, capsys):
     one_line(captured.err)
 
 
+def assert_one_row_extracted(tmp_path, monkeypatch, capsys, source):
+    monkeypatch.setattr(m5, "complete_json", fake(candidate()))
+    output = tmp_path / "triples.parquet"
+    assert m5.main(["--cleaned", str(source), "--out", str(output), "--delay-seconds", "0"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out.startswith("accepted=1 ")
+    assert pq.read_table(output).column("source_id").to_pylist() == ["row-0"]
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [b'{"index_columns": 5}', b'{"columns": [{}]}', b"[1]", b"null", b"not json", b"\xff{"],
+)
+def test_cli_reads_the_columns_whatever_the_pandas_metadata_holds(
+    tmp_path, monkeypatch, capsys, metadata
+):
+    source = write_cleaned(tmp_path, cleaned())
+    pq.write_table(pq.read_table(source).replace_schema_metadata({b"pandas": metadata}), source)
+    assert_one_row_extracted(tmp_path, monkeypatch, capsys, source)
+
+
+def test_cli_reads_a_required_column_stored_as_the_index(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "cleaned.parquet"
+    cleaned().set_index("row_id").to_parquet(source)
+    assert_one_row_extracted(tmp_path, monkeypatch, capsys, source)
+
+
+@pytest.mark.parametrize(
+    ("name", "metadata"), [(b"pandas.period", b"{}"), (b"pandas.interval", b"[1]")]
+)
+def test_cli_undecodable_column_type_is_one_line(tmp_path, monkeypatch, capsys, name, metadata):
+    # write_cleaned goes through pandas, which registers these column types with pyarrow.
+    source = write_cleaned(tmp_path, cleaned())
+    table = pq.read_table(source)
+    annotation = {b"ARROW:extension:name": name, b"ARROW:extension:metadata": metadata}
+    schema = table.schema.set(0, table.schema.field(0).with_metadata(annotation))
+    pq.write_table(table.cast(schema), source)
+    calls = []
+    monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
+    argv = ["--cleaned", str(source), "--out", str(tmp_path / "t.parquet")]
+    assert m5.main(argv) == 1
+    assert calls == []
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    one_line(captured.err)
+
+
 def test_cli_unresolvable_path_is_one_line(tmp_path, monkeypatch, capsys):
     def fail(self, strict=False):
         raise OSError("bad path")
