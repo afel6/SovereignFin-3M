@@ -350,8 +350,9 @@ Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```contract ask-stream
 POST /ask/stream: the POST /ask answer, with its trace steps sent as they start and end.
 Body, Host check, 413, 422, CORS, the 90 s cap and every error wording are those of POST /ask.
-A 400, 413 or 422 is a normal JSON reply sent before any stream starts. Otherwise 200 with
-exactly these headers and a body of server-sent events:
+A 400 (foreign Host, plain text), 413 or 422 (JSON) is a normal reply, as for POST /ask, sent
+before any stream starts. Otherwise 200 with a body of server-sent events and these header
+values, exactly:
   content-type: text/event-stream
   cache-control: no-store
   x-accel-buffering: no
