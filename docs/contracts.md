@@ -420,7 +420,8 @@ committed evaluation results and the claims of verify.py; dashboard-shapes below
 A reply is built on its first request and kept in memory until the server stops, so it shows the
 data as they were then; a failed build is not kept, and the next request builds again.
 ticker matches ^[A-Z]{1,5}(?:-[A-Z])?$ (no case folding) and is a ticker of
-data_pipeline/reference/tickers.csv; a listed company with no data gets 200 with empty rows.
+data_pipeline/reference/tickers.csv; a listed company that is not in the database gets 200 with
+empty rows.
 Errors, each with one fixed line that names no value:
   ticker not matching the pattern  -> 422 {"detail": [...]}: FastAPI's error list without its
                                       "input" and "ctx" fields
