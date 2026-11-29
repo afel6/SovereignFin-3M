@@ -8,7 +8,7 @@ import { applyTheme, nextTheme, readTheme, type Theme } from '@/app/theme';
 import { TabBoundary } from '@/components/TabBoundary';
 import { CompanyDrawer } from '@/components/CompanyDrawer';
 import { Button } from '@/components/ui/button';
-import { durS, EASE, SHIFT_PX, useReducedMotion } from '@/lib/motion';
+import { durS, EASE, EntranceScope, SHIFT_PX, useReducedMotion } from '@/lib/motion';
 import { probeHealth, SNAPSHOT, type Probe } from '@/lib/source';
 import Agent from '@/tabs/Agent';
 import Data from '@/tabs/Data';
@@ -141,7 +141,9 @@ function Panels({ current, visitedGraph, visitedAgent }: { current: Current; vis
     <main>
       {(Object.keys(body) as (keyof typeof body)[]).map((id) => (
         <Tabs.Content key={id} value={id} className="tab">
-          <TabBoundary name={labelOf(id)}><motion.div {...enter}>{body[id]}</motion.div></TabBoundary>
+          <TabBoundary name={labelOf(id)}>
+            <EntranceScope name={id}><motion.div {...enter}>{body[id]}</motion.div></EntranceScope>
+          </TabBoundary>
         </Tabs.Content>
       ))}
       <Tabs.Content value="agent" className="tab" forceMount hidden={current.id !== 'agent'}>

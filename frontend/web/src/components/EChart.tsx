@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { EChartsCoreOption, ECharts } from 'echarts/core';
 import { echarts } from '@/lib/echarts';
-import { useReducedMotion } from '@/lib/motion';
+import { useEntrance, useReducedMotion } from '@/lib/motion';
 import { useThemeVersion } from '@/lib/tokens';
 
 const DEFAULT_HEIGHT = 280;
@@ -18,7 +18,10 @@ export function EChart({ option, ariaLabel, height = DEFAULT_HEIGHT, onEvents }:
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const reduced = useReducedMotion();
+  const entrance = useEntrance();
   const themeVersion = useThemeVersion();
+  // The first draw of a tab the person returns to shows its final state; later changes still animate.
+  const drawn = useRef(false);
 
   useEffect(() => {
     const el = box.current;
@@ -35,9 +38,11 @@ export function EChart({ option, ariaLabel, height = DEFAULT_HEIGHT, onEvents }:
   }, []);
 
   useEffect(() => {
-    const merged = { ...option, aria: { enabled: true }, ...(reduced ? { animation: false } : {}) };
+    const still = reduced || (!drawn.current && !entrance);
+    const merged = { ...option, aria: { enabled: true }, ...(still ? { animation: false } : {}) };
     chart.current?.setOption(merged, true);
-  }, [option, reduced, themeVersion]);
+    drawn.current = true;
+  }, [option, reduced, themeVersion, entrance]);
 
   useEffect(() => {
     const c = chart.current;

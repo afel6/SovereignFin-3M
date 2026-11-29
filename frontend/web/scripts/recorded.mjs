@@ -99,6 +99,7 @@ function sampleAnswers(root) {
     if (!isObject(body)) throw badShape(rel);
     const stem = file.slice(0, -'.json'.length);
     const citations = body.citations ?? [];
+    const trace = Array.isArray(body.trace) ? { trace: body.trace } : {};
     return {
       id: `sample:${stem}`,
       group: 'sample',
@@ -116,7 +117,8 @@ function sampleAnswers(root) {
       citations,
       cited_ids: citations.map((c) => c.id),
       chart: body.chart ?? null,
-      not_recorded: body.trace ? [] : ['trace'],
+      ...trace,
+      not_recorded: trace.trace ? [] : ['trace'],
     };
   });
 }

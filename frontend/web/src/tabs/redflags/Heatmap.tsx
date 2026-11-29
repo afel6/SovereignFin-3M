@@ -1,8 +1,10 @@
 // Flagged invoices per company and month, with the model windows as a band above the months.
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import { Panel } from '@/components/Panel';
 import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/format';
+import { DUR_MS, STAGGER_MS, useEntrance } from '@/lib/motion';
 import type { HeatmapRow, WindowRow } from '@/lib/types';
 
 const TOP_COMPANIES = 20;
@@ -10,6 +12,27 @@ const BIN_LABEL = ['0', '1', '2', '3–4', '5–7', '8+'] as const;
 const WINDOW_LABEL: Record<WindowRow['window'], string> = {
   train: 'Training window, in-sample', validation: 'Validation', test: 'Held-out test',
 };
+
+const MS_PER_S = 1000;
+/** The cascade starts with the Red flags sequence's later beats (the headline and exhibit come first). */
+const CASCADE_AT_MS = 600;
+
+/** The months appear left to right in time order: one cover over the table slides off to the right (one element,
+ * transform only, instead of a fade on every cell). It spans the months' stagger (capped) plus one fade. */
+function Cascade({ months }: { months: number }) {
+  const ms = Math.min(months * STAGGER_MS.tight, STAGGER_MS.cap) + DUR_MS.fast;
+  const [done, setDone] = useState(false);
+  if (done) return null;
+  return (
+    <div className="heat-veil" aria-hidden="true">
+      <motion.div
+        className="heat-veil-in" initial={{ x: '0%' }} animate={{ x: '100%' }}
+        transition={{ duration: ms / MS_PER_S, delay: CASCADE_AT_MS / MS_PER_S, ease: 'linear' }}
+        onAnimationComplete={() => setDone(true)}
+      />
+    </div>
+  );
+}
 
 function bin(n: number): number {
   if (n <= 2) return Math.max(n, 0);
@@ -92,6 +115,7 @@ export interface HeatmapProps {
 
 export function Heatmap({ rows, query, basis, months, windows, names, openCompany }: HeatmapProps) {
   const [all, setAll] = useState(false);
+  const enter = useEntrance();
   const companies = lines(rows, months);
   const shown = all ? companies : companies.slice(0, TOP_COMPANIES);
   return (
@@ -102,6 +126,7 @@ export function Heatmap({ rows, query, basis, months, windows, names, openCompan
       className="span-8"
     >
       <div className="heat-scroll">
+        {enter && <Cascade months={months.length} />}
         <table className="heat" aria-label={`Flagged invoices per company and ${basis} month`}>
           <Head months={months} windows={basis === 'event' ? windows : null} />
           <tbody>

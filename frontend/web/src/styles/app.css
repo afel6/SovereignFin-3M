@@ -36,7 +36,8 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-i
 .b-off{fill:var(--surface-2);stroke:var(--ink-3);stroke-dasharray:3 2}.limit{stroke:var(--ink);stroke-dasharray:5 4}
 .caveats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:24px;padding:12px 16px;background:var(--surface-2);border-radius:6px;font-size:13px;color:var(--ink-2)}
 .caveats p{margin:0}.caveats strong{display:block;color:var(--ink)}.span-8{grid-column:span 8}.span-4{grid-column:span 4}.span-6{grid-column:span 6}
-.heat-scroll{overflow-x:auto}.heat{border-collapse:separate;border-spacing:2px;width:100%;min-width:520px;table-layout:fixed}
+.heat-scroll{overflow-x:auto;position:relative}.heat-veil{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.heat-veil-in{position:absolute;top:0;bottom:0;left:-48px;right:0;background:linear-gradient(to right,transparent,var(--surface) 48px)}.heat{border-collapse:separate;border-spacing:2px;width:100%;min-width:520px;table-layout:fixed}
 .heat th{font-size:11px;font-weight:600;color:var(--ink-3);font-variation-settings:"wdth" 82;text-align:left;padding:0}
 .heat th[scope=row]{position:sticky;left:0;background:var(--surface)}.heat tr>:first-child{width:64px}
 .heat .tot{width:40px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px;color:var(--ink-2)}.heat td.c{height:14px;border-radius:2px}

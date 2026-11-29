@@ -1,10 +1,10 @@
 // The top red flags: reason chips, company filter, sort, and a table that becomes cards on narrow screens.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Panel } from '@/components/Panel';
 import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/format';
-import { durS, EASE, RISE_PX, staggerMs, useReducedMotion } from '@/lib/motion';
+import { durS, EASE, RISE_PX, staggerMs, useEntrance, useReducedMotion } from '@/lib/motion';
 import { NO_REASON_LABEL, REASON_KINDS, reasonLabel } from '@/lib/reasons';
 import type { FlagRow, RedflagsShape } from '@/lib/types';
 import { countParts, listing, SORT_OPTIONS, sortRows, tieNote, type KindFilter, type Sort, type SortKey } from './flagRows';
@@ -23,13 +23,15 @@ const COLUMNS: { label: string; key: SortKey | null; right?: boolean }[] = [
 
 type OpenCompany = (ticker: string, opener?: HTMLElement | null) => void;
 
-function Row({ r, i, flip, openCompany }: { r: FlagRow; i: number; flip: boolean; openCompany: OpenCompany }) {
+interface RowProps { r: FlagRow; i: number; flip: boolean; enter: boolean; openCompany: OpenCompany }
+
+function Row({ r, i, flip, enter, openCompany }: RowProps) {
   const reduced = useReducedMotion();
   const fade = durS('fast', reduced);
   return (
     <motion.tr
       layout={flip && !reduced ? 'position' : false}
-      initial={i < ENTER_ROWS && !reduced ? { opacity: 0, y: ROW_RISE_PX } : false}
+      initial={enter && i < ENTER_ROWS ? { opacity: 0, y: ROW_RISE_PX } : false}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, transition: { duration: fade } }}
       transition={{ duration: fade, delay: staggerMs(i, 'items', reduced) / MS_PER_S, layout: { duration: durS('base', reduced), ease: EASE.move } }}
@@ -132,6 +134,11 @@ export function FlagTable({ redflags, filter, onFilter, openCompany }: FlagTable
   const rows = sortRows(base.rows.filter((r) => chosen === ALL_COMPANIES || r.ticker === chosen), sort);
   const parts = countParts(base, filter, redflags.top_flags.rows.length, redflags.top_flags.rows[0]?.total_rows ?? 0);
   const tie = tieNote(rows);
+  // Rows 1-8 fade in on the tab's first visit only; rows a filter or sort brings in later just move.
+  const entrance = useEntrance();
+  const [firstPaint, setFirstPaint] = useState(true);
+  useEffect(() => { setFirstPaint(false); }, []);
+  const enter = entrance && firstPaint;
   return (
     <Panel title="Top red flags" source={`${redflags.top_flags.query}: flagged invoices by score`} kind="q" id="flag-table">
       <Controls filter={filter} onFilter={onFilter} tickers={tickers} chosen={chosen} setTicker={setTicker} sort={sort} setSort={setSort} />
@@ -145,7 +152,7 @@ export function FlagTable({ redflags, filter, onFilter, openCompany }: FlagTable
           <Head sort={sort} setSort={setSort} />
           <tbody>
             <AnimatePresence>
-              {rows.map((r, i) => <Row key={r.txn_id} r={r} i={i} flip={rows.length <= FLIP_CAP} openCompany={openCompany} />)}
+              {rows.map((r, i) => <Row key={r.txn_id} r={r} i={i} flip={rows.length <= FLIP_CAP} enter={enter} openCompany={openCompany} />)}
             </AnimatePresence>
           </tbody>
         </table>

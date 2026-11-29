@@ -1,8 +1,9 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppState } from '@/app/context';
 import { fmt, monthsBetween } from '@/lib/format';
+import { EntranceScope, forgetEntrances } from '@/lib/motion';
 import { reasonLabel } from '@/lib/reasons';
 import { SNAPSHOT } from '@/lib/source';
 import RedFlags from '@/tabs/RedFlags';
@@ -127,5 +128,44 @@ describe('Red flags tab with the committed snapshot', () => {
     await userEvent.click(buttons[buttons.length - 1]);
     expect(state.openCompany).toHaveBeenCalledTimes(1);
     expect(vi.mocked(state.openCompany).mock.calls[0][0]).toBe(ticker);
+  });
+});
+
+describe('Red flags entrances, once per tab per session', () => {
+  afterEach(() => { forgetEntrances(); vi.unstubAllGlobals(); });
+
+  const mountTab = () => renderInApp(<EntranceScope name="flags"><RedFlags /></EntranceScope>);
+  const reasonBars = () => [...document.querySelectorAll<HTMLElement>('.bars .bar span')];
+  const firstRows = () => [...document.querySelectorAll<HTMLElement>('table.flags tbody tr')].slice(0, 3);
+
+  it('cascades the heatmap, grows the reason bars and fades the first table rows on the first visit only', async () => {
+    const first = mountTab();
+    await heatmap();
+    expect(document.querySelector('.heat-veil')).not.toBeNull();
+    expect(reasonBars().length).toBe(RED.reasons.rows.length);
+    for (const bar of reasonBars()) expect(bar.style.transform).toContain('scaleX(0)');
+    for (const row of firstRows()) expect(row.style.opacity).toBe('0');
+    expect(document.querySelectorAll('.exhibit rect[style*="scaleY(0)"]')).toHaveLength(EXHIBIT.rows.length);
+    first.unmount();
+
+    mountTab();
+    await heatmap();
+    expect(document.querySelector('.heat-veil')).toBeNull();
+    for (const bar of reasonBars()) expect(bar.style.transform).not.toContain('scaleX(0)');
+    for (const row of firstRows()) expect(row.style.opacity).not.toBe('0');
+    expect(document.querySelectorAll('.exhibit rect[style*="scaleY(0)"]')).toHaveLength(0);
+  });
+
+  it('shows the final state at once under reduced motion', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q === '(prefers-reduced-motion: reduce)', media: q,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    mountTab();
+    await heatmap();
+    expect(document.querySelector('.heat-veil')).toBeNull();
+    for (const bar of reasonBars()) expect(bar.style.transform).not.toContain('scaleX(0)');
+    for (const row of firstRows()) expect(row.style.opacity).not.toBe('0');
+    expect(document.querySelectorAll('.exhibit rect[style*="scaleY(0)"]')).toHaveLength(0);
   });
 });

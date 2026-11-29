@@ -219,6 +219,8 @@ export interface RecordedAnswer {
   citations: Citation[];
   cited_ids: string[];
   chart: ChartSpec | null;
+  /** The step trace with its recorded times, only when the source file holds one (then 'trace' is not in not_recorded). */
+  trace?: TraceStep[];
   /** Parts the source file does not hold; the card says "not recorded" for each. */
   not_recorded: RecordedPart[];
 }

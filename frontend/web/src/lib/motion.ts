@@ -1,6 +1,6 @@
 // Motion tokens (durations, easings, staggers) and the page's one prefers-reduced-motion check.
 // Every animation reads durations through `dur()` or `useReducedMotion()`, so reduced motion means none at all.
-import { createElement, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, createElement, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { MotionConfig } from 'motion/react';
 
 const QUERY = '(prefers-reduced-motion: reduce)';
@@ -53,4 +53,27 @@ export function staggerMs(i: number, step: keyof typeof STAGGER_MS, reduced: boo
 export function MotionRoot({ children }: { children: ReactNode }) {
   const reduced = useReducedMotion();
   return createElement(MotionConfig, { reducedMotion: reduced ? 'always' : 'never' }, children);
+}
+
+// Entrances play once per tab per page session: a tab the person comes back to shows its final state at once.
+const played = new Set<string>();
+const EntranceContext = createContext(true);
+
+/** Lets the entrances inside play only on the first mount of the tab `name` in this page session. */
+export function EntranceScope({ name, children }: { name: string; children: ReactNode }) {
+  const [first] = useState(() => !played.has(name));
+  useEffect(() => { played.add(name); }, [name]);
+  return createElement(EntranceContext.Provider, { value: first }, children);
+}
+
+/** True when an entrance plays: motion is allowed and this is the first visit of its tab in the session. */
+export function useEntrance(): boolean {
+  const first = useContext(EntranceContext);
+  const reduced = useReducedMotion();
+  return first && !reduced;
+}
+
+/** Forgets which tabs have shown their entrance, as a new page session would. */
+export function forgetEntrances(): void {
+  played.clear();
 }

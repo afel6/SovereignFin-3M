@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { useApp } from '@/app/context';
 import { type FakeCall, type FakeFetch } from '@/test/fakeFetch';
 import { renderLiveApp } from '@/test/live';
-import type { AskResponse } from '@/lib/types';
+import { RECORDED } from '@/lib/source';
+import type { AskResponse, RecordedAnswer } from '@/lib/types';
+import { AnswerCard, viewOfRecorded } from '@/tabs/agent/AnswerCard';
 import { WaitingRail } from '@/tabs/agent/Trace';
 
 vi.mock('@/tabs/Graph', () => ({ default: () => <div /> }));
@@ -190,5 +192,44 @@ describe('Agent tab live stream', () => {
     await stepList();
     cleanup();
     expect(call.aborted).toBe(true);
+  });
+});
+
+describe('Recorded answer trace', () => {
+  const recorded: RecordedAnswer = {
+    ...RECORDED.answers[0],
+    trace: [{ step: 'plan', ms: 900, status: 'ok' }, { step: 'rag', ms: 300, status: 'ok' }, { step: 'kg', ms: 0, status: 'skipped' }],
+    not_recorded: [],
+  };
+  const bars = () => [...document.querySelectorAll<HTMLElement>('ol.ag-steps li > span[aria-hidden="true"]')];
+
+  it('shows a recorded trace complete at rest and replays it, under its own label, on request', async () => {
+    const user = userEvent.setup();
+    render(<AnswerCard view={viewOfRecorded(recorded)} />);
+    expect(bars()).toHaveLength(2);
+    for (const bar of bars()) expect(bar.style.transform).not.toContain('scaleX(0)');
+    expect(screen.queryByText('Replay of a recorded run')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Replay the trace' }));
+    expect(screen.getByText('Replay of a recorded run')).toBeInTheDocument();
+    // The draw starts again from the left edge: every bar is partway (scale under 1), none complete.
+    for (const bar of bars()) expect(bar.style.transform).toMatch(/^scaleX\(0(\.\d+)?\)$/);
+    expect(within(screen.getByRole('list', { name: 'Steps the agent took' })).getByText('900 ms')).toBeInTheDocument();
+  });
+
+  it('offers no replay for an answer whose trace was not recorded', () => {
+    const plain = RECORDED.answers.find((a) => a.not_recorded.includes('trace'))!;
+    render(<AnswerCard view={viewOfRecorded(plain)} />);
+    expect(screen.getByText('No step trace was recorded for this answer.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Replay the trace' })).toBeNull();
+  });
+
+  it('offers no replay under reduced motion: the trace stays at rest', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q === '(prefers-reduced-motion: reduce)', media: q,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    render(<AnswerCard view={viewOfRecorded(recorded)} />);
+    expect(bars()).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Replay the trace' })).toBeNull();
   });
 });

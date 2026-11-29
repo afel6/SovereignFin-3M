@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { DUR_MS, durS, EASE, useReducedMotion } from '@/lib/motion';
+import { DUR_MS, durS, EASE, useEntrance } from '@/lib/motion';
 
 const STEP_S = DUR_MS.instant / 1000;
 const MID_Y = 132;
@@ -22,7 +22,8 @@ const TOOLS: [string, string][] = [
 const toolY = (i: number): number => 20 + i * 60;
 
 function useReveal(step: number) {
-  const reduced = useReducedMotion();
+  // Drawn on the tab's first visit only; still under reduced motion.
+  const reduced = !useEntrance();
   const transition = { duration: durS('fast', reduced), delay: reduced ? 0 : step * STEP_S, ease: EASE.out };
   return { reduced, transition };
 }

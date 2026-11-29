@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { Mark } from '@/components/Mark';
 import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/format';
-import { DUR_MS, dur, durS, EASE, staggerMs, useReducedMotion } from '@/lib/motion';
+import { DUR_MS, dur, durS, EASE, staggerMs, useEntrance } from '@/lib/motion';
 import type { Exhibit as ExhibitData, ExhibitRow, HeatmapRow } from '@/lib/types';
 
 const W = 440;
@@ -112,7 +112,8 @@ function Ring({ bars, y, reduced }: { bars: BarBox[]; y: YOf; reduced: boolean }
 }
 
 function Chart({ rows, threshold }: { rows: ExhibitRow[]; threshold: number | null }) {
-  const reduced = useReducedMotion();
+  // Still (final state at once) under reduced motion and on a return to the tab.
+  const reduced = !useEntrance();
   const max = Math.max(1, threshold === null ? 0 : threshold * LIMIT_HEADROOM, ...rows.map((r) => r.amount));
   const y: YOf = (v) => BASE - (v / max) * (BASE - TOP);
   const bw = W / Math.max(rows.length, 1);

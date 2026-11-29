@@ -2,15 +2,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import NumberFlow from '@number-flow/react';
 import { motion } from 'motion/react';
-import { DUR_MS, durS, EASE, useReducedMotion } from '@/lib/motion';
+import { DUR_MS, durS, EASE, useEntrance } from '@/lib/motion';
 
 const MS_PER_S = 1000;
 /** A mark fades in this long after its number starts to roll, once the roll has settled. */
 const SETTLE_MS = DUR_MS.story;
 
-/** The value after `delayMs` (0 until then), so a number rolls up from zero on first mount; at once under reduced motion. */
+/** The value after `delayMs` (0 until then), so a number rolls up from zero on the tab's first visit; at once on a
+ * return to the tab and under reduced motion. */
 export function useRollIn(value: number, delayMs: number): number {
-  const reduced = useReducedMotion();
+  const reduced = !useEntrance();
   const [shown, setShown] = useState(reduced ? value : 0);
   useEffect(() => {
     if (reduced) { setShown(value); return undefined; }
@@ -56,7 +57,7 @@ export function Roll({ value, text, digits = 0, prefix, suffix, animated = true,
 
 /** A provenance mark that fades in after the number it belongs to has settled. */
 export function LateMark({ delayMs, children }: { delayMs: number; children: ReactNode }) {
-  const reduced = useReducedMotion();
+  const reduced = !useEntrance();
   return (
     <motion.span
       style={{ display: 'contents' }}

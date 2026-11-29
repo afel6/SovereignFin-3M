@@ -1,6 +1,7 @@
-import type { Ref } from 'react';
+import { useState, type Ref } from 'react';
 import { motion } from 'motion/react';
 import { NotRecorded } from '@/components/Tags';
+import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/format';
 import { durS, useReducedMotion } from '@/lib/motion';
 import type { AskResponse, ChartSpec, Citation, RecordedAnswer, RecordedPart, TraceStep } from '@/lib/types';
@@ -47,7 +48,7 @@ export function viewOfReply(question: string, r: AskResponse): AnswerView {
 export function viewOfRecorded(a: RecordedAnswer): AnswerView {
   return {
     question: a.question, answer: a.answer, outcome: a.outcome, route: a.route, citations: a.citations,
-    citedIds: a.cited_ids, chart: a.chart, warnings: a.warnings, latencyMs: a.latency_ms, trace: undefined,
+    citedIds: a.cited_ids, chart: a.chart, warnings: a.warnings, latencyMs: a.latency_ms, trace: a.trace,
     notRecorded: a.not_recorded, recorded: { commit: a.commit, date: a.recorded_at, source: a.source },
   };
 }
@@ -85,6 +86,21 @@ export interface AnswerCardProps {
   titleRef?: Ref<HTMLHeadingElement>;
 }
 
+/** A recorded trace, complete at rest; "Replay the trace" draws it again from its recorded times, labelled as a replay. */
+function RecordedTrace({ trace }: { trace: TraceStep[] }) {
+  const reduced = useReducedMotion();
+  const [replays, setReplays] = useState(0);
+  return (
+    <>
+      <Trace key={replays} trace={trace} reveal={replays > 0 && !reduced} />
+      <div className="chips">
+        {replays > 0 && <span className="tag">Replay of a recorded run</span>}
+        {!reduced && <Button variant="chip" onClick={() => setReplays((n) => n + 1)}>Replay the trace</Button>}
+      </div>
+    </>
+  );
+}
+
 /** The card for one answer: question, outcome, route, trace, answer text, citations, chart, warnings, latency. */
 export function AnswerCard({ view, animateIn = false, drawTrace = animateIn, titleRef }: AnswerCardProps) {
   const reduced = useReducedMotion();
@@ -93,7 +109,9 @@ export function AnswerCard({ view, animateIn = false, drawTrace = animateIn, tit
   return (
     <div>
       <h4 className="ag-title" tabIndex={-1} ref={titleRef}>{view.question}</h4>
-      <Trace trace={view.trace} reveal={drawTrace && !reduced} />
+      {recorded && view.trace && view.trace.length > 0
+        ? <RecordedTrace trace={view.trace} />
+        : <Trace trace={view.trace} reveal={drawTrace && !reduced} />}
       <motion.div
         initial={fade ? { opacity: 0 } : false}
         animate={{ opacity: 1 }}
