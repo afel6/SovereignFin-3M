@@ -14,16 +14,55 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from itertools import takewhile
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from database import queries
 from orchestrator import entities, evidence
+
+if TYPE_CHECKING:
+    from rdl_engine.data import Window
 
 ShapeName = Literal["summary", "redflags", "data", "results", "kg"]
 SHAPE_NAMES: tuple[ShapeName, ...] = get_args(ShapeName)
 ROOT = Path(__file__).resolve().parents[2]
 TOP_FLAGS_LIMIT = 100
+TOP_BY_KIND_LIMIT = 25
 COMPANY_ROWS_LIMIT = 10
+# The reason kinds of the dash_* queries, one per rdl_engine rule.
+REASON_KINDS = (
+    "amount_spike",
+    "duplicate_invoice",
+    "weekend_payment",
+    "new_vendor_large",
+    "split_payment",
+)
+# dash_flag_windows parameter prefix per window of the training split (rdl_engine.data.WINDOWS).
+WINDOW_PARAM_PREFIXES = {"train": "train", "val": "validation", "test": "test"}
+WINDOWS_OUTSIDE_NOTE = (
+    "{invoices:,} scored invoices ({flagged:,} flagged) have an event date in no model window."
+)
+EXHIBIT_SOURCE = "dash_exhibit"
+EXHIBIT_ROW_KEYS = (
+    "txn_id",
+    "invoice_number",
+    "invoice_date",
+    "paid_on",
+    "amount",
+    "score",
+    "flagged",
+    "reason_kinds",
+)
+EXHIBIT_RULE = (
+    "The highest-scoring flagged invoice with a split-payment reason whose event date (payment "
+    "date, else invoice date) is in the model's test window, {span} (ties: lowest transaction "
+    "id), and every invoice of the same company and vendor dated within {days} days of its "
+    "invoice date, unflagged ones included."
+)
+EXHIBIT_NOTE = (
+    "No flagged invoice with a split-payment reason has an event date in the model's test "
+    "window, {span}."
+)
+_THRESHOLD = re.compile(r"just under the ([0-9][0-9,]*) approval threshold$")
 DATA_PANELS = {
     "spend_sector_month": "dash_spend_sector_month",
     "top_vendors": "dash_top_vendors",
@@ -61,6 +100,8 @@ def known_tickers() -> tuple[str, ...]:
 
 
 def _json_value(value: object) -> object:
+    if isinstance(value, bool):  # a JSON boolean, not the text evidence.json_safe gives
+        return value
     if isinstance(value, (list, tuple)):
         return [_json_value(item) for item in value]
     return evidence.json_safe(value)
@@ -72,7 +113,7 @@ def _panel(query: str, params: Mapping[str, object] | None = None) -> dict[str, 
     rows = queries.run_named(query, bound)
     return {
         "query": query,
-        "params": bound,
+        "params": {key: _json_value(value) for key, value in bound.items()},
         "rows": [{key: _json_value(value) for key, value in row.items()} for row in rows],
     }
 
@@ -81,11 +122,77 @@ def _summary() -> dict[str, Any]:
     return {"totals": _panel("dash_summary")}
 
 
-def _redflags() -> dict[str, Any]:
+def _span(window: Window) -> str:
+    end = window.end.isoformat()
+    return f"up to {end}" if window.start is None else f"{window.start.isoformat()} to {end}"
+
+
+def _windows(windows: tuple[Window, ...]) -> dict[str, Any]:
+    """Scored and flagged invoices per window of the training split; any remainder is stated."""
+    bounds = {
+        f"{WINDOW_PARAM_PREFIXES[w.name]}_{edge}": day
+        for w in windows
+        for edge, day in (("start", w.start), ("end", w.end))
+    }
+    panel = _panel("dash_flag_windows", bounds)
+    named = [row for row in panel["rows"] if row["window"] is not None]
+    outside = [
+        {"invoices": row["invoices"], "flagged": row["flagged"]}
+        for row in panel["rows"]
+        if row["window"] is None
+    ]
+    if not outside:
+        return {**panel, "rows": named}
+    note = WINDOWS_OUTSIDE_NOTE.format(**outside[0])
+    return {**panel, "rows": named, "outside": outside[0], "note": note}
+
+
+def _threshold(anchor: Mapping[str, Any]) -> int | None:
+    """The approval limit stated in the anchor's split-payment reason, else None."""
+    for reason, kind in zip(anchor["reasons"] or [], anchor["reason_kinds"], strict=True):
+        found = _THRESHOLD.search(reason) if kind == "split_payment" else None
+        if found:
+            return int(found.group(1).replace(",", ""))
+    return None
+
+
+def _exhibit(test: Window, days: int) -> dict[str, Any] | None:
+    """Exhibit A: the anchor's cluster from dash_exhibit, or None when there is no anchor."""
+    params = {"test_start": test.start, "test_end": test.end, "window_days": days}
+    rows = _panel(EXHIBIT_SOURCE, params)["rows"]
+    if not rows:
+        return None
+    anchor = next(row for row in rows if row["is_anchor"])
     return {
-        "heatmap": _panel("dash_flag_heatmap"),
+        "rule": EXHIBIT_RULE.format(span=_span(test), days=days),
+        "anchor_txn_id": anchor["txn_id"],
+        "company": {"ticker": anchor["ticker"], "name": anchor["company_name"]},
+        "vendor": {"vendor_id": anchor["vendor_id"], "vendor_name": anchor["vendor_name"]},
+        "window_days": days,
+        "threshold": _threshold(anchor),
+        "rows": [{key: row[key] for key in EXHIBIT_ROW_KEYS} for row in rows],
+        "source": EXHIBIT_SOURCE,
+    }
+
+
+def _redflags() -> dict[str, Any]:
+    # The model's own split and split-rule window, read when the shape is built (pandas).
+    from rdl_engine import data, features
+
+    test = next(window for window in data.WINDOWS if window.name == "test")
+    exhibit = _exhibit(test, features.SPLIT_WINDOW_DAYS)
+    note = {} if exhibit is not None else {"exhibit_note": EXHIBIT_NOTE.format(span=_span(test))}
+    by_kind = {"limit": TOP_BY_KIND_LIMIT, "ticker": None}
+    return {
+        "heatmap": {**_panel("dash_flag_heatmap"), "month_basis": "event"},
         "top_flags": _panel("dash_top_flags", {"limit": TOP_FLAGS_LIMIT, "ticker": None}),
         "reasons": _panel("dash_flag_reasons"),
+        "windows": _windows(data.WINDOWS),
+        "top_by_kind": {
+            kind: _panel("dash_top_flags", {**by_kind, "kind": kind}) for kind in REASON_KINDS
+        },
+        "exhibit": exhibit,
+        **note,
     }
 
 

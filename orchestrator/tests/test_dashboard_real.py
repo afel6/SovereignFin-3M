@@ -1,12 +1,17 @@
 """Dashboard against the real PostgreSQL and the git-ignored knowledge-graph files."""
 
+import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import rdl_engine.data
+import rdl_engine.features
+from database import queries
 from orchestrator.dashboard import __main__ as dash_main
 from orchestrator.dashboard import shapes
+from orchestrator.tests.test_dashboard_redflags import KINDS, held_out
 
 pytestmark = [pytest.mark.integration, pytest.mark.needs_data]
 
@@ -80,3 +85,66 @@ def test_snapshot_command_writes_a_small_file(tmp_path: Path) -> None:
     out = tmp_path / "s.json"
     assert dash_main.main(["snapshot", "--out", str(out)]) == 0
     assert 0 < out.stat().st_size < dash_main.MAX_SNAPSHOT_BYTES
+
+
+def _flagged_count(snapshot: dict[str, Any]) -> int:
+    return snapshot["summary"]["totals"]["rows"][0]["flagged_count"]
+
+
+def _event_day(row: dict[str, Any]) -> str:
+    return row["paid_on"] or row["invoice_date"]
+
+
+def test_real_heatmap_counts_every_flag_by_event_month(snapshot: dict[str, Any]) -> None:
+    """A heatmap that drops or double-counts a flagged invoice, or names no month basis, fails."""
+    heatmap = snapshot["redflags"]["heatmap"]
+    assert heatmap["month_basis"] == "event"
+    assert sum(row["flagged_count"] for row in heatmap["rows"]) == _flagged_count(snapshot)
+
+
+def test_real_windows_are_the_training_split(snapshot: dict[str, Any]) -> None:
+    """Windows with other bounds, another order, or flags lost outside every window fail."""
+    windows = snapshot["redflags"]["windows"]
+    rows = windows["rows"]
+    assert [row["window"] for row in rows] == ["train", "validation", "test"]
+    bounds = [
+        (None if w.start is None else w.start.isoformat(), w.end.isoformat())
+        for w in rdl_engine.data.WINDOWS
+    ]
+    assert [(row["start"], row["end"]) for row in rows] == bounds
+    outside = windows.get("outside", {"flagged": 0})["flagged"]
+    assert sum(row["flagged"] for row in rows) + outside == _flagged_count(snapshot)
+
+
+def test_real_top_by_kind(snapshot: dict[str, Any]) -> None:
+    """A kind panel over 25 rows, out of order, with other kinds or a wrong total fails."""
+    redflags = snapshot["redflags"]
+    counts = {row["reason_kind"]: row["invoice_count"] for row in redflags["reasons"]["rows"]}
+    assert set(redflags["top_by_kind"]) == set(KINDS)
+    for kind, panel in redflags["top_by_kind"].items():
+        rows = panel["rows"]
+        assert len(rows) <= 25
+        assert all(kind in row["reason_kinds"] for row in rows)
+        assert rows == sorted(rows, key=lambda row: (-row["score"], row["txn_id"]))
+        assert {row["total_rows"] for row in rows} <= {counts.get(kind, 0)}
+
+
+def test_real_exhibit_is_the_top_split_case_of_the_test_window(snapshot: dict[str, Any]) -> None:
+    """An exhibit with another anchor, rows outside its 3 days or unflagged rows dropped fails."""
+    exhibit = snapshot["redflags"]["exhibit"]
+    test = held_out(rdl_engine.data.WINDOWS)
+    params = {"limit": queries.MAX_LIMIT, "ticker": None, "kind": "split_payment"}
+    split = queries.run_named("dash_top_flags", params)
+    first = next(r for r in split if test.start <= (r["paid_on"] or r["invoice_date"]) <= test.end)
+    assert exhibit["anchor_txn_id"] == first["txn_id"]
+    assert exhibit["threshold"] == int(rdl_engine.features.APPROVAL_THRESHOLD)
+    rows = exhibit["rows"]
+    anchor = next(row for row in rows if row["txn_id"] == exhibit["anchor_txn_id"])
+    assert anchor["flagged"] and "split_payment" in anchor["reason_kinds"]
+    assert test.start.isoformat() <= _event_day(anchor) <= test.end.isoformat()
+    day = datetime.date.fromisoformat(anchor["invoice_date"])
+    days = [datetime.date.fromisoformat(row["invoice_date"]) for row in rows]
+    assert exhibit["window_days"] == 3
+    assert all(abs((d - day).days) <= 3 for d in days)
+    assert rows == sorted(rows, key=lambda row: (row["invoice_date"], row["txn_id"]))
+    assert any(not row["flagged"] for row in rows)

@@ -14,6 +14,7 @@ import atlas_kv.index
 import verify
 from atlas_kv.tests.build_fakes import TRIPLE_SCHEMA, triple_row
 from orchestrator.dashboard import shapes
+from orchestrator.tests.test_dashboard_redflags import redflag_rows
 
 ROOT = Path(__file__).resolve().parents[2]
 TICKERS_CSV = ROOT / "data_pipeline" / "reference" / "tickers.csv"
@@ -26,6 +27,8 @@ ROW_FOR = {
 
 def rows_for(name, params):
     """Fixture rows keyed by query name, with psycopg-style values."""
+    if name in ("dash_exhibit", "dash_flag_windows"):
+        return redflag_rows(name, params)
     return [{"name": name, **ROW_FOR.get(name, {}), "month": datetime.date(2023, 1, 1)}]
 
 
@@ -46,7 +49,7 @@ def db(fake_engines):
 
 
 def test_panel_values_are_json_safe(db):
-    """Catches a panel that leaves Decimal, date, NaN or list values unconverted."""
+    """Catches unconverted Decimal, date, NaN or list values, or a bool sent as text."""
     row = {
         "d": Decimal("1.50"),
         "nan": Decimal("NaN"),
@@ -57,6 +60,7 @@ def test_panel_values_are_json_safe(db):
         "none": None,
         "reasons": ["a; b", "c"],
         "f": 0.25,
+        "flag": True,
     }
     db.returns["run_named"] = lambda name, params: [row]
     out = shapes._panel("dash_company", {"ticker": "AAPL"})
@@ -74,6 +78,7 @@ def test_panel_values_are_json_safe(db):
                 "none": None,
                 "reasons": ["a; b", "c"],
                 "f": 0.25,
+                "flag": True,
             }
         ],
     }
@@ -84,16 +89,6 @@ def test_summary_shape(db):
     """Fails if summary is not one dash_summary panel under totals."""
     assert shapes.build_shape("summary") == {"totals": expected_panel("dash_summary", {})}
     assert [(c[0], c[1]) for c in db.calls] == [("run_named", ("dash_summary", {}))]
-
-
-def test_redflags_shape(db):
-    """Catches wrong panel names, limit or ticker params in the red-flags shape."""
-    assert shapes.build_shape("redflags") == {
-        "heatmap": expected_panel("dash_flag_heatmap", {}),
-        "top_flags": expected_panel("dash_top_flags", {"limit": 100, "ticker": None}),
-        "reasons": expected_panel("dash_flag_reasons", {}),
-    }
-    assert ("dash_top_flags", {"limit": 100, "ticker": None}) in [c[1] for c in db.calls]
 
 
 def test_data_shape(db):

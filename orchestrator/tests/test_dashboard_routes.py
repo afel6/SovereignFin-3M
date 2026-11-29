@@ -16,6 +16,7 @@ from database.queries import DatabaseUnavailableError
 from orchestrator.dashboard import __main__ as dash_main
 from orchestrator.dashboard import routes, shapes
 from orchestrator.tests.conftest import FakeEngines
+from orchestrator.tests.test_dashboard_redflags import KINDS, redflag_rows
 
 ROOT = Path(__file__).resolve().parents[2]
 TICKERS_CSV = ROOT / "data_pipeline" / "reference" / "tickers.csv"
@@ -30,6 +31,8 @@ TRIPLES = [
 
 
 def _rows(name: str, params: dict) -> list[dict[str, Any]]:
+    if name in ("dash_exhibit", "dash_flag_windows"):
+        return redflag_rows(name, params)
     if name == "dash_top_flags":
         return [{"txn_id": 1, "ticker": "AAPL", "vendor_name": HOSTILE_TEXT}]
     return [{"query_name": name, "ticker": params.get("ticker")}]
@@ -238,6 +241,17 @@ def test_text_is_passed_on_verbatim(served: Any) -> None:
     """Escaping, stripping or Markdown handling of stored text fails."""
     rows = served.get("/api/dashboard/redflags").json()["top_flags"]["rows"]
     assert rows[0]["vendor_name"] == HOSTILE_TEXT
+
+
+def test_redflags_route_sends_the_new_fields(served: Any) -> None:
+    """A red-flags reply without event months, windows, per-kind panels or the exhibit fails."""
+    body = served.get("/api/dashboard/redflags").json()
+    assert body["heatmap"]["month_basis"] == "event"
+    assert [row["window"] for row in body["windows"]["rows"]] == ["train", "validation", "test"]
+    assert set(body["top_by_kind"]) == set(KINDS)
+    assert body["exhibit"]["anchor_txn_id"] == 41
+    assert body["exhibit"]["threshold"] == 10000
+    assert "exhibit_note" not in body
 
 
 def test_only_get_routes_under_dashboard() -> None:
