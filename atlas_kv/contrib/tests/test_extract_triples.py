@@ -246,6 +246,7 @@ def test_cli_unconfigured(tmp_path, monkeypatch, capsys):
     "option",
     [
         ["--limit", "-1"],
+        ["--delay-seconds", "-1"],
         ["--delay-seconds", "nan"],
         ["--delay-seconds", "1e300"],
         ["--delay-seconds", "9223372036.854776"],
