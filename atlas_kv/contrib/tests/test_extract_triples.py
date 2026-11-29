@@ -29,6 +29,12 @@ def cleaned(count=1, context=CONTEXT):
     )
 
 
+def write_cleaned(tmp_path, frame):
+    source = tmp_path / "cleaned.parquet"
+    frame.to_parquet(source, index=False)
+    return source
+
+
 def candidate(**overrides):
     return {
         "head": "Wrong Inc",
@@ -182,8 +188,7 @@ def test_failed_row_does_not_stop_extraction():
 
 
 def test_cli_summary_line(tmp_path, monkeypatch, capsys):
-    source = tmp_path / "cleaned.parquet"
-    cleaned(3).to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned(3))
     replies = iter(
         [
             fake(candidate()),
@@ -209,9 +214,8 @@ def test_cli_summary_line(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_unconfigured(tmp_path, monkeypatch, capsys):
-    source = tmp_path / "cleaned.parquet"
     output = tmp_path / "triples.parquet"
-    cleaned().to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned())
     message = "Cloud mode is not configured: set the test provider."
 
     def complete(*args, **kwargs):
@@ -228,8 +232,7 @@ def test_cli_unconfigured(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("option", [["--limit", "-1"], ["--delay-seconds", "nan"]])
 def test_cli_bad_option_is_one_line(tmp_path, monkeypatch, capsys, option):
-    source = tmp_path / "cleaned.parquet"
-    cleaned().to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned())
     calls = []
     monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
     argv = ["--cleaned", str(source), "--out", str(tmp_path / "t.parquet"), *option]
@@ -242,10 +245,9 @@ def test_cli_bad_option_is_one_line(tmp_path, monkeypatch, capsys, option):
 
 @pytest.mark.parametrize("column", m5.INPUT_COLUMNS)
 def test_cli_null_in_required_column_is_one_line(tmp_path, monkeypatch, capsys, column):
-    source = tmp_path / "cleaned.parquet"
     frame = cleaned(2)
     frame.loc[1, column] = None
-    frame.to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, frame)
     calls = []
     monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
     assert m5.main(["--cleaned", str(source), "--out", str(tmp_path / "t.parquet")]) == 1
@@ -265,8 +267,7 @@ def test_cli_null_in_required_column_is_one_line(tmp_path, monkeypatch, capsys, 
     ],
 )
 def test_cli_unwritable_output_fails_before_any_llm_call(tmp_path, monkeypatch, capsys, target):
-    source = tmp_path / "cleaned.parquet"
-    cleaned().to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned())
     (tmp_path / "folder").mkdir()
     (tmp_path / "file").write_text("", encoding="utf-8")
     calls = []
@@ -280,8 +281,7 @@ def test_cli_unwritable_output_fails_before_any_llm_call(tmp_path, monkeypatch, 
 
 
 def test_cli_write_failure_is_one_line(tmp_path, monkeypatch, capsys):
-    source = tmp_path / "cleaned.parquet"
-    cleaned().to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned())
     monkeypatch.setattr(m5, "complete_json", fake(candidate()))
 
     def fail(*args, **kwargs):
@@ -296,18 +296,12 @@ def test_cli_write_failure_is_one_line(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("delay", [0, 0.25])
 def test_cli_limit_delay_and_round_trip(tmp_path, monkeypatch, capsys, delay):
-    source = tmp_path / "cleaned.parquet"
     output = tmp_path / "kg" / "triples.parquet"
     sample = tmp_path / "samples" / "sample.csv"
-    cleaned(3).to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned(3))
     calls = []
     sleeps = []
-
-    def complete(*args, **kwargs):
-        calls.append(1)
-        return fake(candidate())(*args, **kwargs)
-
-    monkeypatch.setattr(m5, "complete_json", complete)
+    monkeypatch.setattr(m5, "complete_json", recording(calls, candidate()))
     monkeypatch.setattr(m5.time, "sleep", sleeps.append)
     assert (
         m5.main(
@@ -341,10 +335,9 @@ def test_cli_limit_delay_and_round_trip(tmp_path, monkeypatch, capsys, delay):
 
 
 def test_sample_cap(tmp_path, monkeypatch):
-    source = tmp_path / "cleaned.parquet"
     output = tmp_path / "triples.parquet"
     sample = tmp_path / "sample.csv"
-    cleaned(m5.SAMPLE_MAX_ROWS + 1).to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned(m5.SAMPLE_MAX_ROWS + 1))
     monkeypatch.setattr(m5, "complete_json", fake(candidate()))
     argv = ["--cleaned", str(source), "--out", str(output), "--sample-out", str(sample)]
     assert m5.main([*argv, "--delay-seconds", "0"]) == 0
@@ -354,9 +347,8 @@ def test_sample_cap(tmp_path, monkeypatch):
 
 
 def test_cli_zero_rows_writes_typed_parquet(tmp_path, monkeypatch):
-    source = tmp_path / "cleaned.parquet"
     output = tmp_path / "triples.parquet"
-    cleaned().to_parquet(source, index=False)
+    source = write_cleaned(tmp_path, cleaned())
 
     def complete(*args, **kwargs):
         pytest.fail("A zero-row run should make no LLM calls")
