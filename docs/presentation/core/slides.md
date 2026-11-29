@@ -259,3 +259,53 @@ uv run streamlit run frontend/fallback/app.py   # from the repository root
 ![w:900](img/dashboard-answer.png)
 
 <!-- Screenshot: the dashboard answering one of its example questions on this machine, with the cited 10-K passage. -->
+
+---
+
+# Demo: the app page
+
+- The running API also serves the app page: open `http://127.0.0.1:8000/app`
+- Five tabs: Red flags, Data, Agent, Knowledge graph, Evidence
+- When the API answers `/health`, the page reads live data from it; the corner badge says `Live: 127.0.0.1:8000`
+- No server? Open `frontend/web/dist/index.html` from disk: it shows the recorded snapshot built into the page (`Recorded snapshot`), and its Agent tab replays recorded answers
+
+<!-- source: README.md (Quick start step 4 "Browse the app page"; "Run it from scratch", step 5 "API, app page and dashboard": the /app URL, the five tabs, "Opened from disk ... shows the recorded snapshot built into it, and its Agent tab replays recorded answers"). orchestrator/dashboard/routes.py (GET /app serves frontend/web/dist/index.html). frontend/web/src/app/App.tsx (TABS; ModeBadge: "Live: <host>" or "Recorded snapshot"). frontend/web/src/lib/source.ts (probeHealth: a page opened from disk stays recorded; otherwise live only when /health answers). frontend/web/src/tabs/Agent.tsx (recorded mode shows RecordedList). No numbers on this slide. -->
+
+---
+
+# App: red flags
+
+<style scoped>section { font-size: 21px; }</style>
+
+Invoices whose stored anomaly score is 0.5 or more, by company, month and reason, with one worked example from the held-out test window. Live, each count comes from a named read-only query over PostgreSQL (the Σ mark names it); ✓ marks a number `python verify.py` recomputes.
+
+![w:660](img/app-redflags.png)
+
+<!-- Screenshot: the app page at 1280x800, live from the local API and database. Its headline counts (2512 flagged of 149286 invoices, 69 of 69 companies) equal the committed snapshot, frontend/web/src/data/snapshot.json (summary.totals: flagged_count, txn_count, flagged_companies, company_count). -->
+<!-- source: frontend/web/src/tabs/RedFlags.tsx and frontend/web/src/tabs/redflags/ (Hero, Exhibit, Caveats, Heatmap, Reasons, FlagTable) read the summary, redflags and results shapes; frontend/web/src/lib/source.ts (getShape: GET /api/dashboard/<shape> live, the snapshot when recorded). orchestrator/dashboard/shapes.py builds the shapes from the named dash_* queries in database/queries/ (dash_summary, dash_flag_heatmap, dash_flag_reasons, dash_flag_windows, dash_top_flags, dash_exhibit) and the committed evaluation results. database/queries.py (FLAG_MIN_SCORE = 0.5: flagged = score at least 0.5, latest model version). frontend/web/src/components/Mark.tsx (Σ "Summed by a read-only database query", ✓ "Recomputed by python verify.py", § "Read from a committed results file"). -->
+
+---
+
+# App: the agent
+
+<style scoped>section { font-size: 21px; }</style>
+
+Live, each step (plan, the four tools, write, check, chart) lights up with its time as the server streams it; a skipped tool stays dashed. Here the finished trace: 10-K retrieval and the knowledge graph ran, SQL and anomaly were skipped, then the cited answer.
+
+![w:660](img/app-agent.png)
+
+<!-- Screenshot: the app page at 1280x800, live from the local API, after the question "Which companies share a vendor with Apple Inc.?". -->
+<!-- source: frontend/web/src/tabs/Agent.tsx (live mode asks; recorded mode replays); frontend/web/src/tabs/agent/Trace.tsx (steps plan, rag, sql, anomaly, kg, write, check, chart; a skipped step is dashed, a finished one fills with its ms); frontend/web/src/tabs/agent/AnswerCard.tsx and Citations.tsx; frontend/web/src/lib/stream.ts (POST /ask/stream, falls back to POST /ask); orchestrator/stream.py (step events, then the answer). README.md ("Run it from scratch", step 5: "watch each step (plan, the tools, write, check, chart) light up with its time as the server sends it"). No numbers on this slide. -->
+
+---
+
+# App: the knowledge graph
+
+<style scoped>section { font-size: 21px; }</style>
+
+The facts around one company in 3D, coloured by relation; click a node for its facts and the record each comes from. A flat view is one click away.
+
+![w:660](img/app-graph.png)
+
+<!-- Screenshot: the app page at 1280x800, live from the local API, around Electronic Arts Inc. The relation counts on screen (6447 facts: supplied by 4138, pays late to 194, shares a vendor with 2046, operates in sector 69) are the ones on the "Knowledge graph: reachability" slide; they are not in a committed file. -->
+<!-- source: frontend/web/src/tabs/Graph.tsx (one company's neighbourhood, or under Show all the most connected nodes of the whole graph; reads the kg shape); frontend/web/src/tabs/graph/Graph3D.tsx (three.js through 3d-force-graph; link colour by relation); frontend/web/src/tabs/graph/GraphToolbar.tsx (the Flat view / 3D view button); frontend/web/src/tabs/graph/FactsPanel.tsx ("source: <source_ref>"). orchestrator/dashboard/shapes.py (_kg_rows reads data/kg/kg_triples.parquet: head, relation, tail, source_id; git-ignored, written by `uv run python -m atlas_kv build`). -->
