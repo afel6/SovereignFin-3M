@@ -216,7 +216,9 @@ def lookup(query: str, tickers: list[str] | None = None, k: int = 8) -> list[Fac
 ## 3. HTTP API
 
 Models live in `orchestrator/api_contract.py`. The real server is `orchestrator/app.py`; the mock
-server is `orchestrator/mock_server.py`.
+server is `orchestrator/mock_server.py`. The real server also serves the read-only dashboard routes
+and the app page (`orchestrator/dashboard/routes.py`, shapes built in
+`orchestrator/dashboard/shapes.py`); the mock server has neither.
 
 ### Ask request
 
@@ -266,6 +268,25 @@ An answer may state the period its named-query rows cover; for a query with no d
 (company_overview, anomaly_summary) that is "across all years", even when the question names a year.
 An answer that cites knowledge-graph facts may end with "These are only the closest matches the
 knowledge graph returned, so the list may be incomplete."
+```
+
+### Ask trace
+
+```contract ask-trace
+AskResponse may end with one more field, after warnings:
+  trace: list[TraceStep]   every step of answering, in this order:
+                           plan, rag, sql, anomaly, kg, write, check, chart
+TraceStep:
+  step: "plan" | "rag" | "sql" | "anomaly" | "kg" | "write" | "check" | "chart"
+  ms: int                  0 or more: how long the step took
+  status: "ok" | "skipped" | "failed"
+plan = choosing the tools; rag, sql, anomaly and kg = the tools; write = writing the answer;
+check = checking the answer against the evidence; chart = building the chart.
+skipped = the step did not run, with ms 0; failed = a tool that could not do all or part of its
+work.
+The real server sends a trace on every 200 reply and the mock server a canned one. A reply
+without a trace has no "trace" key (never null), so a client that ignores unknown keys reads it
+as before.
 ```
 
 ### Chart spec
@@ -345,6 +366,16 @@ from the real server only) and sends no other 500 or 503 than the mode "local" o
 Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```
 
+### Host check
+
+```contract host-check
+The real server answers only a request whose Host header names 127.0.0.1 or localhost (with or
+without a port), on every route: /ask, /ask/stream, /health, /api/dashboard/* and /app.
+Any other Host -> 400 with the plain-text body "Invalid host header" and the header
+content-type: text/plain; charset=utf-8. This check runs before every other check, the 413 body
+cap included. The mock server has no Host check.
+```
+
 ### Ask stream
 
 ```contract ask-stream
@@ -369,12 +400,96 @@ field) lists every S in that order as {"step", "ms", "status"}, the same ms and 
 step events. A step that fails with an error has no end event. Exactly one answer or error event
 ends the stream and nothing follows it.
 A client that disconnects cancels the run: no further step starts and no further LLM request is
-sent (one already sent finishes on its own).
+sent (one already sent finishes on its own); a run still waiting for another run on the same
+thread_id to finish does not start.
 A client that gets 404 or 405, or loses the connection before the first event, may ask POST /ask
 instead; after an event it must not, since the question would run twice.
 Mock server: the same route, replies (no Host check, as its /ask) and events; its canned trace
 is sent step by step with short pauses, and mode "local" sends one error event
 {"detail": "Local mode is not configured on this machine."}.
+```
+
+### Dashboard API
+
+```contract dashboard-api
+Read-only routes of the real server, GET only, each reply application/json:
+  GET /api/dashboard/summary | redflags | data | results | kg  -> 200 the shape of that name
+  GET /api/dashboard/company/{ticker}                          -> 200 that company's detail
+The shapes come from the named queries under sf_reader, the knowledge-graph files in data/kg/, the
+committed evaluation results and the claims of verify.py; dashboard-shapes below gives each one.
+A reply is built on its first request and kept in memory until the server stops, so it shows the
+data as they were then; a failed build is not kept, and the next request builds again.
+ticker matches ^[A-Z]{1,5}(?:-[A-Z])?$ (no case folding) and is a ticker of
+data_pipeline/reference/tickers.csv; a listed company with no data gets 200 with empty rows.
+Errors, each with one fixed line that names no value:
+  ticker not matching the pattern  -> 422 {"detail": [...]}: FastAPI's error list without its
+                                      "input" and "ctx" fields
+  ticker not in tickers.csv        -> 404 {"detail": "Unknown company"}
+  any other name under /api/dashboard/ -> 404 {"detail": "Not Found"}
+  POST or another method           -> 405 {"detail": "Method Not Allowed"}
+  PostgreSQL down, or a query fails or times out -> 503 {"detail": "Postgres unavailable"}
+  kg: the triples file missing or unreadable     -> 503 {"detail": "Knowledge graph unavailable"}
+  any other server error           -> 500 {"detail": "Internal error"}
+Every string in a reply is untrusted plain text, as in ask-response.
+```
+
+### Dashboard shapes
+
+```contract dashboard-shapes
+Panel = one query's reply: {"query": Q, "params": P, "rows": [...]}
+  Q     the query's name (named-queries, dashboard-queries)
+  P     every parameter the query bound: those the route passed plus the query's fixed binds
+        (dashboard-queries); an optional parameter the route leaves out (dash_top_flags kind) is
+        absent
+  rows  the query's rows, keys in the query's column order
+Values: a date "YYYY-MM-DD", a decimal a JSON number, a boolean a JSON boolean, an array a JSON
+array, text exactly as stored, a missing value null.
+
+summary   {"totals": dash_summary}
+redflags  {"heatmap": dash_flag_heatmap with "month_basis": "event" (month of the payment date,
+             else of the invoice date),
+           "top_flags": dash_top_flags, params {"limit": 100, "ticker": null, "min_score": 0.5},
+           "reasons": dash_flag_reasons,
+           "windows": dash_flag_windows bound to the model's train, validation and test windows
+             (train_start null); when some scored invoices fall in no window it also has
+             "outside": {"invoices", "flagged"} and "note" (one line),
+           "top_by_kind": {K: dash_top_flags, params {"limit": 25, "ticker": null, "kind": K,
+             "min_score": 0.5}} for every K of amount_spike, duplicate_invoice, weekend_payment,
+             new_vendor_large, split_payment,
+           "exhibit": null | {"rule" (one line), "anchor_txn_id", "company": {"ticker", "name"},
+             "vendor": {"vendor_id", "vendor_name"}, "window_days", "threshold": int | null,
+             "rows": [{"txn_id", "invoice_number", "invoice_date", "paid_on", "amount", "score",
+             "flagged", "reason_kinds"}], "source": "dash_exhibit"},
+           "exhibit_note": one line, present only when exhibit is null}
+data      {"spend_sector_month": dash_spend_sector_month, "top_vendors": dash_top_vendors,
+           "late_rate": dash_late_rate, "days_to_pay": dash_days_to_pay}
+results   {"claims": [{"name", "expected", "source", "readme", "slide", "pending"}]: the claims of
+             verify.py, then its pending claims with pending true,
+           "tables": [{"source", "title", "columns", "rows"}]: every Markdown table of
+             evaluation/core/results.md, evaluation/rdl/results.md,
+             evaluation/retrieval/results_test.md, evaluation/retrieval/intervals_test.md and
+             evaluation/kg/results.md, in that order; title = the heading above it, cells as text}
+kg        {"nodes": [{"id", "label", "type": "company" | "vendor" | "sector", "sector"}]: "sector"
+             only on a company with a known sector; ids are opaque,
+           "edges": [{"source", "target", "relation", "source_ref"}]: one per triple of
+             operates_in_sector, supplied_by, pays_late_to or shares_vendor_with}
+company   {"ticker", "company": dash_company,
+           "top_flags": dash_top_flags, params {"limit": 10, "ticker": T, "min_score": 0.5},
+           "late_payments": late_payments, params {"ticker": T, "start_date": null,
+             "end_date": null, "min_days_late": 15, "limit": 10},
+           "vendors": vendor_payments, params {"ticker": T, "start_date": null, "end_date": null,
+             "limit": 10}}
+```
+
+### App page
+
+```contract app-page
+GET /app (real server only) -> 200 text/html; charset=utf-8: the built page
+  frontend/web/dist/index.html, read from disk on every request.
+Not built -> 503 {"detail": "The app page is not built: run npm run build in frontend/web."}
+Unreadable -> 500 {"detail": "Internal error"}
+The page calls GET /health, /api/dashboard/*, POST /ask/stream and POST /ask on its own origin.
+Opened from disk (a file: URL) it calls nothing and shows the snapshot built into it.
 ```
 
 ## 3b. LLM client
@@ -477,6 +592,50 @@ with total_rows, the number of matching rows before the limit (vendors, (company
 groups and transactions respectively). No matching rows -> an empty list.
 Application SQL safety = the read-only role + named queries only. The SQL guard below is an
 extra layer; the application does not depend on it.
+```
+
+### Dashboard queries
+
+```contract dashboard-queries
+database/queries/dash_*.sql: the dashboard's named queries, run the same way (by name, under
+sf_reader, statement_timeout 5 s). Each binds fixed values of its own, which a caller cannot pass:
+  min_score 0.5      flagged = a score of at least 0.5 in the latest scored model version
+  min_days_late 15   late = paid more than 15 days after the due date
+  bucket_days 5      the width of a days-to-pay bucket
+  limit 100          the number of dash_top_vendors rows
+query (caller's parameters)                      fixed binds
+  columns, in order
+dash_summary ()                                  min_score
+  model_version, scored_count, flagged_count, flagged_amount, flagged_companies, company_count,
+  txn_count, total_amount, first_invoice_date, last_invoice_date, min_score
+dash_flag_heatmap ()                             min_score
+  ticker, month, flagged_count, flagged_amount
+dash_top_flags (limit 1..500, ticker str | None, kind str | None, may be left out)   min_score
+  txn_id, ticker, vendor_id, vendor_name, invoice_number, invoice_date, due_date, paid_on, amount,
+  score, reasons, reason_kinds, total_rows
+dash_flag_reasons ()                             min_score
+  reason_kind, invoice_count, flagged_amount
+dash_flag_windows (train_start, train_end, validation_start, validation_end, test_start,
+  test_end: dates; a start may be None)          min_score
+  window, start, end, invoices, flagged
+dash_exhibit (test_start, test_end: dates; window_days int >= 0)   min_score
+  is_anchor, ticker, company_name, vendor_id, vendor_name, txn_id, invoice_number, invoice_date,
+  paid_on, amount, score, flagged, reasons, reason_kinds
+dash_company (ticker str)                        min_score, min_days_late
+  ticker, company_name, sector, size_tier, vendor_count, txn_count, total_amount, unpaid_count,
+  avg_days_to_pay, late_count, late_amount, flagged_count, flagged_amount, first_invoice_date,
+  last_invoice_date
+dash_spend_sector_month ()                       none
+  sector, month, txn_count, total_amount
+dash_top_vendors ()                              limit
+  vendor_id, vendor_name, category, country, company_count, txn_count, total_amount, total_rows
+dash_late_rate ()                                min_days_late
+  sector, month, invoice_count, paid_count, late_count, late_rate
+dash_days_to_pay ()                              bucket_days
+  days_from, days_to, invoice_count, total_amount
+month = the first day of a month: of the invoice date, except in dash_flag_heatmap, where it is
+the month of the payment date, else of the invoice date. total_rows = the matching rows before
+the limit.
 ```
 
 ### SQL guard

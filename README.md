@@ -13,7 +13,7 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Em
 
 ## For graders
 
-Run these from the repository root of a fresh clone. Steps 1 to 3 need no API key, no Docker and no GPU.
+Run these from the repository root of a fresh clone. Steps 1 to 4 need no API key, no Docker and no GPU.
 
 1. **Check the headline numbers.** Any Python 3.11 or newer; standard library only, so no install, no network and no keys; about 1 s:
 
@@ -34,7 +34,9 @@ Run these from the repository root of a fresh clone. Steps 1 to 3 need no API ke
 
 3. **Browse recorded answers.** Open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser; it needs no server. It replays answers recorded from the live system: the benchmark and knowledge-graph answers at commit 688a60a and a few full replies at an earlier commit (commits of the development history, which are not on GitHub). It does not call the API.
 
-4. **The live system** is optional and needs Docker and a free NVIDIA build API key: see [Run it from scratch](#run-it-from-scratch).
+4. **Browse the app page.** Open [frontend/web/dist/index.html](frontend/web/dist/index.html) in a browser; it needs no server and shows the recorded snapshot.
+
+5. **The live system** is optional and needs Docker and a free NVIDIA build API key: see [Run it from scratch](#run-it-from-scratch).
 
 Headline claims (the reports with confidence intervals and caveats are linked under [Results](#results)):
 
@@ -119,14 +121,36 @@ uv run python -m atlas_kv build               # knowledge graph into data/kg/ (o
 
 [atlas_kv/README.md](atlas_kv/README.md) has the knowledge-graph details. Restart a running API after a rebuild.
 
-### 5. API and dashboard
+### 5. API, app page and dashboard
 
 ```bash
-uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000
-uv run streamlit run frontend/fallback/app.py   # dashboard, in a second terminal
+uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000, with the app page at /app
+uv run streamlit run frontend/fallback/app.py   # plain dashboard, in a second terminal
 ```
 
-Start the dashboard from the repository root: Streamlit reads the project's `.streamlit/config.toml` from the folder it starts in, and that file makes it listen on 127.0.0.1 only and send no usage statistics. Open `http://127.0.0.1:8501`. The page calls the API at `http://127.0.0.1:8000`; set `SF_API_BASE` to use another address. It shows every answer, citation and error as plain text. The HTTP API is specified in [docs/contracts.md](docs/contracts.md).
+Once the API runs, open `http://127.0.0.1:8000/app`. The app page has five tabs:
+
+- **Red flags**: the flagged invoices: headline counts, a company-by-month heatmap, the top red flags, why invoices were flagged and one worked example; click a company for its own figures, flags and late payments.
+- **Data**: spend by sector over time, days to pay, the late-payment rate by sector and month, the top vendors, the anomaly model comparison and the question-answering benchmark.
+- **Agent**: ask a question and watch each step (plan, the tools, write, check, chart) light up with its time as the server sends it, then read the answer with its citations, chart and warnings.
+- **Knowledge graph**: the graph around one company, or the most connected part of the whole graph, in 3D or in a flat view; click a node for its facts.
+- **Evidence**: how the system works, the known limitations below and the claims `python verify.py` recomputes.
+
+The page reads its data from the API on the same address, so restart the API after a database rebuild or a new training run. Opened from disk, `frontend/web/dist/index.html` needs no server: it shows the recorded snapshot built into it, and its Agent tab replays recorded answers.
+
+The plain dashboard is the fallback: one Streamlit page that sends questions to the API and shows each answer with its citations and chart, and the status of the services. Start it from the repository root: Streamlit reads the project's `.streamlit/config.toml` from the folder it starts in, and that file makes it listen on 127.0.0.1 only and send no usage statistics. Open `http://127.0.0.1:8501`. The Streamlit page calls the API at `http://127.0.0.1:8000`; set `SF_API_BASE` to use another address. Both pages show every answer, citation and error as plain text. The HTTP API is specified in [docs/contracts.md](docs/contracts.md).
+
+To change the app page, work in `frontend/web` with Node 26.2.0 (the version in `frontend/web/.nvmrc`):
+
+```bash
+cd frontend/web
+npm ci                  # the exact packages of package-lock.json
+npm test                # the page's tests
+npm run check:rebuild   # builds dist/index.html from empty, then again on top of it, and checks the two are the same
+npm run test:dist       # tests the built page
+```
+
+Commit `dist/index.html` and `src/data/recorded.json` with the change: CI rebuilds them and fails when they differ. They also change when the README's known limitations or the evaluation results change. The recorded snapshot, `src/data/snapshot.json`, comes from the live database: `uv run --env-file .env python -m orchestrator.dashboard snapshot --out frontend/web/src/data/snapshot.json`.
 
 ### 6. Evaluations
 
@@ -175,7 +199,7 @@ Measured on the real data with the free hosted LLM. The benchmark and knowledge-
 - **Small benchmark.** 120 10-K questions, 80 of them numeric, and 15 of each database kind; the system-baseline differences are within noise or not significant, and the anomaly 15/15 is in-sample.
 - **AtlasKV not yet run.** The Colab notebook is ready; there is no AtlasKV result yet.
 - **One free LLM provider.** Every question goes to the NVIDIA build API's free tier, and its latency varies from run to run. The `local` mode (an Ollama model on this machine) is a future option.
-- **Local-only demo.** The API and the dashboard listen on 127.0.0.1; nothing is deployed.
+- **Local-only demo.** The API, with its app page at `/app`, and the Streamlit dashboard listen on 127.0.0.1; nothing is deployed.
 - **"Across all years" shows only on template answers.** A question answered from the database alone gets a template answer that states the period of each query, "across all years" for a query with no dates (company_overview, anomaly_summary), even when the question names a year. When the model writes the answer from mixed evidence, it may leave that out.
 - **KG lists can be partial.** The fact lookup returns the 8 closest facts, so a list such as a company's suppliers can be incomplete. An answer that cites at least 2 of them when the lookup returned all 8 ends by saying the list may be incomplete; it gives no total.
 - **The dev retrieval table does not reproduce to the third decimal.** A re-run with the same code, data, models and index moved some dev-split values in the third decimal, and the cause is not found; the test-split table reproduced byte for byte on its last re-run.

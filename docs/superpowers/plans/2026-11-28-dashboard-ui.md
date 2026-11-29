@@ -55,7 +55,7 @@
 ### Task 4 (frontend): the app
 **Files:** Create `frontend/web/` (package.json with exact pins, package-lock.json, vite.config.ts, tsconfig, `src/{main.tsx, app/, tabs/{RedFlags,Data,Agent,Graph,Evidence}.tsx, lib/{source.ts, plaintext.ts, graph.ts, charts.ts}, data/snapshot.json}`, tests `src/**/*.test.tsx`), output `frontend/web/dist/index.html`; modify `.gitignore` (`frontend/web/node_modules/`).
 **Interfaces — Consumes:** Task 3 routes and snapshot shape; Task 1 tokens.
-**Produces:** `detectMode(): Promise<"live"|"recorded">` (GET `/health` on own origin, 1.5 s timeout); `getShape(name)`, `getCompany(ticker)`, `ask(question)` (live only).
+**Produces:** `detectMode(): Promise<"live"|"recorded">` (GET `/health` on own origin, 8 s timeout (was 1.5 s; D150)); `getShape(name)`, `getCompany(ticker)`, `ask(question)` (live only).
 - [ ] Failing Vitest tests: Review Focus 1, 2, 3, 5; recorded mode never shows a live input; results numbers equal the snapshot's verify claims; no `dangerouslySetInnerHTML` in `src`.
 - [ ] Implement the five tabs per the spec and Task 1 design; 3D mode lazy-loaded.
 - [ ] `npm run build` → one `dist/index.html` under 6 MB passing the artifact contract checks; commit `feat(ui): add the single-file app UI`.
