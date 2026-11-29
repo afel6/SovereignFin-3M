@@ -386,6 +386,19 @@ def test_cli_missing_input_is_one_line(tmp_path, capsys):
     one_line(captured.err)
 
 
+def test_cli_unresolvable_path_is_one_line(tmp_path, monkeypatch, capsys):
+    def fail(self, strict=False):
+        raise OSError("bad path")
+
+    argv = ["--cleaned", str(tmp_path / "c.parquet"), "--out", str(tmp_path / "t.parquet")]
+    with monkeypatch.context() as patch:
+        patch.setattr(m5.Path, "resolve", fail)
+        assert m5.main(argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "bad path" not in one_line(captured.err)
+
+
 @pytest.mark.needs_data
 def test_live_extraction(tmp_path, monkeypatch):
     monkeypatch.setenv("SF_LLM_PROVIDER", "nvidia")
