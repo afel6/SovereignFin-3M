@@ -1,7 +1,11 @@
 // Test environment: jest-dom matchers plus the browser APIs jsdom lacks.
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+
+// findBy and waitFor wait for the event itself; the limit only catches a hang, so a busy machine cannot fail a test.
+const ASYNC_LIMIT_MS = 30_000;
+configure({ asyncUtilTimeout: ASYNC_LIMIT_MS });
 
 afterEach(() => {
   cleanup();

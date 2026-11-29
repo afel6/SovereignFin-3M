@@ -1,5 +1,5 @@
 // The 3D graph: three.js through 3d-force-graph, on a dark stage. Loaded only when the 3D view shows.
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
 import SpriteText from 'three-spritetext';
 import { Vector2, type Object3D } from 'three';
@@ -183,14 +183,15 @@ function applyModel(g: ForceGraph3DInstance, el: HTMLElement, p: ModelArgs, know
   return next;
 }
 
-/** What the fps floor drops, as it drops it: bloom and particles through the graph, the pixel ratio at once. */
-function useDrops(graph: MutableRefObject<ForceGraph3DInstance | null>): [readonly Drop[], (d: Drop) => void] {
-  const [drops, setDrops] = useState<readonly Drop[]>([]);
-  const onDrop = (d: Drop): void => {
-    if (d === 'pixelRatio') graph.current?.renderer().setPixelRatio(1);
-    setDrops((prev) => (prev.includes(d) ? prev : [...prev, d]));
-  };
-  return [drops, onDrop];
+/** Applies a step of the fps floor to the running graph at once, without a new layout: bloom off, link particles off,
+ * or pixel ratio 1. Returns the steps taken, for the next model to keep. */
+function dropOne(stage: Stage | null, taken: ReadonlySet<Drop>, d: Drop): ReadonlySet<Drop> {
+  if (stage) {
+    if (d === 'bloom') stage.bloom.enabled = false;
+    if (d === 'particles') stage.g.linkDirectionalParticles(0);
+    if (d === 'pixelRatio') stage.g.renderer().setPixelRatio(1);
+  }
+  return new Set([...taken, d]);
 }
 
 export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active, positions }: ViewProps) {
@@ -203,7 +204,8 @@ export default function Graph3D({ model, selected, showAll, sectors, height, onS
   const painted = useRef<PaintArgs>({ model, sectors, selected, hovered: null });
   const reduced = useReducedMotion();
   const theme = useThemeVersion();
-  const [drops, onDrop] = useDrops(graph);
+  const dropped = useRef<ReadonlySet<Drop>>(new Set());
+  const onDrop = (d: Drop): void => { dropped.current = dropOne(made.current, dropped.current, d); };
   const onHover = (id: string | null): void => {
     hovered.current = id;
     painted.current = { ...painted.current, hovered: id };
@@ -230,19 +232,19 @@ export default function Graph3D({ model, selected, showAll, sectors, height, onS
   useEffect(() => { graph.current?.height(height); }, [height]);
   useEffect(() => { if (made.current) applyPause(made.current.g, made.current.fps, active && !hidden.current); }, [active]);
   useEffect(() => {
-    if (made.current) made.current.bloom.enabled = !showAll && !drops.includes('bloom');
-  }, [showAll, drops]);
+    if (made.current) made.current.bloom.enabled = !showAll && !dropped.current.has('bloom');
+  }, [showAll]);
 
   useEffect(() => {
     const g = graph.current;
     const el = stage.current;
     if (!g || !el) return;
-    const particlesOff = drops.includes('particles');
+    const particlesOff = dropped.current.has('particles');
     nodes.current = applyModel(g, el, { model, selected, showAll, sectors, reduced, particlesOff }, nodes.current);
     painted.current = { model, sectors, selected, hovered: hovered.current };
     paint(g, el, painted.current);
     if (positions) positions.current = nodes.current;
-  }, [model, selected, showAll, sectors, reduced, theme, drops, positions]);
+  }, [model, selected, showAll, sectors, reduced, theme, positions]);
 
   return <div ref={stage} className="kg-stage" role="img" aria-label="Knowledge graph, drawn in 3D" style={{ width: '100%', height }} />;
 }

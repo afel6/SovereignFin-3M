@@ -12,6 +12,8 @@ const REPLY: AskResponse = {
   trace: [{ step: 'plan', ms: 900, status: 'ok' }, { step: 'sql', ms: 40, status: 'ok' }],
 };
 
+/** Only catches a hang: the wait ends as soon as the step arrives. */
+const WAIT_LIMIT_MS = 30_000;
 const frame = (event: string, data: unknown): string => `event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
 const running = (step: string): string => frame('step', { step, status: 'running' });
 const ended = (step: string, ms: number, status = 'ok'): string => frame('step', { step, status, ms });
@@ -42,7 +44,7 @@ async function start(): Promise<Started> {
 
 /** Waits until `n` steps have been handed over (the reader runs on promise ticks). */
 async function stepsReach(s: Started, n: number): Promise<void> {
-  await vi.waitFor(() => expect(s.steps).toHaveLength(n));
+  await vi.waitFor(() => expect(s.steps).toHaveLength(n), { timeout: WAIT_LIMIT_MS });
 }
 
 describe('SseParser', () => {
