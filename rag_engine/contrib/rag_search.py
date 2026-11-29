@@ -36,8 +36,8 @@ def build_index(cleaned_parquet: Path) -> int:
     """Build the local Qdrant index from the cleaned 10-K parquet file.
 
     Writes one point per unique context_id, embedding only the cleaned context text
-    (never question or answer). Recreates the collection on each call and returns
-    the number of points written.
+    (never question or answer). Clears the collection (creating it if missing) on each
+    call, so only this file's points remain, and returns the number of points written.
     """
     df = pd.read_parquet(
         cleaned_parquet,
@@ -77,14 +77,19 @@ def build_index(cleaned_parquet: Path) -> int:
     client = QdrantClient(path=str(INDEX_DIR))
     try:
         if client.collection_exists(collection_name=COLLECTION):
-            client.delete_collection(collection_name=COLLECTION)
-        client.create_collection(
-            collection_name=COLLECTION,
-            vectors_config=models.VectorParams(
-                size=VECTOR_SIZE,
-                distance=models.Distance.COSINE,
-            ),
-        )
+            # Local mode cannot remove an open collection file on Windows, so clear it in place.
+            client.delete(
+                collection_name=COLLECTION,
+                points_selector=models.FilterSelector(filter=models.Filter()),
+            )
+        else:
+            client.create_collection(
+                collection_name=COLLECTION,
+                vectors_config=models.VectorParams(
+                    size=VECTOR_SIZE,
+                    distance=models.Distance.COSINE,
+                ),
+            )
         if points:
             client.upsert(collection_name=COLLECTION, points=points)
     finally:

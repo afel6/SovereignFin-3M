@@ -249,6 +249,23 @@ def test_rebuild_is_idempotent(fixture_parquet: Path, patched_rag: Path) -> None
     assert count == 4
 
 
+def test_rebuild_from_smaller_file_drops_old_points(
+    fixture_parquet: Path, patched_rag: Path, tmp_path: Path
+) -> None:
+    """A second build from a smaller file leaves only that file's points in the store."""
+    assert build_index(fixture_parquet) == 4
+    smaller = write_cleaned_parquet(pd.DataFrame([FIXTURE_ROWS[5]]), tmp_path / "smaller.parquet")
+    assert build_index(smaller) == 1
+
+    client = QdrantClient(path=str(patched_rag))
+    try:
+        count = client.count(collection_name=rag_search.COLLECTION, exact=True).count
+    finally:
+        client.close()
+    assert count == 1
+    assert [p.context_id for p in search("iphones", k=5)] == ["d000000000000004"]
+
+
 @pytest.mark.needs_data
 def test_real_data_recall_at_5() -> None:
     """Build real index on cleaned 10-K dataset and check recall@5 on 100 sampled questions."""
