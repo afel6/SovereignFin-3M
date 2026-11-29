@@ -70,6 +70,15 @@ from database.charts import UnsafeSQLError, ensure_read_only
         "SELECT public.count(*) FROM vendors",
         'SELECT "PG_CATALOG".count(*) FROM vendors',
         "SELECT * FROM vendors CROSS JOIN LATERAL other.lower(name) AS l",
+        "SELECT a.b.count(*) FROM vendors",
+        "SELECT ltrim(name) FROM vendors",
+        "SELECT rtrim(name) FROM vendors",
+        "SELECT trim(leading from name) FROM vendors",
+        "SELECT date_part('year', paid_on) FROM payments",
+        'SELECT "LOWER"(name) /* sqlglot.anonymous */ FROM vendors',
+        'SELECT pg_catalog."LOWER"(name) FROM vendors',
+        "SELECT pg_catalog.ſum(amount) FROM payments",
+        "SELECT ARRAY[pg_sleep(1)] FROM vendors",
         "SELECT * FROM vendors FETCH FIRST 5 ROWS WITH TIES",
         "SELECT * FROM vendors LIMIT 5 WITH TIES",
         "SELECT 'abc",
@@ -117,6 +126,9 @@ def test_rejects_attacks(sql, allowed):
             100,
         ),
         ("SELECT pg_catalog.count(*), PG_CATALOG.lower(name) FROM vendors", 100),
+        ('SELECT pg_catalog."lower"(name), pg_catalog.Lower(name) FROM vendors', 100),
+        ("SELECT trim(leading 'x' from name), trim(both from name) FROM vendors", 100),
+        ('SELECT name COLLATE "C" FROM vendors WHERE id = ANY(ARRAY[1, 2])', 100),
         (
             "SELECT CASE WHEN amount > 1 THEN 'big' END FROM payments "
             "WHERE amount > 0 AND (id = 1 OR EXISTS (SELECT 1 FROM vendors))",
@@ -146,6 +158,19 @@ def test_reason_never_names_the_input(allowed):
         with pytest.raises(UnsafeSQLError) as error:
             ensure_read_only(sql, allowed)
         assert "x7q" not in error.value.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT query_to_xml('SELECT * FROM secrets', true, false, '') FROM secrets",
+        "SELECT * FROM secrets FETCH FIRST 1 ROWS WITH TIES",
+    ],
+)
+def test_table_check_comes_first(sql, allowed):
+    with pytest.raises(UnsafeSQLError) as error:
+        ensure_read_only(sql, allowed)
+    assert error.value.reason == "This table is not allowed."
 
 
 @pytest.mark.parametrize(
