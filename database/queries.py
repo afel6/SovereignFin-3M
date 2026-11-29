@@ -207,9 +207,14 @@ def _execute(conn: psycopg.Connection, sql_text: str, params: dict[str, object])
     return [dict(row) for row in rows]
 
 
+def bound_params(name: str, params: Mapping[str, object]) -> dict[str, object]:
+    """The given params with the query's fixed binds (FIXED_PARAMS) on top, as a new dict."""
+    return {**params, **FIXED_PARAMS.get(name, {})}
+
+
 def run_named(name: str, params: Mapping[str, object]) -> list[dict]:
     """Run a named query with validated parameters and return its rows as dicts."""
-    values = {**validate_params(name, params), **FIXED_PARAMS.get(name, {})}
+    values = bound_params(name, validate_params(name, params))
     sql_text = (QUERIES_DIR / f"{name}.sql").read_text(encoding="utf-8")
     url = os.environ.get("DATABASE_URL")
     if not url:

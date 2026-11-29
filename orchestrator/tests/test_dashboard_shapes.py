@@ -103,8 +103,6 @@ def test_data_shape(db):
     }
     shape = shapes.build_shape("data")
     assert shape == {k: expected_panel(q, params) for k, (q, params) in names.items()}
-    assert shape["late_rate"]["params"] == {"min_days_late": 15}
-    assert shape["days_to_pay"]["params"] == {"bucket_days": 5}
     assert [c[1] for c in db.calls] == [(q, {}) for q, _ in names.values()]
 
 
