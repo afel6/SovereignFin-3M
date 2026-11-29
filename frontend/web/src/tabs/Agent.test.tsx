@@ -9,7 +9,7 @@ import { holdMotionClock } from '@/test/motionClock';
 import { reduceMotion } from '@/test/reducedMotion';
 import { frame } from '@/test/sse';
 import { MSG, RECORDED, SNAPSHOT } from '@/lib/source';
-import type { AskResponse, RecordedAnswer } from '@/lib/types';
+import type { AskResponse, RecordedAnswer, Source } from '@/lib/types';
 import { AnswerCard, viewOfRecorded, viewOfReply } from '@/tabs/agent/AnswerCard';
 import RecordedList from '@/tabs/agent/RecordedList';
 import { companiesIn } from '@/tabs/agent/useRecordedPrefill';
@@ -381,17 +381,22 @@ describe('Answer card warnings', () => {
 
   it('reads the server list', () => expect(SERVER_CODES).toContain('OTHER_COMPANY_PASSAGES_DROPPED'));
 
-  it.each(SERVER_CODES)('says what %s means in plain words, not only its code', (code) => {
-    render(<AnswerCard view={viewOfReply('Which companies share a vendor with Apple Inc.?', { ...REPLY, warnings: [code] })} />);
-    const line = screen.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').includes(code));
-    const words = (line.textContent ?? '').replace(code, '').replace('Warning', '');
-    expect(words).toMatch(/[a-z]{3,}/);
-  });
-
-  const wordsOf = (code: string): string => {
-    render(<AnswerCard view={viewOfReply('Which companies share a vendor with Apple Inc.?', { ...REPLY, warnings: [code] })} />);
+  const wordsOf = (code: string, route: Source[] = []): string => {
+    render(<AnswerCard view={viewOfReply('Which companies share a vendor with Apple Inc.?', { ...REPLY, route, warnings: [code] })} />);
     return screen.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').includes(code)).textContent ?? '';
   };
+
+  it.each(SERVER_CODES)('says what %s means in plain words, not only its code', (code) => {
+    expect(wordsOf(code).replace(code, '').replace('Warning', '')).toMatch(/[a-z]{3,}/);
+  });
+
+  it('says no SQL query was run, not that the database was not asked: an anomaly route still reads it (orchestrator/routing.py)', () => {
+    expect(readSource('../../orchestrator/routing.py')).toContain('kept = routes - {"sql"}');
+    const words = wordsOf('NO_MATCHING_QUERY', ['anomaly']);
+    expect(screen.getByText('Anomaly scores')).toBeInTheDocument();
+    expect(words).toContain('no named database query fits this question, so no SQL query was run');
+    expect(words).not.toMatch(/database was not asked/);
+  });
 
   it('says the first companies named were kept, as many as the server keeps (orchestrator/entities.py MAX_TICKERS)', () => {
     const found = /^MAX_TICKERS = (\d+)$/m.exec(readSource('../../orchestrator/entities.py'));

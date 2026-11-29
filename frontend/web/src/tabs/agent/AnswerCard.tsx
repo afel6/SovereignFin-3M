@@ -18,7 +18,7 @@ const ROUTE_NAMES: Record<string, string> = {
 /** Plain words for every warning code the server sends (orchestrator/messages.py W_*). */
 const WARNING_WORDS: Record<string, string> = {
   ROUTING_FALLBACK: 'the planning reply could not be read, so fixed rules chose the sources',
-  NO_MATCHING_QUERY: 'no database query fits this question, so the database was not asked',
+  NO_MATCHING_QUERY: 'no named database query fits this question, so no SQL query was run',
   PERIOD_NOT_COVERED: 'the synthetic ERP data does not cover the period named, so it was not used',
   DATES_IGNORED: 'dates outside the years named in the question were left out',
   TOO_MANY_COMPANIES: 'more companies are named than one answer covers, so only the first three named were used',

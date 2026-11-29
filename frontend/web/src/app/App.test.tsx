@@ -97,6 +97,16 @@ describe('App modes', () => {
     expect(screen.queryByText(/^Recorded snapshot:|is down:/)).toBeNull();
   });
 
+  it.each<[string, HealthReply['components'], string]>([
+    ['qdrant', { llm: 'up', qdrant: 'down', postgres: 'up' }, 'Qdrant is down: questions about 10-K filings will fail.'],
+    ['llm', { llm: 'down', qdrant: 'up', postgres: 'up' }, 'The language model is down: questions to the agent will fail.'],
+  ])('live with only %s down says so in the band and keeps the live footer, without Postgres', async (_, components, band) => {
+    await renderLiveApp({ status: 'degraded', components });
+    expect(await screen.findByText(band)).toBeInTheDocument();
+    expect(footer()).toBe('Live data from the local server on this machine. Numbers marked ✓ are recomputed by python verify.py.');
+    expect(screen.queryByText(/Postgres is down/)).toBeNull();
+  });
+
   it('live with postgres down says which panels show the snapshot, in the band and the footer', async () => {
     await renderLive(POSTGRES_DOWN);
     await waitFor(() => expect(screen.getByTestId('mode-badge')).toHaveTextContent(`Live: ${window.location.host}`));
