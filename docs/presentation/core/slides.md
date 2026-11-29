@@ -269,7 +269,7 @@ uv run streamlit run frontend/fallback/app.py   # from the repository root
 - When the API answers `/health`, the page reads live data from it; the corner badge says `Live: 127.0.0.1:8000`
 - No server? Open `frontend/web/dist/index.html` from disk: it shows the recorded snapshot built into the page (`Recorded snapshot`), and its Agent tab replays recorded answers
 
-<!-- source: README.md (Quick start step 4 "Browse the app page"; "Run it from scratch", step 5 "API, app page and dashboard": the /app URL, the five tabs, "Opened from disk ... shows the recorded snapshot built into it, and its Agent tab replays recorded answers"). orchestrator/dashboard/routes.py (GET /app serves frontend/web/dist/index.html). frontend/web/src/app/App.tsx (TABS; ModeBadge: "Live: <host>" or "Recorded snapshot"). frontend/web/src/lib/source.ts (probeHealth: a page opened from disk stays recorded; otherwise live only when /health answers). frontend/web/src/tabs/Agent.tsx (recorded mode shows RecordedList). No numbers on this slide. -->
+<!-- source: README.md ("For graders", step 4 "Browse the app page"; "Run it from scratch", step 5 "API, app page and dashboard": the /app URL, the five tabs, "Opened from disk ... shows the recorded snapshot built into it, and its Agent tab replays recorded answers"). orchestrator/dashboard/routes.py (GET /app serves frontend/web/dist/index.html). frontend/web/src/app/App.tsx (TABS; ModeBadge: "Live: <host>" or "Recorded snapshot"). frontend/web/src/lib/source.ts (probeHealth: a page opened from disk stays recorded; otherwise live only when /health answers). frontend/web/src/tabs/Agent.tsx (recorded mode shows RecordedList). No numbers on this slide. -->
 
 ---
 
