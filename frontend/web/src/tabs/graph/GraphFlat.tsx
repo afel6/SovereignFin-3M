@@ -30,6 +30,12 @@ export function isDrawable(width: number, height: number): boolean {
 type XY = { x: number; y: number };
 const isXY = (v: { x?: number; y?: number } | undefined): v is XY => v !== undefined && Number.isFinite(v.x) && Number.isFinite(v.y);
 
+/** False when every position is the same point: there is no shape to keep. */
+function hasShape(at: Map<string, XY>): boolean {
+  const [first] = at.values();
+  return first !== undefined && [...at.values()].some((p) => p.x !== first.x || p.y !== first.y);
+}
+
 /** The 3D layout's x and y when it holds every node, so the flat view keeps the shape just seen in 3D; else null. */
 function seededPositions(p: ViewProps): Map<string, XY> | null {
   const seen = p.positions?.current;
@@ -40,7 +46,7 @@ function seededPositions(p: ViewProps): Map<string, XY> | null {
     if (!isXY(at)) return null;
     out.set(n.id, { x: at.x, y: at.y });
   }
-  return out;
+  return hasShape(out) ? out : null;
 }
 
 function buildSigmaGraph(p: ViewProps, el: HTMLElement, seed: Map<string, XY> | null): Graph {
@@ -110,12 +116,19 @@ function centreOn(s: Sigma, id: string | null): void {
   if (at) s.getCamera().setState({ x: at.x, y: at.y });
 }
 
-/** Builds the Sigma view in `el` and starts the settle; throws when the browser cannot draw it. */
-function createSigma(el: HTMLElement, p: ViewProps, live: MutableRefObject<Live>, pick: MutableRefObject<(id: string) => void>, reduced: boolean): { sigma: Sigma; stopSettle: () => void } {
-  const seed = seededPositions(p);
+type Wiring = { live: MutableRefObject<Live>; pick: MutableRefObject<(id: string) => void>; reduced: boolean; fromThreeD: boolean };
+
+/** Builds the Sigma view in `el` and starts the settle; throws when the browser cannot draw it. Only the first build
+ * after a switch from 3D (`fromThreeD`) takes the 3D layout and starts on the selected node; a later graph lays
+ * itself out. */
+function createSigma(el: HTMLElement, p: ViewProps, { live, pick, reduced, fromThreeD }: Wiring): { sigma: Sigma; stopSettle: () => void } {
+  const seed = fromThreeD ? seededPositions(p) : null;
+  live.current = { ...live.current, hovered: null, near: nearOf(p.model, { hovered: null, selected: live.current.selected }) };
   const g = buildSigmaGraph(p, el, seed);
   const s = new Sigma(g, el, {
-    settings: { allowInvalidContainer: true },
+    // Node and edge sizes in screen pixels: sized in graph units, a small or collapsed layout (a two-node
+    // neighbourhood after the settle, the 3D layout's smaller extent) drew nodes that filled the view.
+    settings: { allowInvalidContainer: true, itemSizesReference: 'screen' },
     nodeReducer: (id, data) => flatNode(id, data, live.current),
     edgeReducer: (edge, data) => flatEdge(g.extremities(edge), data, live.current),
   });
@@ -125,7 +138,7 @@ function createSigma(el: HTMLElement, p: ViewProps, live: MutableRefObject<Live>
   };
   s.on('enterNode', ({ node }) => hover(node));
   s.on('leaveNode', () => hover(null));
-  centreOn(s, p.selected);
+  if (seed) centreOn(s, p.selected);
   s.on('clickNode', ({ node }) => {
     pick.current(node);
     const at = s.getNodeDisplayData(node);
@@ -146,6 +159,7 @@ export function GraphFlat(props: ViewProps) {
   const [failed, setFailed] = useState(false);
   const key = useMemo(() => structureKey(model), [model]);
   const latest = useRef(props);
+  const firstBuild = useRef(true);
 
   useEffect(() => {
     pick.current = onSelect;
@@ -168,7 +182,9 @@ export function GraphFlat(props: ViewProps) {
     const run: Running = { sigma: null, stopSettle: (): void => undefined };
     const create = (): void => {
       try {
-        Object.assign(run, createSigma(el, latest.current, live, pick, reduced));
+        const fromThreeD = firstBuild.current;
+        firstBuild.current = false;
+        Object.assign(run, createSigma(el, latest.current, { live, pick, reduced, fromThreeD }));
         sigma.current = run.sigma;
       } catch {
         setFailed(true);

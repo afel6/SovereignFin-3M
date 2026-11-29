@@ -41,6 +41,7 @@ class FakeObserver {
 
 const kg = SNAPSHOT.kg;
 const model = buildGraph(kg, { focus: defaultFocus(kg), sector: null, relations: [], showAll: false }, null);
+const rich = buildGraph(kg, { focus: defaultFocus(kg), sector: null, relations: RELATIONS, showAll: false }, null);
 const props = { model, selected: null, showAll: false, sectors: [], height: 400, onSelect: vi.fn(), active: true };
 
 beforeEach(() => {
@@ -59,7 +60,7 @@ describe('GraphFlat sizing', () => {
     expect(made.opts).toHaveLength(0);
     watchers.report?.(300, 400);
     expect(made.opts).toHaveLength(1);
-    expect(made.opts[0]?.settings).toEqual({ allowInvalidContainer: true });
+    expect(made.opts[0]?.settings).toEqual({ allowInvalidContainer: true, itemSizesReference: 'screen' });
   });
 
   it('resizes instead of creating a second Sigma on later sizes', () => {
@@ -105,7 +106,6 @@ describe('GraphFlat late edges', () => {
 
 describe('GraphFlat dimming', () => {
   type Reducer = (id: string, data: Record<string, unknown>) => Record<string, unknown>;
-  const rich = buildGraph(kg, { focus: defaultFocus(kg), sector: null, relations: RELATIONS, showAll: false }, null);
 
   it('dims every node outside the selected node and its neighbours, and lights the hovered one instead while hovered', () => {
     const selected = rich.nodes.find((n) => n.type === 'vendor')!.id;
@@ -145,5 +145,63 @@ describe('GraphFlat dimming', () => {
       const touches = g.extremities(e).includes(selected);
       expect(reducer(e, { color: 'c' }).color).toBe(touches ? 'c' : made.dim);
     }
+  });
+});
+
+describe('GraphFlat seeded from the 3D layout', () => {
+  type G = { nodes: () => string[]; getNodeAttribute: (n: string, a: string) => number };
+  const coords = (): { xs: number[]; ys: number[] } => {
+    const g = made.graphs[0] as unknown as G;
+    return { xs: g.nodes().map((n) => g.getNodeAttribute(n, 'x')), ys: g.nodes().map((n) => g.getNodeAttribute(n, 'y')) };
+  };
+
+  it('keeps the 3D x/y shape', () => {
+    expect(rich.nodes.length).toBeGreaterThan(2);
+    const positions = new Map(rich.nodes.map((n, i) => [n.id, { x: i * 0.01, y: -i * 0.02, z: 5 }]));
+    render(<GraphFlat {...props} model={rich} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    const g = made.graphs[0] as unknown as G;
+    for (const n of rich.nodes) {
+      expect(g.getNodeAttribute(n.id, 'x')).toBe(positions.get(n.id)!.x);
+      expect(g.getNodeAttribute(n.id, 'y')).toBe(positions.get(n.id)!.y);
+    }
+  });
+
+  it('uses its own layout when the 3D layout lacks a node', () => {
+    const positions = new Map(rich.nodes.slice(1).map((n) => [n.id, { x: 0, y: 0 }]));
+    render(<GraphFlat {...props} model={rich} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    const { xs } = coords();
+    expect(new Set(xs).size).toBeGreaterThan(1);
+  });
+});
+
+describe('GraphFlat seeding limits', () => {
+  type G = { nodes: () => string[]; getNodeAttribute: (n: string, a: string) => number };
+  const ratio = (g: G): number => {
+    const xs = g.nodes().map((n) => g.getNodeAttribute(n, 'x'));
+    const ys = g.nodes().map((n) => g.getNodeAttribute(n, 'y'));
+    return (Math.max(...ys) - Math.min(...ys)) / (Math.max(...xs) - Math.min(...xs));
+  };
+
+  it('lays the graph out itself when every 3D position is the same point', () => {
+    const positions = new Map(rich.nodes.map((n) => [n.id, { x: 3, y: 3 }]));
+    render(<GraphFlat {...props} model={rich} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    const g = made.graphs[0] as unknown as G;
+    expect(new Set(g.nodes().map((n) => g.getNodeAttribute(n, 'x'))).size).toBeGreaterThan(1);
+  });
+
+  it('takes the 3D layout on its first build only, not when a later graph replaces it', () => {
+    const other = buildGraph(kg, { focus: rich.nodes.find((n) => n.type === 'vendor')!.id, sector: null, relations: RELATIONS, showAll: false }, null);
+    const all = [...rich.nodes, ...other.nodes];
+    const positions = new Map(all.map((n, i) => [n.id, { x: i * 0.01, y: -i * 0.02 }]));
+    const view = render(<GraphFlat {...props} model={rich} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    expect(ratio(made.graphs[0] as unknown as G)).toBeCloseTo(2, 5);
+    view.rerender(<GraphFlat {...props} model={other} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    expect(made.graphs).toHaveLength(2);
+    expect(ratio(made.graphs[1] as unknown as G)).not.toBeCloseTo(2, 5);
   });
 });
