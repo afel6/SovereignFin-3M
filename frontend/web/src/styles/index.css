@@ -3,6 +3,8 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./tokens.css";
 @import "./app.css";
+/* The built page is not a source: scanning it would make a rebuild differ from a build into an empty dist. */
+@source not "../../dist";
 
 /* shadcn/ui names mapped onto the design tokens, so utilities such as bg-card or text-muted-foreground follow the theme. */
 @theme inline {

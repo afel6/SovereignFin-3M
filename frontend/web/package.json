@@ -10,6 +10,7 @@
     "recorded": "node scripts/recorded.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "node scripts/recorded.mjs && tsc --noEmit -p tsconfig.json && vite build && node scripts/postbuild.mjs",
+    "check:rebuild": "node scripts/rebuild-check.mjs",
     "test": "vitest run",
     "coverage": "vitest run --coverage"
   },

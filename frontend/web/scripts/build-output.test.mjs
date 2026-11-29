@@ -18,7 +18,7 @@ async function loadPostbuild() {
     Object.defineProperty(globalThis, 'URL', jsdomUrl);
   }
 }
-const { escapeScript, FORBIDDEN, main, PAGE, toFragment } = await loadPostbuild();
+const { escapeControls, escapeScript, FORBIDDEN, main, PAGE, toFragment } = await loadPostbuild();
 
 const MAX_BYTES = 6_000_000;
 const ALLOWED_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -75,10 +75,29 @@ describe('dist/index.html', () => {
     expect(style).toMatch(dark);
   });
 
+  it('holds no NUL and no other C0 control byte but tab, LF and CR (browsers turn NUL into U+FFFD)', () => {
+    const bytes = readFileSync(PAGE);
+    const bad = [];
+    for (let i = 0; i < bytes.length; i += 1) {
+      const b = bytes[i];
+      if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) bad.push(`0x${b.toString(16)} at ${i}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('has exactly one inline module script and the root div', () => {
     expect(script.startsWith('<script type="module"')).toBe(true);
     expect(markup).not.toMatch(/<script\b/i);
     expect(markup.match(/<div id="root"><\/div>/g)).toHaveLength(1);
+  });
+});
+
+describe('Tailwind source scan', () => {
+  it('leaves dist out, so a rebuild on top of the page equals a build into an empty dist', () => {
+    const css = new NodeURL('../src/styles/index.css', import.meta.url);
+    const rule = /@source\s+not\s+"([^"]+)"\s*;/.exec(readFileSync(css, 'utf8'));
+    expect(rule).not.toBeNull();
+    expect(new NodeURL(`${rule[1]}/`, css).href).toBe(new NodeURL('../dist/', import.meta.url).href);
   });
 });
 
@@ -93,6 +112,27 @@ describe('escapeScript', () => {
   it('leaves look-alike tags unchanged', () => {
     const js = 'x("<header>","<b>",a<bodyText)';
     expect(escapeScript(js)).toBe(js);
+  });
+});
+
+describe('escapeControls', () => {
+  const NUL = String.fromCharCode(0);
+  const cooked = (js) => new Function(`return ${js}`)();
+
+  it('writes a raw NUL in a template literal as the escape \\u0000, keeping its value', () => {
+    // The shape the minifier gives sigma's edge key: `${e}<NUL>${t}`.
+    const js = '((e,t)=>`${e}' + NUL + '${t}`)("a","b")';
+    const out = escapeControls(js);
+    expect(out).not.toContain(NUL);
+    expect(out).toBe('((e,t)=>`${e}\\u0000${t}`)("a","b")');
+    expect(cooked(out)).toBe(`a${NUL}b`);
+  });
+
+  it('escapes every other C0 control as \\u00XX and leaves tab, LF and CR as they are', () => {
+    const js = `"${String.fromCharCode(1)}${String.fromCharCode(0x1f)}"`;
+    expect(escapeControls(js)).toBe('"\\u0001\\u001f"');
+    const kept = '`a\tb\nc\rd`';
+    expect(escapeControls(kept)).toBe(kept);
   });
 });
 
@@ -114,6 +154,12 @@ describe('toFragment', () => {
     expect(at('<div id="root">')).toBeLessThan(at('<script type="module">'));
     for (const re of FORBIDDEN) expect(out).not.toMatch(re);
     expect(out).toContain('\\x3C/body>');
+  });
+
+  it('escapes a raw NUL inside the inlined script', () => {
+    const out = toFragment(vite().replace('const s="</body>";', 'const s=`a' + String.fromCharCode(0) + 'b`;'));
+    expect(out).not.toContain(String.fromCharCode(0));
+    expect(out).toContain('const s=`a\\u0000b`;');
   });
 
   it('throws when the title is missing', () => {

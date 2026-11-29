@@ -14,6 +14,17 @@ export const CHARSET = '<meta charset="utf-8">';
 const SCRIPT = /<script type="module"[^>]*>([\s\S]*?)<\/script>/;
 const STYLE = /<style[^>]*>[\s\S]*?<\/style>/;
 
+// C0 control characters but tab, LF and CR. The minifier writes a NUL from a library string (sigma's edge key,
+// "".concat(a, "\0")) raw into a template literal, and browsers read a raw NUL in the page as U+FFFD.
+const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
+const HEX_DIGITS = 4;
+
+/** Writes each C0 control but tab, LF and CR as its JS escape \u00XX: a raw control can only stand inside a
+ * string, template or regular expression literal, where the escape has the same value. */
+export function escapeControls(js) {
+  return js.replace(CONTROLS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(HEX_DIGITS, '0')}`);
+}
+
 /** Rewrites "<" as the JS escape \x3C before a forbidden tag name inside the inlined script. */
 export function escapeScript(js) {
   return js.replace(/<(\/?)(!doctype|html|head|body)(?=[\s>])/gi, '\\x3C$1$2');
@@ -36,7 +47,7 @@ export function toFragment(html) {
   const metas = shell.match(/<meta (?!charset)[^>]*>/g) ?? [];
   const links = shell.match(/<link [^>]*>/g) ?? [];
   const root = one(/<div id="root"><\/div>/, shell, 'root');
-  const script = `<script type="module">${escapeScript(scriptMatch[1])}</script>`;
+  const script = `<script type="module">${escapeControls(escapeScript(scriptMatch[1]))}</script>`;
   const page = [title, CHARSET, ...metas, ...links, style, root, script].join('\n') + '\n';
   const left = FORBIDDEN.filter((re) => re.test(page));
   if (left.length) throw new Error(`postbuild: forbidden tag left: ${left.join(', ')}`);
