@@ -222,6 +222,20 @@ def test_k_must_be_positive(patched_rag: Path) -> None:
         search("cloud", k=0)
 
 
+def test_search_on_missing_index_explains_how_to_build_it(
+    patched_rag: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing collection fails clearly before the query embedding is loaded."""
+
+    def unexpected_embed(_: list[str]) -> list[list[float]]:
+        raise AssertionError("query should not be embedded when the index is missing")
+
+    monkeypatch.setattr(rag_search, "_embed", unexpected_embed)
+
+    with pytest.raises(ValueError, match="run build_index first"):
+        search("cloud")
+
+
 def test_rebuild_is_idempotent(fixture_parquet: Path, patched_rag: Path) -> None:
     """Calling build_index twice returns 4 both times and leaves 4 points in the store."""
     assert build_index(fixture_parquet) == 4

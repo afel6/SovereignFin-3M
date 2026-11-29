@@ -97,23 +97,28 @@ def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Pas
     """Return at most k Passages sorted by cosine similarity score descending."""
     if k <= 0:
         raise ValueError("k must be positive")
-    if tickers is not None and len(tickers) == 0:
-        return []
-
-    query_vector = _embed([query])[0]
-    query_filter: models.Filter | None = None
-    if tickers is not None:
-        query_filter = models.Filter(
-            must=[
-                models.FieldCondition(
-                    key="ticker",
-                    match=models.MatchAny(any=list(tickers)),
-                )
-            ]
-        )
 
     client = QdrantClient(path=str(INDEX_DIR))
     try:
+        if not client.collection_exists(collection_name=COLLECTION):
+            raise ValueError(
+                f"Qdrant collection '{COLLECTION}' does not exist; run build_index first."
+            )
+        if tickers is not None and len(tickers) == 0:
+            return []
+
+        query_vector = _embed([query])[0]
+        query_filter: models.Filter | None = None
+        if tickers is not None:
+            query_filter = models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="ticker",
+                        match=models.MatchAny(any=list(tickers)),
+                    )
+                ]
+            )
+
         response = client.query_points(
             collection_name=COLLECTION,
             query=query_vector,
