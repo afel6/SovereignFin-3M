@@ -98,17 +98,23 @@ def build_index(cleaned_parquet: Path) -> int:
     return len(points)
 
 
+def _missing_index() -> ValueError:
+    """The error search raises when the index has not been built."""
+    return ValueError(f"Qdrant collection '{COLLECTION}' does not exist; run build_index first.")
+
+
 def search(query: str, tickers: list[str] | None = None, k: int = 5) -> list[Passage]:
     """Return at most k Passages sorted by cosine similarity score descending."""
     if k <= 0:
         raise ValueError("k must be positive")
+    # Opening a local client creates its folder, so check for the folder first.
+    if not INDEX_DIR.is_dir():
+        raise _missing_index()
 
     client = QdrantClient(path=str(INDEX_DIR))
     try:
         if not client.collection_exists(collection_name=COLLECTION):
-            raise ValueError(
-                f"Qdrant collection '{COLLECTION}' does not exist; run build_index first."
-            )
+            raise _missing_index()
         if tickers is not None and len(tickers) == 0:
             return []
 

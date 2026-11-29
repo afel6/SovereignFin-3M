@@ -225,13 +225,22 @@ def test_k_must_be_positive(patched_rag: Path) -> None:
 def test_search_on_missing_index_explains_how_to_build_it(
     patched_rag: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A missing collection fails clearly before the query embedding is loaded."""
+    """A missing index fails clearly before the query embedding is loaded.
+
+    A missing index folder is left uncreated, and a folder without the collection
+    fails the same way.
+    """
 
     def unexpected_embed(_: list[str]) -> list[list[float]]:
         raise AssertionError("query should not be embedded when the index is missing")
 
     monkeypatch.setattr(rag_search, "_embed", unexpected_embed)
 
+    with pytest.raises(ValueError, match="run build_index first"):
+        search("cloud")
+    assert not patched_rag.exists()
+
+    patched_rag.mkdir()
     with pytest.raises(ValueError, match="run build_index first"):
         search("cloud")
 
