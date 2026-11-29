@@ -100,6 +100,50 @@ def test_boolean_values_are_not_converted_to_integers():
     assert chart.data == [{"flag": "True"}, {"flag": "False"}]
 
 
+def test_numeric_columns_follow_the_dtype_and_cell_rule():
+    vendor = ["a", "b"]
+    chart = dataframe_to_chart(
+        pd.DataFrame({"vendor": vendor, "total": pd.Series([Decimal("1.50"), Decimal("2")])})
+    )
+    assert (chart.chart_type, chart.y_fields) == ("bar", ["total"])
+    assert [row["total"] for row in chart.data] == [1.5, 2.0]
+    chart = dataframe_to_chart(
+        pd.DataFrame({"vendor": vendor, "total": pd.Series([1, None], dtype=object)})
+    )
+    assert (chart.chart_type, chart.y_fields) == ("bar", ["total"])
+    mixed = pd.DataFrame({"vendor": vendor, "total": pd.Series([Decimal("1"), "n/a"])})
+    assert dataframe_to_chart(mixed).chart_type == "table"
+    with_bool = pd.DataFrame({"vendor": vendor, "n": pd.Series([1, True], dtype=object)})
+    assert dataframe_to_chart(with_bool, chart_type="table").y_fields == []
+    complex_values = pd.DataFrame({"vendor": vendor, "z": [1 + 2j, 3j]})
+    assert dataframe_to_chart(complex_values, chart_type="table").y_fields == []
+
+
+def test_bool_columns_are_never_y_fields():
+    chart = dataframe_to_chart(pd.DataFrame({"flag": [True, False]}))
+    assert (chart.chart_type, chart.y_fields) == ("table", [])
+    assert chart.data == [{"flag": "True"}, {"flag": "False"}]
+    chart.model_dump_json()
+    frame = pd.DataFrame({"vendor": ["a", "b"], "flag": [True, False], "total": [10, 20]})
+    assert dataframe_to_chart(frame, chart_type="table").y_fields == ["total"]
+    frame["nullable"] = pd.Series([True, None], dtype="boolean")
+    frame["objects"] = pd.Series([np.True_, None], dtype=object)
+    assert dataframe_to_chart(frame, chart_type="table").y_fields == ["total"]
+    for column in ("flag", "nullable", "objects"):
+        with pytest.raises(ValueError, match="bool"):
+            dataframe_to_chart(frame, chart_type="bar", y=[column])
+
+
+def test_list_and_dict_cells_give_a_table():
+    base = {"vendor": ["a", "b"], "total": [1, 2]}
+    chart = dataframe_to_chart(pd.DataFrame({**base, "tags": [["x"], ["y"]]}))
+    assert chart.chart_type == "table"
+    assert all(isinstance(row["tags"], str) for row in chart.data)
+    dicts = pd.DataFrame({**base, "meta": [{"k": 1}, {"k": 2}]})
+    assert dataframe_to_chart(dicts).chart_type == "table"
+    assert dataframe_to_chart(dicts, chart_type="bar").chart_type == "bar"
+
+
 def test_nonfinite_values_are_json_safe():
     frame = pd.DataFrame({"value": [float("inf"), float("-inf")]})
     chart = dataframe_to_chart(frame)
