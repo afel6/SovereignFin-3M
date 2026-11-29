@@ -9,13 +9,13 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from orchestrator.app import create_app
-from orchestrator.tests.conftest import APPLE_PASSAGE, CANNED, plan_json
-from orchestrator.tests.test_ask_stream import (  # noqa: F401 (stub_env is an autouse fixture)
+from orchestrator.tests.backend_fakes import (
     STREAM,
     events_of,
     expected_events,
-    stub_env,
+    stub_env,  # noqa: F401 (an autouse fixture)
 )
+from orchestrator.tests.conftest import APPLE_PASSAGE, CANNED, plan_json
 
 THREAD_ID = "t1"
 
@@ -50,9 +50,12 @@ def test_thread_turns_stream_on_the_sqlite_checkpointer(stub_llm, fake_engines):
             conn.close()
 
 
-def test_two_tools_each_start_before_they_end_and_before_write(stub_llm, fake_engines, app_client):
+def test_two_tools_each_start_before_they_end_and_before_write(
+    stub_llm, fake_engines, app_client, stepped_clock
+):
     """Fails a stream that loses a tool run at the same time as another, or reports a tool's end
-    after the write step started, or times or rates it unlike the trace (kg not ready: failed)."""
+    after the write step started, or times a step with a clock of its own or rates it unlike the
+    trace (kg not ready: failed)."""
     stub_llm([plan_json(routes=["rag", "kg"], companies=["Apple"]), CANNED["rag"].replies[-1]])
     fake_engines.returns.update({"search": [APPLE_PASSAGE], "lookup": NotImplementedError("stub")})
     events = events_of(app_client.post(STREAM, json={"question": "Apple's net sales and sector?"}))
@@ -61,6 +64,7 @@ def test_two_tools_each_start_before_they_end_and_before_write(stub_llm, fake_en
     ends = {data["step"]: (data["ms"], data["status"]) for _, data in events[:-1] if "ms" in data}
     trace = {item["step"]: (item["ms"], item["status"]) for item in events[-1][1]["trace"]}
     assert ends == trace
+    assert {ms for ms, status in ends.values() if status != "skipped"} == {stepped_clock}
     assert len(steps) == len(set(steps))
     for tool, status in (("rag", "ok"), ("kg", "failed")):
         assert ends[tool][1] == status

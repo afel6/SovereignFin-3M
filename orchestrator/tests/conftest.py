@@ -1,10 +1,14 @@
-"""Shared fixtures for orchestrator tests: scripted LLM, fake engines, canned flows, graphs, app."""
+"""Shared fixtures for orchestrator tests: scripted LLM, fake engines, canned flows, graphs, app,
+the graph.answer stand-in and a stepped step clock."""
 
 import json
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
@@ -16,9 +20,11 @@ import rag_engine.api
 import rdl_engine.api
 from orchestrator import graph
 from orchestrator.llm import LLMError, StubLLM
+from orchestrator.tests.backend_fakes import Recorder
 from rag_engine.api import Passage
 from rdl_engine.api import AnomalyHit
 
+STEP_MS = 7  # what each traced step takes on the stepped clock
 ENGINE_TARGETS = {
     "search": rag_engine.api,
     "run_named": database.queries,
@@ -209,6 +215,29 @@ CANNED: dict[Literal["rag", "sql", "anomaly"], CannedFlow] = {
         llm_calls=1,
     ),
 }
+
+
+@pytest.fixture
+def answer(monkeypatch: pytest.MonkeyPatch) -> Recorder:
+    """graph.answer replaced by a Recorder that returns the default reply."""
+    recorder = Recorder()
+    monkeypatch.setattr(graph, "answer", recorder)
+    return recorder
+
+
+@pytest.fixture
+def stepped_clock(monkeypatch: pytest.MonkeyPatch) -> int:
+    """The graph's step clock advanced STEP_MS per reading on each thread, so every traced step
+    that runs records exactly STEP_MS, also while two tools run at once; returns STEP_MS."""
+    readings = threading.local()
+
+    def perf_counter() -> float:
+        readings.now = getattr(readings, "now", 0.0) + STEP_MS / 1000
+        return readings.now
+
+    clock = SimpleNamespace(perf_counter=perf_counter, monotonic=time.monotonic)
+    monkeypatch.setattr(graph, "time", clock)
+    return STEP_MS
 
 
 @pytest.fixture

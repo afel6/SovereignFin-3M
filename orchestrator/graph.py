@@ -56,7 +56,6 @@ TOOL_NOT_RUN = frozenset(
 )
 MS_PER_SECOND = 1000
 NOT_REACHED = (0, "skipped")
-RUN_CANCELLED = "The run was cancelled."
 
 # Hears a trace step start (None) or end ((ms, status), the trace's own entry); runs on the
 # graph's worker threads.
@@ -66,17 +65,11 @@ _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
 
 
-class RunCancelled(Exception):
-    """The caller stopped waiting: the run ended before its next trace step."""
-
-
 @dataclass(frozen=True, kw_only=True)
 class _ReportedRun(RunContext):
-    """A run that reports each trace step as it starts and ends, and stops before its next one
-    once `cancelled` is set."""
+    """A run that reports each trace step as it starts and ends."""
 
     on_step: StepReport = field(compare=False, repr=False)
-    cancelled: threading.Event = field(compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -120,9 +113,8 @@ def _status(name: str, update: dict) -> str:
 
 def _report(ctx: RunContext, step: TraceStepName, end: tuple[int, TraceStatus] | None) -> None:
     """Tell a reported run's listener that `step` starts or ended; a cancelled run stops here."""
+    llm.stop_if_cancelled(ctx.cancelled)
     if isinstance(ctx, _ReportedRun):
-        if ctx.cancelled.is_set():
-            raise RunCancelled(RUN_CANCELLED)
         ctx.on_step(step, end)
 
 
@@ -207,15 +199,14 @@ def answer(
     """Answer one request; `deadline` is an absolute time.monotonic() value.
 
     With `on_step`, each trace step is reported as it starts and as it ends (the same entry the
-    reply's trace holds); once `cancelled` is set, the run raises RunCancelled before its next
-    trace step. A request already sent to the LLM is not stopped.
+    reply's trace holds); once `cancelled` is set, the run raises llm.Cancelled before its next
+    trace step or LLM request (a retry, a resend or a schema repair included). A request already
+    sent to the LLM is not stopped.
     """
     ctx = (
-        RunContext(request.mode, deadline)
+        RunContext(request.mode, deadline, cancelled=cancelled)
         if on_step is None
-        else _ReportedRun(
-            request.mode, deadline, on_step=on_step, cancelled=cancelled or threading.Event()
-        )
+        else _ReportedRun(request.mode, deadline, cancelled=cancelled, on_step=on_step)
     )
     if not request.thread_id:
         config = {"recursion_limit": RECURSION_LIMIT}

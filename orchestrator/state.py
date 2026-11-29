@@ -3,6 +3,7 @@
 Every state value is a JSON primitive, list or dict, so any checkpointer can store it.
 """
 
+import threading
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
@@ -115,7 +116,8 @@ class AskState(TypedDict, total=False):
 class RunContext:
     """Per-run settings, never checkpointed; deadline is an absolute time.monotonic() value.
 
-    `trace` collects (milliseconds, status) per trace step name as the graph's steps finish.
+    `trace` collects (milliseconds, status) per trace step name as the graph's steps finish;
+    once `cancelled` is set, the run sends no further LLM request and stops before its next step.
     """
 
     mode: Mode
@@ -123,3 +125,4 @@ class RunContext:
     trace: dict[TraceStepName, tuple[int, TraceStatus]] = field(
         default_factory=dict, compare=False, repr=False
     )
+    cancelled: threading.Event | None = field(default=None, compare=False, repr=False)

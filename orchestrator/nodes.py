@@ -117,6 +117,7 @@ def _make_plan(effective: str, ctx: RunContext) -> Plan | None:
             tier="fast",
             mode=ctx.mode,
             deadline=ctx.deadline,
+            cancelled=ctx.cancelled,
         )
     except llm.LLMError as error:
         if error.kind != "bad_output":
@@ -319,6 +320,7 @@ def synthesize_node(state: AskState, runtime: Runtime[RunContext]) -> dict:
         tier="strong",
         mode=ctx.mode,
         deadline=ctx.deadline,
+        cancelled=ctx.cancelled,
     )
     return {"warnings": warnings, "labels": labels, "draft": draft.model_dump()}
 

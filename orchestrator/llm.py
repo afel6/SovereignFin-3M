@@ -5,7 +5,8 @@ come from environment variables read at each call: SF_LLM_PROVIDER (nvidia, open
 stub) for mode "cloud"; SF_LLM_LOCAL_MODEL and OLLAMA_HOST for mode "local". A key is sent only to
 its own host, over https or to this machine's loopback, and no error message ever holds a key or a
 configured URL. SF_LLM_PROVIDER=stub answers from the scripted `stub` (a `StubLLM`) without any
-network call. A `deadline` (absolute `time.monotonic()`) stops any attempt that cannot finish first.
+network call. A `deadline` (absolute `time.monotonic()`) stops any attempt that cannot finish first;
+a set `cancelled` event stops `complete_json` before its next HTTP request.
 
 This module imports only the standard library, pydantic and httpx, so any folder may import it.
 """
@@ -13,6 +14,7 @@ This module imports only the standard library, pydantic and httpx, so any folder
 import ipaddress
 import json
 import os
+import threading
 import time
 from collections import deque
 from collections.abc import Iterable
@@ -72,6 +74,7 @@ EMPTY_REPLY = "The LLM reply was empty."
 DEADLINE_REACHED = "The request ran out of time before the LLM could be asked."
 SCHEMA_MISMATCH = "The LLM reply did not match the expected JSON schema."
 STUB_EXHAUSTED = "The stub LLM has no scripted reply left."
+CANCELLED = "The run was cancelled."
 CLIENT_SETUP_FAILED = (
     "LLM request failed: the HTTP client could not be set up ({error}); check HTTPS_PROXY, "
     "HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE and SSL_CERT_DIR."
@@ -98,6 +101,16 @@ class LLMError(Exception):
     def __init__(self, kind: ErrorKind, message: str) -> None:
         super().__init__(message)
         self.kind: ErrorKind = kind
+
+
+class Cancelled(Exception):
+    """The caller's `cancelled` event was set: no further LLM request is sent."""
+
+
+def stop_if_cancelled(cancelled: threading.Event | None) -> None:
+    """Raise Cancelled once `cancelled` is set."""
+    if cancelled is not None and cancelled.is_set():
+        raise Cancelled(CANCELLED)
 
 
 class StubCall(NamedTuple):
@@ -159,12 +172,19 @@ def complete_json[T: BaseModel](
     tier: Tier = "fast",
     mode: Mode = "cloud",
     deadline: float | None = None,
+    cancelled: threading.Event | None = None,
 ) -> T:
-    """Return the model's reply validated as `schema`, after at most one repair request."""
+    """Return the model's reply validated as `schema`, after at most one repair request.
+
+    Once `cancelled` is set, no further request (a retry, a resend or the repair) is sent and
+    Cancelled is raised; a request already sent is not stopped.
+    """
     backend = _backend(mode, tier)
     instruction = JSON_INSTRUCTION + json.dumps(schema.model_json_schema())
     messages = _messages(f"{system}\n\n{instruction}", user)
-    reply = _complete(backend, tier, messages, DEFAULT_MAX_TOKENS, deadline, json_mode=True)
+    reply = _complete(
+        backend, tier, messages, DEFAULT_MAX_TOKENS, deadline, json_mode=True, cancelled=cancelled
+    )
     try:
         return schema.model_validate_json(reply)
     except ValidationError as error:
@@ -176,7 +196,14 @@ def complete_json[T: BaseModel](
     ]
     stopped = LLMError("bad_output", SCHEMA_MISMATCH)
     reply = _complete(
-        backend, tier, repair, DEFAULT_MAX_TOKENS, deadline, json_mode=True, refused=stopped
+        backend,
+        tier,
+        repair,
+        DEFAULT_MAX_TOKENS,
+        deadline,
+        json_mode=True,
+        refused=stopped,
+        cancelled=cancelled,
     )
     try:
         return schema.model_validate_json(reply)
@@ -271,6 +298,7 @@ def _complete(
     *,
     json_mode: bool,
     refused: LLMError | None = None,
+    cancelled: threading.Event | None = None,
 ) -> str:
     if isinstance(backend, StubLLM):
         return backend.reply(tier, messages)
@@ -279,7 +307,7 @@ def _complete(
         body = _payload(backend, messages, tokens, json_mode)
         first = refused or LLMError("timeout", DEADLINE_REACHED)  # no time for the first attempt
         error = LLMError("bad_output", EMPTY_REPLY) if resend else first
-        content = _read_content(_send(backend, body, deadline, error))
+        content = _read_content(_send(backend, body, deadline, error, cancelled))
         if content is not None and content.strip():
             return content
     raise LLMError("bad_output", EMPTY_REPLY)
@@ -307,8 +335,15 @@ def _time_left(deadline: float | None, backoff: float) -> bool:
     return deadline is None or deadline - _monotonic() >= backoff + ATTEMPT_TIMEOUT_S
 
 
-def _send(endpoint: _Endpoint, body: bytes, deadline: float | None, refused: LLMError) -> bytes:
-    """POST up to MAX_ATTEMPTS times, retrying 429, 5xx and timeouts, while the deadline allows."""
+def _send(
+    endpoint: _Endpoint,
+    body: bytes,
+    deadline: float | None,
+    refused: LLMError,
+    cancelled: threading.Event | None,
+) -> bytes:
+    """POST up to MAX_ATTEMPTS times, retrying 429, 5xx and timeouts, while the deadline allows;
+    each attempt starts only while `cancelled` is not set."""
     failure: LLMError | None = None
     for attempt in range(MAX_ATTEMPTS):
         backoff = RETRY_BACKOFF_S[attempt - 1] if attempt else 0.0
@@ -316,6 +351,7 @@ def _send(endpoint: _Endpoint, body: bytes, deadline: float | None, refused: LLM
             raise failure or refused
         if attempt:
             _sleep(backoff)
+        stop_if_cancelled(cancelled)
         try:
             status, reply = _attempt(endpoint, body)
         except LLMError as error:

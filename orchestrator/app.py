@@ -21,7 +21,6 @@ for _tracing_name in (
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 import asyncio  # noqa: E402
-import json  # noqa: E402
 import sqlite3  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
@@ -30,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from contextlib import ExitStack, asynccontextmanager  # noqa: E402
 from functools import partial  # noqa: E402
 from pathlib import Path  # noqa: E402
+from typing import NamedTuple  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
 import psycopg  # noqa: E402
@@ -222,28 +222,38 @@ def _warm_up() -> None:
         logger.warning("Warm-up search failed: %s", type(exc).__name__)
 
 
-def _error_reply(status: int, text: str, retry_after: bool = False) -> JSONResponse:
-    headers = {"Retry-After": RETRY_AFTER_S} if retry_after else None
-    return JSONResponse(status_code=status, content={"detail": text}, headers=headers)
+class _Failure(NamedTuple):
+    """A failed run as /ask answers it: the status, the one-line detail, a Retry-After or not."""
+
+    status: int
+    detail: str
+    retry_after: bool = False
 
 
-def _map_error(exc: Exception, path: str) -> JSONResponse:
+def _error_reply(failure: _Failure) -> JSONResponse:
+    headers = {"Retry-After": RETRY_AFTER_S} if failure.retry_after else None
+    content = {"detail": failure.detail}
+    return JSONResponse(status_code=failure.status, content=content, headers=headers)
+
+
+def _map_error(exc: Exception, path: str) -> _Failure:
     if isinstance(exc, llm.LLMError):
         if exc.kind == "not_configured":
-            return _error_reply(503, str(exc))
-        return _error_reply(503, LLM_UNAVAILABLE, retry_after=exc.kind == "rate_limited")
+            return _Failure(503, str(exc))
+        return _Failure(503, LLM_UNAVAILABLE, retry_after=exc.kind == "rate_limited")
     if isinstance(exc, RetrievalError):
-        return _error_reply(503, QDRANT_UNAVAILABLE)
+        return _Failure(503, QDRANT_UNAVAILABLE)
     if isinstance(exc, QueryError):
-        return _error_reply(503, POSTGRES_UNAVAILABLE)
+        return _Failure(503, POSTGRES_UNAVAILABLE)
     logger.error("POST %s failed: %s", path, type(exc).__name__)
-    return _error_reply(500, INTERNAL_ERROR)
+    return _Failure(500, INTERNAL_ERROR)
 
 
-async def _answer(
+async def _run(
     app: FastAPI, request: AskRequest, feed: stream.StepFeed | None = None
-) -> AskResponse | JSONResponse:
-    """The reply of POST /ask; with `feed`, the run reports its steps to it (POST /ask/stream)."""
+) -> AskResponse | _Failure:
+    """The /ask reply, or how /ask words its failure; with `feed`, the run reports its steps to
+    it (POST /ask/stream)."""
     path = ASK_PATH if feed is None else ASK_STREAM_PATH
     started = time.perf_counter()
     work: asyncio.Future[AskResponse] | None = None
@@ -261,7 +271,7 @@ async def _answer(
         response = await asyncio.wait_for(work, ASK_TIMEOUT_S)
     except TimeoutError as exc:
         if work is not None and work.cancelled():  # the cap, not a TimeoutError from the graph
-            return _error_reply(503, LLM_UNAVAILABLE)
+            return _Failure(503, LLM_UNAVAILABLE)
         return _map_error(exc, path)
     except Exception as exc:
         return _map_error(exc, path)
@@ -269,12 +279,18 @@ async def _answer(
     return response.model_copy(update={"latency_ms": latency_ms, "mode": request.mode})
 
 
+async def _answer(app: FastAPI, request: AskRequest) -> AskResponse | JSONResponse:
+    """The reply of POST /ask."""
+    reply = await _run(app, request)
+    return reply if isinstance(reply, AskResponse) else _error_reply(reply)
+
+
 async def _stream_outcome(
     app: FastAPI, request: AskRequest, feed: stream.StepFeed
 ) -> stream.Outcome:
     """The /ask reply for the stream, or the detail line of the /ask error reply."""
-    reply = await _answer(app, request, feed)
-    return reply if isinstance(reply, AskResponse) else json.loads(reply.body)["detail"]
+    reply = await _run(app, request, feed)
+    return reply if isinstance(reply, AskResponse) else reply.detail
 
 
 def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = True) -> FastAPI:

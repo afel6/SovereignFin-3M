@@ -4,7 +4,7 @@ A trace step sends a "step" event when it starts, {"step", "status": "running"},
 {"step", "status", "ms"} with the trace's own entry; a step the run did not reach ends as
 "skipped" (ms 0) just before the answer. Then exactly one final event: "answer" (the /ask body,
 byte for byte) or "error" ({"detail": one line, as /ask words it}). Closing the stream, however
-it ends, tells the run to stop before its next step.
+it ends, tells the run to stop before its next step or LLM request.
 
 Imports only the standard library, FastAPI, Starlette and the API models, so the mock runs with
 the api group.
@@ -78,7 +78,7 @@ class EventStream(StreamingResponse):
 
 class StepFeed:
     """Carries step reports from the graph's worker threads to the stream; setting `cancelled`
-    stops the run before its next step."""
+    stops the run before its next step or LLM request."""
 
     def __init__(self) -> None:
         self._loop = asyncio.get_running_loop()

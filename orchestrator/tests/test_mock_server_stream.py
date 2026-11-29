@@ -10,15 +10,18 @@ from orchestrator import mock_server
 from orchestrator.tests.backend_fakes import (
     DETAIL_CASES,
     JSON_HEADERS,
+    LOCAL_MSG,
     MAX_BODY,
+    STREAM,
     assert_too_large,
+    events_of,
+    expected_events,
     padded_body,
     two_chunks,
 )
-from orchestrator.tests.test_ask_stream import STREAM, events_of, expected_events
 
 client = TestClient(mock_server.app)
-LOCAL_DETAIL = {"detail": "Local mode is not configured on this machine."}
+LOCAL_DETAIL = {"detail": LOCAL_MSG}
 QUESTIONS = ["What was Apple's revenue?", "Who pays late?", "Any anomalies?", "Tell me a joke"]
 
 

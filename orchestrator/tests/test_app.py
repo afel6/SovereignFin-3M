@@ -20,31 +20,32 @@ from langgraph.checkpoint.memory import InMemorySaver
 import orchestrator.app
 import orchestrator.graph
 from database.queries import QueryError, QueryParamsError
-from orchestrator.api_contract import AskRequest, AskResponse, Citation
+from orchestrator.api_contract import AskRequest, AskResponse
 from orchestrator.app import create_app
 from orchestrator.llm import LLMError
 from orchestrator.tests.backend_fakes import (
     CHUNK_BYTES,
     DETAIL_CASES,
     ECHO_CASES,
+    GOOD_BODY,
     JSON_HEADERS,
     JSON_INVALID_REPLY,
     LONE_SURROGATE_BODIES,
     MAX_BODY,
-    SERVER_ENV_VARS,
     UI_ORIGIN,
     UNPARSABLE_BODIES,
+    Recorder,
     assert_too_large,
-    clear_env,
+    make_response,
     padded_body,
     post_padded,
     run_raw,
+    stub_env,  # noqa: F401 (an autouse fixture)
     two_chunks,
 )
 from rag_engine.store import RetrievalError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-GOOD_BODY = {"question": "What were Apple's total net sales in 2023?"}
 LOCAL_UNCONFIGURED = {"detail": "Local mode is not configured on this machine."}
 CLOUD_UNCONFIGURED = {"detail": "Cloud mode is not configured: set NVIDIA_API_KEY."}
 SUBPROCESS_LIMIT_S = 120
@@ -54,48 +55,6 @@ TRACING_NAMES = (
     "LANGSMITH_TRACING",
     "LANGCHAIN_TRACING",
 )
-
-
-@pytest.fixture(autouse=True)
-def stub_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No ambient service settings; the stub provider is selected."""
-    clear_env(monkeypatch, SERVER_ENV_VARS)
-    monkeypatch.setenv("SF_LLM_PROVIDER", "stub")
-
-
-class Recorder:
-    """A stand-in for graph.answer that records its calls and returns or raises `outcome`."""
-
-    def __init__(self, outcome: Any = None) -> None:
-        self.calls: list[tuple[Any, AskRequest, float]] = []
-        self.outcome = outcome if outcome is not None else make_response()
-
-    def __call__(self, graphs: Any, request: AskRequest, deadline: float) -> AskResponse:
-        self.calls.append((graphs, request, deadline))
-        if isinstance(self.outcome, BaseException):
-            raise self.outcome
-        return self.outcome
-
-
-def make_response(**fields: Any) -> AskResponse:
-    base: dict[str, Any] = {
-        "answer": "Net sales were $383.3 billion [1].",
-        "outcome": "answered",
-        "citations": [Citation(id="c1", source="rag", ticker="AAPL", text="Net sales 383,285")],
-        "chart": None,
-        "route": ["rag"],
-        "latency_ms": 0,
-        "mode": "cloud",
-        "warnings": [],
-    }
-    return AskResponse(**{**base, **fields})
-
-
-@pytest.fixture
-def answer(monkeypatch: pytest.MonkeyPatch) -> Recorder:
-    recorder = Recorder()
-    monkeypatch.setattr(orchestrator.graph, "answer", recorder)
-    return recorder
 
 
 @contextmanager
