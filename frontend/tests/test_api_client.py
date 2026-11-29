@@ -9,17 +9,19 @@ from frontend import connection
 from orchestrator.mock_server import app
 
 
-@pytest.fixture
-def api(monkeypatch):
+@pytest.fixture(autouse=True)
+def no_api_base(monkeypatch):
     monkeypatch.delenv("SF_API_BASE", raising=False)
 
+
+@pytest.fixture
+def api():
     from frontend import api_client
 
     return api_client
 
 
 def test_configuration(monkeypatch):
-    monkeypatch.delenv("SF_API_BASE", raising=False)
     with connection.create_client() as client:
         assert str(client.base_url) == "http://127.0.0.1:8000"
         assert client.timeout == httpx.Timeout(100)
@@ -32,6 +34,21 @@ def test_configuration(monkeypatch):
     monkeypatch.setenv("SF_API_BASE", "http://localhost:9000")
     with connection.create_client() as client:
         assert str(client.base_url) == "http://localhost:9000"
+
+
+@pytest.mark.parametrize("base", ["http://host:8000/api", "http://host:8000/api/"])
+def test_api_base_path_prefix_kept(api, monkeypatch, base):
+    sent = []
+
+    def respond(request):
+        sent.append((request.method, str(request.url)))
+        return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, json={"detail": "LLM unavailable"})
+
+    monkeypatch.setenv("SF_API_BASE", base)
+    with connection.create_client(transport=httpx.MockTransport(respond)) as client:
+        api.ask(client, "q", "cloud")
+        api.health(client)
+    assert sent == [("POST", "http://host:8000/api/ask"), ("GET", "http://host:8000/api/health")]
 
 
 def test_mock_contract(api, monkeypatch):
@@ -102,12 +119,13 @@ def test_error_mapping(api, failure, message, status):
             assert result == api.ApiError(message, status, transport_error=status is None)
 
 
+def refuse_request(request):
+    pytest.fail(f"Unexpected request: {request.url.path}")
+
+
 @pytest.mark.parametrize("question", ["   ", "a" * 2001])
 def test_invalid_question_never_sent(api, question):
-    def respond(request):
-        pytest.fail(f"Unexpected request: {request.url.path}")
-
-    with connection.create_client(transport=httpx.MockTransport(respond)) as client:
+    with connection.create_client(transport=httpx.MockTransport(refuse_request)) as client:
         result = api.ask(client, question, "cloud")
     assert result.message == "Enter a question of 1 to 2,000 characters."
 
@@ -152,12 +170,16 @@ def test_missing_nullable_or_list_fields_are_invalid(api, field):
 
 
 @pytest.mark.parametrize("thread_id", ["bad id", "a" * 65])
-def test_invalid_settings_never_sent(api, thread_id):
-    def respond(request):
-        pytest.fail(f"Unexpected request: {request.url.path}")
+def test_invalid_thread_id_never_sent(api, thread_id):
+    with connection.create_client(transport=httpx.MockTransport(refuse_request)) as client:
+        assert api.ask(client, "Question?", "cloud", thread_id) == api.ApiError(
+            "The question settings are invalid."
+        )
 
-    with connection.create_client(transport=httpx.MockTransport(respond)) as client:
-        assert api.ask(client, "Question?", "LOCAL", thread_id) == api.ApiError(
+
+def test_invalid_mode_never_sent(api):
+    with connection.create_client(transport=httpx.MockTransport(refuse_request)) as client:
+        assert api.ask(client, "Question?", "LOCAL", "t-1") == api.ApiError(
             "The question settings are invalid."
         )
         assert api.ask(client, "   ", "LOCAL") == api.ApiError(
@@ -169,6 +191,16 @@ def test_invalid_settings_never_sent(api, thread_id):
 def test_unavailable_with_empty_detail(api, detail):
     def respond(request):
         return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, json={"detail": detail})
+
+    with connection.create_client(transport=httpx.MockTransport(respond)) as client:
+        assert api.ask(client, "Question?", "cloud") == api.ApiError(
+            "The API is unavailable.", HTTPStatus.SERVICE_UNAVAILABLE
+        )
+
+
+def test_unavailable_with_non_json_detail(api):
+    def respond(request):
+        return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, text="<html>Unavailable</html>")
 
     with connection.create_client(transport=httpx.MockTransport(respond)) as client:
         assert api.ask(client, "Question?", "cloud") == api.ApiError(
