@@ -55,7 +55,7 @@ FIXED_REPLY = AskResponse(
         for step in TRACE_ORDER
     ],
 )
-# The /ask path object as git HEAD served it before /ask/stream existed.
+# The /ask entry of the OpenAPI document, which the stream route leaves as it was.
 ASK_OPENAPI = {
     "post": {
         "operationId": "ask_ask_post",
