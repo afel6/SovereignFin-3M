@@ -1,5 +1,6 @@
 """Convert query results into the shared chart response model."""
 
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from math import isfinite
@@ -32,10 +33,10 @@ def _value(value):
     return str(value)
 
 
-def _cells_all(series: pd.Series, kinds) -> bool:
-    """True for an object column with at least one non-null cell, every one of `kinds`."""
+def _cells_all(series: pd.Series, predicate: Callable[[object], bool]) -> bool:
+    """True when the column has at least one non-null cell and `predicate` holds for each."""
     cells = series.dropna()
-    return series.dtype == object and not cells.empty and cells.map(kinds).all()
+    return not cells.empty and cells.map(predicate).all()
 
 
 def _is_number(value) -> bool:
@@ -45,12 +46,13 @@ def _is_number(value) -> bool:
 def _is_numeric(series: pd.Series) -> bool:
     if is_integer_dtype(series.dtype) or is_float_dtype(series.dtype):
         return True
-    return _cells_all(series, _is_number)
+    return series.dtype == object and _cells_all(series, _is_number)
 
 
 def _is_bool(series: pd.Series) -> bool:
-    return is_bool_dtype(series.dtype) or _cells_all(
-        series, lambda value: isinstance(value, (bool, np.bool_))
+    return is_bool_dtype(series.dtype) or (
+        series.dtype == object
+        and _cells_all(series, lambda value: isinstance(value, (bool, np.bool_)))
     )
 
 
@@ -60,13 +62,18 @@ def _has_nested_cells(df: pd.DataFrame) -> bool:
 
 
 def _is_dates(series: pd.Series) -> bool:
-    cells = series.dropna()
-    return is_datetime64_any_dtype(series) or (
-        not cells.empty and cells.map(lambda value: isinstance(value, (date, datetime))).all()
+    return is_datetime64_any_dtype(series) or _cells_all(
+        series, lambda value: isinstance(value, (date, datetime))
     )
 
 
-def _infer_type(df, numeric, nonnumeric, chosen_y, candidate) -> str:
+def _infer_type(
+    df: pd.DataFrame,
+    numeric: list[str],
+    nonnumeric: list[str],
+    chosen_y: list[str],
+    candidate: str | None,
+) -> str:
     if _has_nested_cells(df):
         return "table"
     if candidate is not None and _is_dates(df[candidate]):
@@ -75,13 +82,14 @@ def _infer_type(df, numeric, nonnumeric, chosen_y, candidate) -> str:
     texts = [
         column
         for column in nonnumeric
-        if not df[column].dropna().empty
-        and df[column].dropna().map(lambda value: isinstance(value, str)).all()
+        if _cells_all(df[column], lambda value: isinstance(value, str))
     ]
     return "bar" if len(texts) == 1 and numeric else "table"
 
 
-def _check_selection(df, chart_type, x, y) -> None:
+def _check_selection(
+    df: pd.DataFrame, chart_type: str | None, x: str | None, y: list[str] | None
+) -> None:
     if not df.columns.is_unique:
         raise ValueError("Duplicate column names are not supported")
     if chart_type is not None and chart_type not in {"bar", "line", "pie", "table"}:

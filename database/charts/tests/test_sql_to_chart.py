@@ -107,10 +107,11 @@ def test_numeric_columns_follow_the_dtype_and_cell_rule():
     )
     assert (chart.chart_type, chart.y_fields) == ("bar", ["total"])
     assert [row["total"] for row in chart.data] == [1.5, 2.0]
-    chart = dataframe_to_chart(
-        pd.DataFrame({"vendor": vendor, "total": pd.Series([1, None], dtype=object)})
-    )
-    assert (chart.chart_type, chart.y_fields) == ("bar", ["total"])
+    for cells in ([1, None], [1.5, None]):
+        chart = dataframe_to_chart(
+            pd.DataFrame({"vendor": vendor, "total": pd.Series(cells, dtype=object)})
+        )
+        assert (chart.chart_type, chart.y_fields) == ("bar", ["total"])
     mixed = pd.DataFrame({"vendor": vendor, "total": pd.Series([Decimal("1"), "n/a"])})
     assert dataframe_to_chart(mixed).chart_type == "table"
     with_bool = pd.DataFrame({"vendor": vendor, "n": pd.Series([1, True], dtype=object)})
@@ -142,6 +143,10 @@ def test_list_and_dict_cells_give_a_table():
     dicts = pd.DataFrame({**base, "meta": [{"k": 1}, {"k": 2}]})
     assert dataframe_to_chart(dicts).chart_type == "table"
     assert dataframe_to_chart(dicts, chart_type="bar").chart_type == "bar"
+    later = pd.DataFrame(
+        {"vendor": ["a", "b", "c"], "total": [1, 2, 3], "tags": [None, "x", ["y"]]}
+    )
+    assert dataframe_to_chart(later).chart_type == "table"
 
 
 def test_nonfinite_values_are_json_safe():
