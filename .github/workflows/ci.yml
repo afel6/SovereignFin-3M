@@ -97,3 +97,35 @@ jobs:
           uv run --no-sync python -m database.rebuild --database sovereignfin_test
       - name: Integration tests
         run: uv run --no-sync pytest -m integration
+
+  web:
+    # The app UI: its tests, its build, and a check that the committed single-file page equals a
+    # fresh build. No paths filter and no `if`: the build also reads README.md, evaluation/ and
+    # frontend/explorer/samples, and a skipped required check would let a stale page through.
+    name: web
+    runs-on: ubuntu-latest
+    # Locally npm ci 44 s, tests 64 s, build 18 s; 15 min only catches a hang.
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: frontend/web/.nvmrc   # exact version the committed page was built with
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Install dependencies (exact lockfile)
+        run: npm ci
+      - name: Tests (vitest run, one shot)
+        run: npm test
+      - name: Build dist/index.html
+        run: npm run build
+      - name: Committed dist/index.html equals the fresh build
+        working-directory: .   # repository root: a git pathspec is relative to the current folder
+        run: >-
+          git diff --exit-code frontend/web/dist/index.html
+          || { echo "::error::frontend/web/dist/index.html is stale: merge main, run npm ci and npm run build in frontend/web (Node from frontend/web/.nvmrc), then commit dist/index.html and src/data/recorded.json."; exit 1; }

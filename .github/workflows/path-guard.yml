@@ -40,7 +40,7 @@ jobs:
             moathkhaled2k5)       allow="rag_engine/contrib/" ;;
             9yavi)                allow="database/charts/" ;;
             mohammeddf503-beep)   allow="atlas_kv/contrib/" ;;
-            tahaelsanfaz)         allow="frontend/" exclude="frontend/fallback/" ;;
+            tahaelsanfaz)         allow="frontend/" exclude="frontend/fallback/ frontend/web/" ;;
             ahmedkarrar742-afk)   allow="evaluation/safety/" ;;
             mdxflame23)           allow="evaluation/benchmark/ docs/presentation/" exclude="docs/presentation/core/" ;;
             *) echo "::error::No allowlist entry for this PR author; ask the lead."; exit 1 ;;

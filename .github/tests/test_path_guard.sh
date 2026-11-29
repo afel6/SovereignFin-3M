@@ -74,6 +74,10 @@ run_case m6-fallback-in-mix     1 "$m6" 2 frontend/app.py frontend/fallback/test
 run_case m6-fallback-lookalike  0 "$m6" 1 frontend/fallback_old/app.py
 run_case m8-presentation-core   1 "$m8" 1 docs/presentation/core/slides.md
 run_case m8-core-lookalike      0 "$m8" 1 docs/presentation/core.md
+run_case m6-web                 1 "$m6" 1 frontend/web/src/main.tsx
+run_case m6-web-casefold        1 "$m6" 1 frontend/Web/dist/index.html
+run_case m6-web-rename-out      1 "$m6" 1 frontend/main.tsx frontend/web/src/main.tsx
+run_case m6-web-lookalike       0 "$m6" 1 frontend/website.py
 run_case lead-fallback          0 "$lead" 1 frontend/fallback/app.py
 run_case lead-presentation-core 0 "$lead" 1 docs/presentation/core/slides.md
 # Windows and macOS checkouts fold case: a case variant of a blocked path is the same file there.
