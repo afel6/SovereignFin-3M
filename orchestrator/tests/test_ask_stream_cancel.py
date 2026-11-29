@@ -1,6 +1,7 @@
 """POST /ask/stream: a client that leaves cancels the run, between its steps, before each LLM
-request (a retry, a resend after an empty reply, a schema repair) of the step in flight, the stub
-provider's included, and while the run waits for its conversation thread's turn."""
+request (a retry, a resend after an empty reply, a schema repair) of the step in flight, the
+answer-writing step's and the stub provider's included, after a retry's backoff wait, and while
+the run waits for its conversation thread's turn."""
 
 import asyncio
 import json
@@ -146,6 +147,58 @@ def test_a_client_that_leaves_while_the_llm_is_asked_stops_the_next_request(
     assert len(script.requests) == 1
     assert [type(exc) for exc in raised] == [llm.Cancelled]
     assert b"event: answer" not in sent and b"event: error" not in sent
+
+
+def hold_request(
+    number: int, gate: threading.Event, release: threading.Event
+) -> Callable[[], None]:
+    """A request hook that holds only the `number`-th request (1-based) until `release`."""
+    seen = []
+
+    def hold() -> None:
+        seen.append(None)
+        if len(seen) == number:
+            gate.set()
+            release.wait(HANG_GUARD_S)
+
+    return hold
+
+
+def test_a_client_that_leaves_while_the_answer_is_written_stops_its_retry(
+    monkeypatch, fake_engines
+):
+    """Fails a synthesize step that does not hand the run's cancel to its LLM call: after the
+    client left during that request, its 429 would still be retried and the answer written."""
+    flow = CANNED["rag"]
+    monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("SF_LLM_BASE_URL", LOOPBACK_BASE_URL)
+    in_flight, release = threading.Event(), threading.Event()
+    plan, draft = flow.replies
+    replies = [ok(plan), httpx.Response(429), ok(draft)]
+    script = Script(replies, on_request=hold_request(2, in_flight, release))
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(script))
+    monkeypatch.setattr(llm, "_sleep", lambda seconds: None)
+    fake_engines.returns.update(flow.returns)
+    raised, finished = watch_runs(monkeypatch)
+    sent = leave_while(in_flight, release, flow.question)
+    assert finished.wait(HANG_GUARD_S)
+    assert len(script.requests) == 2
+    assert [type(exc) for exc in raised] == [llm.Cancelled]
+    assert b"event: answer" not in sent and b"event: error" not in sent
+
+
+def test_a_leave_during_the_backoff_after_a_429_sends_no_retry(monkeypatch):
+    """Fails a client that checks for a cancel before its backoff wait but not after it: the
+    retry would be sent and its answer returned."""
+    monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("SF_LLM_BASE_URL", LOOPBACK_BASE_URL)
+    cancelled = threading.Event()
+    script = Script([httpx.Response(429), ok(VALID)])
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(script))
+    monkeypatch.setattr(llm, "_sleep", lambda seconds: cancelled.set())
+    with pytest.raises(llm.Cancelled):
+        llm.complete_json("system", "user", Answer, cancelled=cancelled)
+    assert len(script.requests) == 1
 
 
 @pytest.mark.parametrize("left_before", [True, False], ids=["before-the-request", "before-repair"])
