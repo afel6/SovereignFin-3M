@@ -108,6 +108,21 @@ describe('probeHealth', () => {
     expect(await p).toEqual(RECORDED_PROBE);
   });
 
+  it('a degraded health that arrives after the server waited its full 2 s for a down Postgres is live', async () => {
+    // orchestrator/app.py waits POSTGRES_CONNECT_TIMEOUT_S = 2 s; with Postgres down on Windows /health answers in 2.03 s.
+    const POSTGRES_DOWN_HEALTH_MS = 2100;
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const fake = installFakeFetch();
+    const p = probeHealth();
+    const call = await fake.call(0);
+    await vi.advanceTimersByTimeAsync(POSTGRES_DOWN_HEALTH_MS);
+    now = POSTGRES_DOWN_HEALTH_MS;
+    call.respond(200).body(DEGRADED);
+    expect(await p).toEqual({ mode: 'live', health: DEGRADED });
+  });
+
   it('detectMode returns the mode', async () => {
     const fake = installFakeFetch();
     const p = detectMode();

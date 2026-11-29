@@ -10,7 +10,7 @@ import { reduceMotion } from '@/test/reducedMotion';
 import { frame } from '@/test/sse';
 import { MSG, RECORDED } from '@/lib/source';
 import type { AskResponse, RecordedAnswer } from '@/lib/types';
-import { AnswerCard, viewOfRecorded } from '@/tabs/agent/AnswerCard';
+import { AnswerCard, viewOfRecorded, viewOfReply } from '@/tabs/agent/AnswerCard';
 import RecordedList from '@/tabs/agent/RecordedList';
 import { companiesIn } from '@/tabs/agent/useRecordedPrefill';
 import { StreamRail, WaitingRail } from '@/tabs/agent/Trace';
@@ -365,5 +365,19 @@ describe('Step rail width', () => {
     cleanup();
     render(<StreamRail steps={[{ step: 'plan', status: 'ok', ms: 900 }]} startedAt={null} />);
     expect(screen.getByRole('list', { name: 'Steps the agent has taken so far' })).toHaveAttribute('tabindex', '0');
+  });
+});
+
+describe('Answer card warnings', () => {
+  // Every warning code the server can send, read from the server's own list.
+  const SERVER_CODES = [...readSource('../../orchestrator/messages.py').matchAll(/^W_\w+ = "(\w+)"$/gm)].map((m) => m[1]);
+
+  it('reads the server list', () => expect(SERVER_CODES).toContain('OTHER_COMPANY_PASSAGES_DROPPED'));
+
+  it.each(SERVER_CODES)('says what %s means in plain words, not only its code', (code) => {
+    render(<AnswerCard view={viewOfReply('Which companies share a vendor with Apple Inc.?', { ...REPLY, warnings: [code] })} />);
+    const line = screen.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').includes(code));
+    const words = (line.textContent ?? '').replace(code, '').replace('Warning', '');
+    expect(words).toMatch(/[a-z]{3,}/);
   });
 });
