@@ -1,15 +1,16 @@
 // The 3D graph: three.js through 3d-force-graph, on a dark stage. Loaded only when the 3D view shows.
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
 import SpriteText from 'three-spritetext';
 import { Vector2, type Object3D } from 'three';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { particleEdges, type ViewNode } from '@/lib/graph';
+import { neighbourIds, particleEdges, type GraphModel, type ViewNode } from '@/lib/graph';
 import { dur, useReducedMotion } from '@/lib/motion';
 import { useThemeVersion } from '@/lib/tokens';
 import type { KgEdge, Relation } from '@/lib/types';
-import { colorReader, type ViewProps } from './shared';
+import { watchFps, type Drop, type FpsWatch } from './fpsFloor';
+import { colorReader, litNode, type ViewProps } from './shared';
 
 // Stronger settings wash the dense centre of a company neighbourhood out to white on the dark stage.
 const BLOOM = { strength: 0.55, radius: 0.3, threshold: 0.45 } as const;
@@ -46,8 +47,10 @@ function tooltip(node: GNode): HTMLElement {
   return el;
 }
 
-function applyPause(g: ForceGraph3DInstance, run: boolean): void {
+function applyPause(g: ForceGraph3DInstance, fps: FpsWatch, run: boolean): void {
   if (run) g.resumeAnimation(); else g.pauseAnimation();
+  // Frames are sampled only while the graph draws: a paused or hidden graph never reads as slow.
+  fps.run(run);
 }
 
 /** Turns the camera 40 degrees round the graph; the first pointer, wheel or key stops it. Returns the stop function. */
@@ -73,9 +76,28 @@ function flyTo(g: ForceGraph3DInstance, node: GNode, ms: number): void {
   g.cameraPosition(to, { x, y, z }, ms);
 }
 
-type Live = { onSelect: (id: string) => void; reduced: boolean; active: boolean; height: number };
-type Stage = { g: ForceGraph3DInstance; bloom: UnrealBloomPass; destroy: () => void };
-type ModelArgs = Pick<ViewProps, 'model' | 'selected' | 'showAll' | 'sectors'> & { reduced: boolean };
+type Live = {
+  onSelect: (id: string) => void; onHover: (id: string | null) => void; onDrop: (d: Drop) => void;
+  reduced: boolean; active: boolean; height: number;
+};
+type Stage = { g: ForceGraph3DInstance; bloom: UnrealBloomPass; fps: FpsWatch; destroy: () => void };
+type ModelArgs = Pick<ViewProps, 'model' | 'selected' | 'showAll' | 'sectors'> & { reduced: boolean; particlesOff: boolean };
+type PaintArgs = { model: GraphModel; sectors: readonly string[]; selected: string | null; hovered: string | null };
+
+/** Colours nodes and links; with a node selected or hovered, everything outside it and its neighbours dims at once.
+ * Only the colour accessors change, so the layout is not reheated. */
+function paint(g: ForceGraph3DInstance, el: HTMLElement, p: PaintArgs): void {
+  const colors = colorReader(el);
+  const lit = litNode(p.hovered, p.selected);
+  const near = lit === null ? null : neighbourIds(p.model, lit);
+  const dim = colors.token('rule');
+  g.nodeColor((n) => (near !== null && !near.has((n as GNode).id) ? dim : colors.node(n as GNode, p.sectors)))
+    .linkColor((l) => {
+      const link = l as GLink;
+      const touches = lit !== null && (endId(link.source) === lit || endId(link.target) === lit);
+      return near !== null && !touches ? dim : colors.relation(link.relation);
+    });
+}
 
 function configure(g: ForceGraph3DInstance, el: HTMLElement, height: number): void {
   // A transparent clear lets the stage's night-ink CSS background show; a WebGL clear colour comes out lighter
@@ -108,6 +130,7 @@ function wireInteraction(g: ForceGraph3DInstance, el: HTMLElement, live: Mutable
     live.current.onSelect((n as GNode).id);
     flyTo(g, n as GNode, dur('camera', live.current.reduced));
   });
+  g.onNodeHover((n) => live.current.onHover(n === null ? null : (n as GNode).id));
   return () => stopOrbit();
 }
 
@@ -116,19 +139,21 @@ function createStage(el: HTMLDivElement, live: MutableRefObject<Live>, hidden: M
   configure(g, el, live.current.height);
   const bloom = addBloom(g, el, live.current.height);
   const stopOrbit = wireInteraction(g, el, live);
+  const fps = watchFps((d) => live.current.onDrop(d));
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (el.clientWidth > 0) g.width(el.clientWidth); });
   resize?.observe(el);
-  const onVisible = (): void => { hidden.current = document.hidden; applyPause(g, live.current.active && !hidden.current); };
+  const onVisible = (): void => { hidden.current = document.hidden; applyPause(g, fps, live.current.active && !hidden.current); };
   document.addEventListener('visibilitychange', onVisible);
   hidden.current = document.hidden;
-  applyPause(g, live.current.active && !hidden.current);
+  applyPause(g, fps, live.current.active && !hidden.current);
   const destroy = (): void => {
+    fps.stop();
     document.removeEventListener('visibilitychange', onVisible);
     resize?.disconnect();
     stopOrbit();
     g._destructor();
   };
-  return { g, bloom, destroy };
+  return { g, bloom, fps, destroy };
 }
 
 function labelObject(node: GNode, color: string): Object3D {
@@ -140,17 +165,14 @@ function labelObject(node: GNode, color: string): Object3D {
 
 /** Pushes the model into the graph, keeping each node's position; returns the nodes now shown. */
 function applyModel(g: ForceGraph3DInstance, el: HTMLElement, p: ModelArgs, known: Map<string, GNode>): Map<string, GNode> {
-  const { model, selected, showAll, sectors, reduced } = p;
+  const { model, selected, showAll, reduced, particlesOff } = p;
   const next = new Map<string, GNode>();
   for (const n of model.nodes) next.set(n.id, Object.assign(known.get(n.id) ?? {}, n));
-  const particles = new Set(reduced ? [] : particleEdges(model, selected, showAll).map(edgeKey));
-  const colors = colorReader(el);
-  const labelColor = colors.token('ink');
+  const particles = new Set(reduced || particlesOff ? [] : particleEdges(model, selected, showAll).map(edgeKey));
+  const labelColor = colorReader(el).token('ink');
   const links: GLink[] = model.edges.map((e) => ({ source: e.source, target: e.target, relation: e.relation }));
-  g.nodeColor((n) => colors.node(n as GNode, sectors))
-    .linkColor((l) => colors.relation((l as GLink).relation))
-    // Show-all draws thin lines without arrow cones: thousands of cone and cylinder meshes stall the page.
-    .linkDirectionalArrowLength(showAll ? 0 : ARROW_LENGTH)
+  // Show-all draws thin lines without arrow cones: thousands of cone and cylinder meshes stall the page.
+  g.linkDirectionalArrowLength(showAll ? 0 : ARROW_LENGTH)
     .linkWidth((l) => (!showAll && (l as GLink).relation === 'pays_late_to' ? LATE_LINK_WIDTH : 0))
     .linkDirectionalParticles((l) => (particles.has(linkKey(l as GLink)) ? PARTICLES.count : 0))
     .linkDirectionalParticleSpeed(PARTICLES.speed).linkDirectionalParticleWidth(PARTICLES.width)
@@ -161,42 +183,66 @@ function applyModel(g: ForceGraph3DInstance, el: HTMLElement, p: ModelArgs, know
   return next;
 }
 
-export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active }: ViewProps) {
+/** What the fps floor drops, as it drops it: bloom and particles through the graph, the pixel ratio at once. */
+function useDrops(graph: MutableRefObject<ForceGraph3DInstance | null>): [readonly Drop[], (d: Drop) => void] {
+  const [drops, setDrops] = useState<readonly Drop[]>([]);
+  const onDrop = (d: Drop): void => {
+    if (d === 'pixelRatio') graph.current?.renderer().setPixelRatio(1);
+    setDrops((prev) => (prev.includes(d) ? prev : [...prev, d]));
+  };
+  return [drops, onDrop];
+}
+
+export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active, positions }: ViewProps) {
   const stage = useRef<HTMLDivElement>(null);
   const graph = useRef<ForceGraph3DInstance | null>(null);
-  const bloom = useRef<UnrealBloomPass | null>(null);
+  const made = useRef<Stage | null>(null);
   const nodes = useRef(new Map<string, GNode>());
   const hidden = useRef(false);
+  const hovered = useRef<string | null>(null);
+  const painted = useRef<PaintArgs>({ model, sectors, selected, hovered: null });
   const reduced = useReducedMotion();
   const theme = useThemeVersion();
-  const live = useRef<Live>({ onSelect, reduced, active, height });
-  live.current = { onSelect, reduced, active, height };
+  const [drops, onDrop] = useDrops(graph);
+  const onHover = (id: string | null): void => {
+    hovered.current = id;
+    painted.current = { ...painted.current, hovered: id };
+    if (graph.current && stage.current) paint(graph.current, stage.current, painted.current);
+  };
+  const live = useRef<Live>({ onSelect, onHover, onDrop, reduced, active, height });
+  live.current = { onSelect, onHover, onDrop, reduced, active, height };
 
   useEffect(() => {
     const el = stage.current;
     if (!el) return;
-    const made = createStage(el, live, hidden);
-    graph.current = made.g;
-    bloom.current = made.bloom;
+    const stageNow = createStage(el, live, hidden);
+    made.current = stageNow;
+    graph.current = stageNow.g;
     const known = nodes.current;
     return () => {
-      made.destroy();
+      stageNow.destroy();
+      made.current = null;
       graph.current = null;
-      bloom.current = null;
       known.clear();
     };
   }, []);
 
   useEffect(() => { graph.current?.height(height); }, [height]);
-  useEffect(() => { if (graph.current) applyPause(graph.current, active && !hidden.current); }, [active]);
-  useEffect(() => { if (bloom.current) bloom.current.enabled = !showAll; }, [showAll]);
+  useEffect(() => { if (made.current) applyPause(made.current.g, made.current.fps, active && !hidden.current); }, [active]);
+  useEffect(() => {
+    if (made.current) made.current.bloom.enabled = !showAll && !drops.includes('bloom');
+  }, [showAll, drops]);
 
   useEffect(() => {
     const g = graph.current;
     const el = stage.current;
     if (!g || !el) return;
-    nodes.current = applyModel(g, el, { model, selected, showAll, sectors, reduced }, nodes.current);
-  }, [model, selected, showAll, sectors, reduced, theme]);
+    const particlesOff = drops.includes('particles');
+    nodes.current = applyModel(g, el, { model, selected, showAll, sectors, reduced, particlesOff }, nodes.current);
+    painted.current = { model, sectors, selected, hovered: hovered.current };
+    paint(g, el, painted.current);
+    if (positions) positions.current = nodes.current;
+  }, [model, selected, showAll, sectors, reduced, theme, drops, positions]);
 
   return <div ref={stage} className="kg-stage" role="img" aria-label="Knowledge graph, drawn in 3D" style={{ width: '100%', height }} />;
 }

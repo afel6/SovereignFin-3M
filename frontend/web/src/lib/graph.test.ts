@@ -3,8 +3,8 @@ import { SNAPSHOT } from '@/lib/source';
 import type { KgEdge, KgNode, Relation } from '@/lib/types';
 import {
   LABEL_CAP, NARROW_PX, NODE_CAP, NOTE, PARTICLE_LINK_CAP, RELATIONS,
-  buildGraph, defaultFocus, factsOf, layout2d, particleEdges, pickView, searchNodes,
-  type GraphFilter,
+  buildGraph, defaultFocus, factsOf, layout2d, neighbourIds, particleEdges, pickView, searchNodes,
+  type GraphFilter, type GraphModel,
 } from '@/lib/graph';
 
 const kg = SNAPSHOT.kg;
@@ -278,5 +278,25 @@ describe('layout2d', () => {
   });
   it('is deterministic', () => {
     expect([...layout2d(model, W, H)]).toEqual([...pos]);
+  });
+});
+
+describe('neighbourIds', () => {
+  const tiny: GraphModel = {
+    nodes: [], totalNodes: 0, totalEdges: 0, capped: false,
+    edges: [
+      { source: 'c0', target: 'v1', relation: 'supplied_by', source_ref: 'r' },
+      { source: 'c0', target: 's1', relation: 'operates_in_sector', source_ref: 'r' },
+      { source: 'c2', target: 'v1', relation: 'pays_late_to', source_ref: 'r' },
+    ],
+  };
+
+  it('holds the node and every node one shown fact away, in either direction', () => {
+    expect([...neighbourIds(tiny, 'v1')].sort()).toEqual(['c0', 'c2', 'v1']);
+    expect([...neighbourIds(tiny, 'c0')].sort()).toEqual(['c0', 's1', 'v1']);
+  });
+
+  it('holds only the node itself when it has no shown fact', () => {
+    expect([...neighbourIds(tiny, 'x9')]).toEqual(['x9']);
   });
 });

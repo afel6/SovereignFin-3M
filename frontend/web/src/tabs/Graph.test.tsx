@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/webgl', () => ({ hasWebGL: () => true }));
-vi.mock('@/tabs/graph/Graph3D', () => ({ default: () => <div data-testid="3d-view" /> }));
+vi.mock('@/tabs/graph/Graph3D', () => ({
+  default: (p: { active: boolean }) => <div data-testid="3d-view" data-active={String(p.active)} />,
+}));
 vi.mock('@/tabs/graph/GraphFlat', () => ({ GraphFlat: () => <div data-testid="flat-view" /> }));
 
 import { NOTE, factsOf } from '@/lib/graph';
@@ -37,14 +39,48 @@ describe('Graph tab views', () => {
     expect(screen.queryByTestId('3d-view')).toBeNull();
   });
 
-  it('loads the 3D view on a wide screen and switches to flat on request', async () => {
+  it('loads the 3D view on a wide screen and crossfades to flat on request, the 3D view kept but hidden and paused', async () => {
     const user = userEvent.setup();
     setup(1280);
-    expect(await screen.findByTestId('3d-view')).toBeInTheDocument();
+    const three = await screen.findByTestId('3d-view');
     expect(screen.queryByText(NOTE.narrow)).toBeNull();
+    expect(screen.queryByTestId('flat-view')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Flat view' }));
+    const flat = await screen.findByTestId('flat-view');
+    expect(flat.closest('[data-view]')).not.toHaveAttribute('inert');
+    expect(screen.getByTestId('3d-view')).toBe(three);
+    const layer = three.closest('[data-view]')!;
+    expect(layer).toHaveAttribute('inert');
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    await waitFor(() => expect(three).toHaveAttribute('data-active', 'false'));
+  });
+
+  it('resumes the kept 3D view before it fades back in', async () => {
+    const user = userEvent.setup();
+    setup(1280);
+    const three = await screen.findByTestId('3d-view');
+    await user.click(screen.getByRole('button', { name: 'Flat view' }));
+    await waitFor(() => expect(three).toHaveAttribute('data-active', 'false'));
+    await user.click(screen.getByRole('button', { name: '3D view' }));
+    expect(three).toHaveAttribute('data-active', 'true');
+    expect(three.closest('[data-view]')).not.toHaveAttribute('inert');
+    expect(screen.getByTestId('flat-view').closest('[data-view]')).toHaveAttribute('inert');
+  });
+
+  it('never loads the 3D view under reduced motion until the person picks it', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q === '(prefers-reduced-motion: reduce)', media: q,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    const user = userEvent.setup();
+    setup(1280);
     expect(await screen.findByTestId('flat-view')).toBeInTheDocument();
     expect(screen.queryByTestId('3d-view')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '3D view' }));
+    const three = await screen.findByTestId('3d-view');
+    expect(three).toHaveAttribute('data-active', 'true');
+    await user.click(screen.getByRole('button', { name: 'Flat view' }));
+    expect(three).toHaveAttribute('data-active', 'false');
   });
 });
 

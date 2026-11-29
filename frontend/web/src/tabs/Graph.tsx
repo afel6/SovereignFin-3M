@@ -1,10 +1,11 @@
 // The knowledge-graph tab: one company's neighbourhood (or every fact), with the facts of the selected node beside it.
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { useShape } from '@/app/useShape';
 import { kgProvenance, Panel } from '@/components/Panel';
 import { SourceNote } from '@/components/SourceNote';
 import { buildGraph, defaultFocus, NARROW_PX, pickView, RELATIONS, type GraphFilter, type GraphModel, type GraphView } from '@/lib/graph';
-import { useReducedMotion } from '@/lib/motion';
+import { durS, useReducedMotion } from '@/lib/motion';
 import { hasWebGL } from '@/lib/webgl';
 import type { KgNode, KgShape, Relation } from '@/lib/types';
 import FactsPanel from './graph/FactsPanel';
@@ -29,13 +30,54 @@ function useWidth(): number {
   return width;
 }
 
+type Switchable = '3d' | 'flat';
+const LAYER = { position: 'absolute', inset: 0 } as const;
+
+/** The views shown so far stay mounted: a switch crossfades them and keeps the selection. The view fading out stays
+ * drawn until its fade ends; a hidden 3D view then pauses, and resumes before it fades back in. */
+function useLayers(view: Switchable, reduced: boolean): { mounted: readonly Switchable[]; leaving: Switchable | null; faded: () => void } {
+  const [last, setLast] = useState(view);
+  const [mounted, setMounted] = useState<readonly Switchable[]>([view]);
+  const [leaving, setLeaving] = useState<Switchable | null>(null);
+  if (view !== last) {
+    setLast(view);
+    // Under reduced motion the switch is instant: nothing fades, so the hidden view pauses at once.
+    setLeaving(reduced ? null : last);
+    if (!mounted.includes(view)) setMounted([...mounted, view]);
+  }
+  return { mounted, leaving, faded: () => setLeaving(null) };
+}
+
+function Layers({ view, props }: { view: Switchable; props: ViewProps }) {
+  const reduced = useReducedMotion();
+  const { mounted, leaving, faded } = useLayers(view, reduced);
+  const [first] = useState(view);
+  return (
+    <div style={{ position: 'relative', height: props.height }}>
+      {mounted.map((v) => {
+        const shown = v === view;
+        const layerProps = { ...props, active: props.active && (shown || leaving === v) };
+        return (
+          <motion.div
+            key={v} data-view={v} style={{ ...LAYER, pointerEvents: shown ? 'auto' : 'none' }}
+            inert={!shown} aria-hidden={shown ? undefined : true}
+            initial={v === first ? false : { opacity: 0 }} animate={{ opacity: shown ? 1 : 0 }}
+            transition={{ duration: durS('base', reduced) }}
+            onAnimationComplete={() => { if (!shown && leaving === v) faded(); }}
+          >
+            <Suspense fallback={<p className="note">Loading the graph.</p>}>
+              {v === 'flat' ? <GraphFlat {...layerProps} /> : <Graph3D {...layerProps} />}
+            </Suspense>
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Drawing({ view, props }: { view: GraphView; props: ViewProps }) {
   if (view === 'canvas') return <GraphCanvas {...props} />;
-  return (
-    <Suspense fallback={<p className="note">Loading the graph.</p>}>
-      {view === 'flat' ? <GraphFlat {...props} /> : <Graph3D {...props} />}
-    </Suspense>
-  );
+  return <Layers view={view} props={props} />;
 }
 
 function toggled(list: readonly Relation[], r: Relation): Relation[] {
@@ -80,6 +122,7 @@ export default function Graph({ active }: { active: boolean }) {
   const [choice, setChoice] = useState<'3d' | 'flat' | null>(null);
   const [filter, setFilter] = useState<GraphFilter>({ focus: null, sector: null, relations: DEFAULT_RELATIONS, showAll: false });
   const [selected, setSelected] = useState<string | null>(null);
+  const positions = useRef<ReadonlyMap<string, { x?: number; y?: number }>>(new Map());
   const kg = shape?.data ?? null;
   const focusId = useMemo(() => (kg === null ? '' : filter.focus ?? defaultFocus(kg)), [kg, filter.focus]);
   const model = useMemo(() => (kg === null ? null : buildGraph(kg, filter, selected)), [kg, filter, selected]);
@@ -91,7 +134,7 @@ export default function Graph({ active }: { active: boolean }) {
   const shownNode: KgNode | null = kg.nodes.find((n) => n.id === (selected ?? focusId)) ?? null;
   const patch = (next: Partial<GraphFilter>): void => setFilter((f) => ({ ...f, ...next }));
   const props: ViewProps = {
-    model, selected, showAll: filter.showAll, sectors, onSelect: setSelected, active,
+    model, selected, showAll: filter.showAll, sectors, onSelect: setSelected, active, positions,
     height: width < NARROW_PX ? MINI_HEIGHT : FULL_HEIGHT,
   };
 

@@ -12,8 +12,15 @@ export interface ViewProps {
   /** Height of the drawing area in CSS pixels. */
   height: number;
   onSelect: (id: string) => void;
-  /** False while the graph tab is hidden. */
+  /** False while the graph tab is hidden (or this view is hidden behind the other one). */
   active: boolean;
+  /** Node positions of the 3D layout, written by the 3D view, so the flat view can start from the same shape. */
+  positions?: { current: ReadonlyMap<string, { x?: number; y?: number }> };
+}
+
+/** The node whose neighbourhood stays lit: the hovered node while there is one, else the selected node. */
+export function litNode(hovered: string | null, selected: string | null): string | null {
+  return hovered ?? selected;
 }
 
 export const RELATION_LABEL: Record<Relation, string> = {

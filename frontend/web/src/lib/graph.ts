@@ -132,6 +132,16 @@ export function particleEdges(model: GraphModel, selected: string | null, showAl
   return picked.slice(0, PARTICLE_LINK_CAP);
 }
 
+/** The node and every node one shown fact away from it, in either direction: what stays lit when it is picked. */
+export function neighbourIds(model: Pick<GraphModel, 'edges'>, id: string): Set<string> {
+  const near = new Set([id]);
+  for (const e of model.edges) {
+    if (e.source === id) near.add(e.target);
+    else if (e.target === id) near.add(e.source);
+  }
+  return near;
+}
+
 export interface Fact { relation: Relation; direction: 'out' | 'in'; other: KgNode; source_ref: string }
 
 const END_TYPE: Record<Relation, [NodeType, NodeType]> = {
