@@ -3,7 +3,6 @@
 import argparse
 import csv
 import json
-import math
 import os
 import sys
 import time
@@ -24,6 +23,9 @@ from orchestrator.llm import DEFAULT_MODELS, LLMError, Mode, Tier, complete_json
 # Actual limits vary by model: https://forums.developer.nvidia.com/t/368420
 DEFAULT_DELAY_SECONDS = 2.0
 SAMPLE_MAX_ROWS = 200
+# time.sleep holds its timeout in signed 64-bit nanoseconds and raises OverflowError past it.
+SLEEP_LIMIT_NANOSECONDS = 2**63
+NANOSECONDS_PER_SECOND = 1_000_000_000
 INPUT_COLUMNS = ("row_id", "ticker", "company_name", "context")
 TRIPLE_SCHEMA = pa.schema(
     [
@@ -169,8 +171,10 @@ def extract_triples(
 
 def _write_outputs(triples: list[Triple], parquet_path: Path, sample_path: Path | None) -> None:
     rows = [triple.model_dump(mode="json") for triple in triples]
+    parquet_path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pylist(rows, schema=TRIPLE_SCHEMA), parquet_path)
     if sample_path is not None:
+        sample_path.parent.mkdir(parents=True, exist_ok=True)
         with sample_path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(
                 handle, fieldnames=list(Triple.model_fields), lineterminator="\n"
@@ -179,14 +183,18 @@ def _write_outputs(triples: list[Triple], parquet_path: Path, sample_path: Path 
             writer.writerows(rows[:SAMPLE_MAX_ROWS])
 
 
-def _prepare_outputs(paths: list[Path]) -> bool:
-    """Create each output's folder; False when one cannot be made or an output is a folder."""
-    try:
-        for path in paths:
+def _output_problem(outputs: dict[str, Path | None]) -> str | None:
+    """Create each given output's folder; describe the first that cannot be made or is a folder."""
+    for option, path in outputs.items():
+        if path is None:
+            continue
+        try:
             path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return False
-    return not any(path.is_dir() for path in paths)
+        except OSError:
+            return f"could not create the folder for {option}."
+        if path.is_dir():
+            return f"{option} is a folder; give a file path."
+    return None
 
 
 def _fail(message: str) -> int:
@@ -210,8 +218,9 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         if args.limit is not None and args.limit < 0:
             parser.error("--limit must be non-negative")
-        if not math.isfinite(args.delay_seconds) or args.delay_seconds < 0:
-            parser.error("--delay-seconds must be finite and non-negative")
+        # NaN fails every comparison; inf and delays past time.sleep's range reach the limit.
+        if not 0 <= args.delay_seconds * NANOSECONDS_PER_SECOND < SLEEP_LIMIT_NANOSECONDS:
+            parser.error("--delay-seconds must be non-negative and below about 9.2e9 seconds")
         paths = [path.resolve() for path in (args.cleaned, args.out, args.sample_out) if path]
         if len(set(paths)) != len(paths):
             parser.error("input and output paths must be distinct")
@@ -228,8 +237,9 @@ def main(argv: list[str] | None = None) -> int:
         cleaned = cleaned.head(args.limit)
     if any(not isinstance(value, str) for column in INPUT_COLUMNS for value in cleaned[column]):
         return _fail("required columns must contain strings without nulls.")
-    if not _prepare_outputs([path for path in (args.out, args.sample_out) if path is not None]):
-        return _fail("could not prepare the output files; check --out and --sample-out.")
+    problem = _output_problem({"--out": args.out, "--sample-out": args.sample_out})
+    if problem is not None:
+        return _fail(problem)
 
     try:
         triples, rejections, errors = extract_triples(cleaned, delay_seconds=args.delay_seconds)

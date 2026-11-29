@@ -104,13 +104,14 @@ def test_grounding(overrides, tail, reason):
     assert triple.extractor
 
 
-def test_grounding_uses_casefold_not_lower():
+@pytest.mark.parametrize(("place", "tail"), [("Straße", "STRASSE"), ("STRASSE", "Straße")])
+def test_grounding_uses_casefold_not_lower(place, tail):
     triples, rejected, errors = m5.extract_triples(
-        cleaned(context="Acme has its head office on the Straße in Berlin."),
-        complete=fake(candidate(relation="headquartered_in", tail="STRASSE")),
+        cleaned(context=f"Acme has its head office on the {place} in Berlin."),
+        complete=fake(candidate(relation="headquartered_in", tail=tail)),
     )
     assert (rejected, errors) == ({}, {})
-    assert [triple.tail for triple in triples] == ["STRASSE"]
+    assert [triple.tail for triple in triples] == [tail]
 
 
 def test_multiple_candidates():
@@ -165,12 +166,23 @@ def test_identical_triples_are_kept_once():
     ]
 
 
-def test_extractor_reads_the_model_variable_as_given(monkeypatch):
-    monkeypatch.setenv("SF_LLM_PROVIDER", "openai_compatible")
+@pytest.mark.parametrize(
+    ("provider", "model", "extractor"),
+    [
+        ("openai_compatible", " test/model ", "llm: test/model "),
+        (" stub ", None, "llm: stub "),
+        ("nvidia", None, f"llm:{llm.DEFAULT_MODELS['fast']}"),
+    ],
+)
+def test_extractor_reads_the_environment_as_given(monkeypatch, provider, model, extractor):
+    monkeypatch.setenv("SF_LLM_PROVIDER", provider)
     monkeypatch.delenv("SF_LLM_BASE_URL", raising=False)
-    monkeypatch.setenv("SF_LLM_FAST_MODEL", " test/model ")
+    if model is None:
+        monkeypatch.delenv("SF_LLM_FAST_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("SF_LLM_FAST_MODEL", model)
     (triple,), _, _ = m5.extract_triples(cleaned(), complete=fake(candidate()))
-    assert triple.extractor == "llm: test/model "
+    assert triple.extractor == extractor
 
 
 def test_failed_row_does_not_stop_extraction():
@@ -230,7 +242,15 @@ def test_cli_unconfigured(tmp_path, monkeypatch, capsys):
     assert not output.exists()
 
 
-@pytest.mark.parametrize("option", [["--limit", "-1"], ["--delay-seconds", "nan"]])
+@pytest.mark.parametrize(
+    "option",
+    [
+        ["--limit", "-1"],
+        ["--delay-seconds", "nan"],
+        ["--delay-seconds", "1e300"],
+        ["--delay-seconds", "9223372036.854776"],
+    ],
+)
 def test_cli_bad_option_is_one_line(tmp_path, monkeypatch, capsys, option):
     source = write_cleaned(tmp_path, cleaned())
     calls = []
@@ -258,15 +278,17 @@ def test_cli_null_in_required_column_is_one_line(tmp_path, monkeypatch, capsys, 
 
 
 @pytest.mark.parametrize(
-    "target",
+    ("target", "option", "other"),
     [
-        ["--out", "folder"],
-        ["--out", "file/triples.parquet"],
-        ["--out", "t.parquet", "--sample-out", "folder"],
-        ["--out", "t.parquet", "--sample-out", "file/sample.csv"],
+        (["--out", "folder"], "--out", "--sample-out"),
+        (["--out", "file/triples.parquet"], "--out", "--sample-out"),
+        (["--out", "t.parquet", "--sample-out", "folder"], "--sample-out", "--out"),
+        (["--out", "t.parquet", "--sample-out", "file/sample.csv"], "--sample-out", "--out"),
     ],
 )
-def test_cli_unwritable_output_fails_before_any_llm_call(tmp_path, monkeypatch, capsys, target):
+def test_cli_unwritable_output_fails_before_any_llm_call(
+    tmp_path, monkeypatch, capsys, target, option, other
+):
     source = write_cleaned(tmp_path, cleaned())
     (tmp_path / "folder").mkdir()
     (tmp_path / "file").write_text("", encoding="utf-8")
@@ -277,7 +299,27 @@ def test_cli_unwritable_output_fails_before_any_llm_call(tmp_path, monkeypatch, 
     assert calls == []
     captured = capsys.readouterr()
     assert captured.out == ""
-    one_line(captured.err)
+    line = one_line(captured.err)
+    assert option in line
+    assert other not in line
+
+
+def test_cli_output_folders_removed_during_the_run_are_made_again(tmp_path, monkeypatch, capsys):
+    source = write_cleaned(tmp_path, cleaned())
+    output = tmp_path / "kg" / "triples.parquet"
+    sample = tmp_path / "samples" / "sample.csv"
+
+    def complete(*args, **kwargs):
+        output.parent.rmdir()
+        sample.parent.rmdir()
+        return fake(candidate())(*args, **kwargs)
+
+    monkeypatch.setattr(m5, "complete_json", complete)
+    argv = ["--cleaned", str(source), "--out", str(output), "--sample-out", str(sample)]
+    assert m5.main(argv) == 0
+    assert capsys.readouterr().err == ""
+    assert pq.read_table(output).num_rows == 1
+    assert len(sample.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def test_cli_write_failure_is_one_line(tmp_path, monkeypatch, capsys):
@@ -294,7 +336,7 @@ def test_cli_write_failure_is_one_line(tmp_path, monkeypatch, capsys):
     assert "disk full" not in one_line(captured.err)
 
 
-@pytest.mark.parametrize("delay", [0, 0.25])
+@pytest.mark.parametrize("delay", [0, 0.25, 9223372036.854775])
 def test_cli_limit_delay_and_round_trip(tmp_path, monkeypatch, capsys, delay):
     output = tmp_path / "kg" / "triples.parquet"
     sample = tmp_path / "samples" / "sample.csv"
