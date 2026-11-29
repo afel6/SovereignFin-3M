@@ -131,6 +131,7 @@ def test_ask_system_maps_a_response_and_calls_answer_through_the_module(monkeypa
         "answered", "", "An answer.", ("b", "a", "c"), ("rag", "sql"), ("w1", "w2")
     )
     assert isinstance(result.cited_ids, tuple) and isinstance(result.route, tuple)
+    assert result.reply is reply
     assert len(seen) == 1
     got_graphs, request, deadline = seen[0]
     assert got_graphs is graphs
@@ -150,7 +151,9 @@ def test_ask_system_passes_other_outcomes_through(monkeypatch, outcome) -> None:
 def test_ask_system_turns_an_llm_error_into_an_error_result(monkeypatch, kind) -> None:
     """Fails if an LLM error other than not_configured raises or loses its kind."""
     fake_answer(monkeypatch, llm.LLMError(kind, "message"))
-    assert arms.ask_system(object(), QUESTION, 1.0) == arms.ArmResult("error", kind, "", (), (), ())
+    result = arms.ask_system(object(), QUESTION, 1.0)
+    assert result == arms.ArmResult("error", kind, "", (), (), ())
+    assert result.reply is None
 
 
 def test_ask_system_reraises_not_configured(monkeypatch) -> None:
@@ -363,6 +366,39 @@ def test_parse_baseline_with_no_passages_cites_nothing() -> None:
     assert arms.parse_baseline("A [E1].", []).cited_ids == ()
 
 
+def test_parse_baseline_reply_cites_the_cited_passages_cut_to_the_citation_limit() -> None:
+    """Fails if uncited passages are listed, the order differs from cited_ids, a long passage
+    is not cut to the 500 characters a Citation holds, or the reply carries a trace."""
+    long = passage(1).model_copy(update={"text": "x" * 499 + "yz"})
+    result = arms.parse_baseline(" Sales [E2] and [E1]. ", [long, passage(2), passage(3)])
+    assert result.cited_ids == ("ctx2", "ctx1")
+    assert result.reply == AskResponse(
+        answer="Sales [E2] and [E1].",
+        outcome="answered",
+        citations=[
+            Citation(id="ctx2", source="rag", ticker="AAPL", text="Passage text 2."),
+            Citation(id="ctx1", source="rag", ticker="AAPL", text="x" * 499 + "y"),
+        ],
+        chart=None,
+        route=[],
+        latency_ms=0,
+        mode="cloud",
+        warnings=[],
+    )
+    assert "trace" not in result.reply.model_dump(mode="json")
+
+
+def test_parse_baseline_not_found_reply_has_no_citations() -> None:
+    """Fails if a not-found baseline reply keeps citations or loses its text."""
+    result = arms.parse_baseline("NOT_FOUND", PASSAGES)
+    assert result.reply is not None
+    assert (result.reply.outcome, result.reply.answer, result.reply.citations) == (
+        "not_found",
+        "NOT_FOUND",
+        [],
+    )
+
+
 # ---- ask_baseline
 
 
@@ -406,7 +442,9 @@ def test_ask_baseline_turns_an_llm_error_into_an_error_result(monkeypatch, stub,
     """Fails if a retryable LLM error raises instead of giving an error result."""
     stub([llm.LLMError(kind, "message")])
     monkeypatch.setattr(arms, "dense_search", lambda question, *a, **k: PASSAGES)
-    assert arms.ask_baseline(QUESTION, 1.0) == arms.ArmResult("error", kind, "", (), (), ())
+    result = arms.ask_baseline(QUESTION, 1.0)
+    assert result == arms.ArmResult("error", kind, "", (), (), ())
+    assert result.reply is None
 
 
 def test_ask_baseline_reraises_not_configured(monkeypatch, stub) -> None:

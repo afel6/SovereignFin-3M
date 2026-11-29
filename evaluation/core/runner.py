@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import rag_engine.api as rag_api
-from evaluation.core import arms
+from evaluation.core import arms, replies
 from evaluation.core.questions import Question
 from orchestrator import graph, llm
 
@@ -319,11 +319,18 @@ def run(
     redo_ids: frozenset[str] | set[str] = frozenset(),
     llm_label: str = "stub",
 ) -> RunCounts:
-    """Ask every pending (question, arm) pair and append one row per answer."""
-    todo = pending(questions, read_runs(runs_path), arms, redo_ids)
+    """Ask every pending (question, arm) pair; append one row and one reply line per answer.
+
+    The reply line goes first, so a stop between the two leaves a reply without its row (dropped
+    by the next run's sync), never a new row without its reply.
+    """
+    runs = read_runs(runs_path)
+    todo = pending(questions, runs, arms, redo_ids)
     skipped = len(_planned(questions, arms)) - len(todo)
     if not todo:
         return RunCounts(0, skipped, 0)
+    replies_file = replies.replies_path(runs_path)
+    has_reply = replies.sync(replies_file, runs)
     graphs = {
         arm: graph.build_graphs(None, **SYSTEM_ARMS[arm])
         for arm in SYSTEM_ARMS
@@ -339,7 +346,10 @@ def run(
             started = _perf_counter()
             result = _ask(arm, graphs, question)
             elapsed = _perf_counter() - started
-            append_run(runs_path, _row(question, arm, result, recorder.snapshot(), elapsed, meta))
+            row = _row(question, arm, result, recorder.snapshot(), elapsed, meta)
+            replace = (question.id, arm) in has_reply
+            replies.write_reply(replies_file, row, result.reply, replace=replace)
+            append_run(runs_path, row)
             errors += bool(result.error)
             storm = storm + 1 if result.error in RETRY_ERRORS else 0
             if storm >= MAX_SERVICE_FAILURES_IN_ROW:

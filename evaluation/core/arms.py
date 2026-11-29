@@ -1,12 +1,12 @@
 """The two systems the benchmark compares: the full graph and a plain dense-retrieval baseline."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import rag_engine.api as rag_api
 import rag_engine.embedding as embedding
-from orchestrator import graph, llm, prompts
-from orchestrator.api_contract import AskRequest
+from orchestrator import evidence, graph, llm, prompts
+from orchestrator.api_contract import AskRequest, AskResponse, Citation
 from orchestrator.schemas import Draft, Plan
 from orchestrator.state import Evidence
 from rag_engine import store
@@ -35,7 +35,10 @@ _NUMBER_RE = re.compile(r"\d+")
 
 @dataclass(frozen=True)
 class ArmResult:
-    """What one arm answered: outcome, error kind, answer text, cited ids, route and warnings."""
+    """What one arm answered: outcome, error kind, answer text, cited ids, route and warnings.
+
+    `reply` is the whole /ask-shaped reply (None for an error); results compare without it.
+    """
 
     outcome: str
     error: str
@@ -43,6 +46,7 @@ class ArmResult:
     cited_ids: tuple[str, ...]
     route: tuple[str, ...]
     warnings: tuple[str, ...]
+    reply: AskResponse | None = field(default=None, compare=False)
 
 
 def _error_result(error: llm.LLMError) -> ArmResult:
@@ -66,6 +70,7 @@ def ask_system(graphs: graph.Graphs, question: str, deadline: float) -> ArmResul
         cited_ids=tuple(c.id for c in reply.citations),
         route=tuple(reply.route),
         warnings=tuple(reply.warnings),
+        reply=reply,
     )
 
 
@@ -92,18 +97,37 @@ def baseline_messages(question: str, passages: list[Passage]) -> tuple[str, str]
     return BASELINE_SYSTEM, prompts.synth_user(question, labels)
 
 
+def _baseline_reply(outcome: str, text: str, cited: list[Passage]) -> AskResponse:
+    """The baseline's answer in the /ask reply shape: no route, chart, warnings or trace."""
+    citations = [
+        Citation(id=p.context_id, source="rag", ticker=p.ticker, text=evidence.window(p.text, None))
+        for p in cited
+    ]
+    return AskResponse(
+        answer=text,
+        outcome=outcome,
+        citations=citations,
+        chart=None,
+        route=[],
+        latency_ms=0,
+        mode="cloud",
+        warnings=[],
+    )
+
+
 def parse_baseline(reply: str, passages: list[Passage]) -> ArmResult:
     """Turn the baseline's reply into a result; cited ids come from its [E#] labels."""
     text = reply.strip()
     if text.startswith(NOT_FOUND_SENTINEL):
-        return ArmResult("not_found", "", text, (), (), ())
-    cited: list[str] = []
+        return ArmResult("not_found", "", text, (), (), (), _baseline_reply("not_found", text, []))
+    cited: dict[str, Passage] = {}
     for group in _LABEL_GROUP_RE.findall(text):
         for number in _NUMBER_RE.findall(group):
             index = int(number)
-            if 1 <= index <= len(passages) and passages[index - 1].context_id not in cited:
-                cited.append(passages[index - 1].context_id)
-    return ArmResult("answered", "", text, tuple(cited), (), ())
+            if 1 <= index <= len(passages):
+                cited.setdefault(passages[index - 1].context_id, passages[index - 1])
+    reply = _baseline_reply("answered", text, list(cited.values()))
+    return ArmResult("answered", "", text, tuple(cited), (), (), reply)
 
 
 def ask_baseline(question: str, deadline: float) -> ArmResult:

@@ -349,6 +349,7 @@ def test_code_version_ignores_the_benchmark_files_it_writes(repo) -> None:
     git(repo, "commit", "-q", "-m", "benchmark")
     (core / "runs.csv").write_bytes(b"id\nq1\n")
     (core / "results.md").write_bytes(b"# results\n")
+    (core / "replies.jsonl").write_bytes(b"{}\n")
     assert runner.code_version(repo) == head(repo)
     (core / "runner.py").write_bytes(b"x = 2\n")
     assert runner.code_version(repo) == f"{head(repo)}-dirty"

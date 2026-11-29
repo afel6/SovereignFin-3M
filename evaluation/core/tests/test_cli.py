@@ -1,6 +1,7 @@
 """Tests for the core benchmark command line: sample, run and report."""
 
 import csv
+import json
 import os
 import random
 import re
@@ -161,6 +162,17 @@ def read_runs(out):
         return list(csv.DictReader(handle))
 
 
+def read_replies(out):
+    text = (out / "replies.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.split("\n")[:-1]]
+
+
+def committed_replies():
+    """The bytes of the committed replies file, or None while there is none."""
+    path = CORE_DIR / "replies.jsonl"
+    return path.read_bytes() if path.is_file() else None
+
+
 # --- run --dry-run (real runner, stub LLM, faked engines) --------------------------------
 
 
@@ -168,7 +180,7 @@ def test_dry_run_completes_offline_and_writes_all_outputs(
     qfile, tmp_path, capsys, offline_engines, db_calls
 ):
     out = tmp_path / "out"
-    before = core_files()
+    before, committed = core_files(), committed_replies()
     code = cli.main(run_args(qfile, out, "--dry-run", "--delay", "0"))
     captured = capsys.readouterr()
     assert code == 0
@@ -176,6 +188,7 @@ def test_dry_run_completes_offline_and_writes_all_outputs(
     assert one_line(captured.out) == f"Asked 5, skipped 0, errors 0; report in {out / 'results.md'}"
     for name in (
         "runs.csv",
+        "replies.jsonl",
         "results.csv",
         "results.md",
         "accuracy.png",
@@ -192,7 +205,13 @@ def test_dry_run_completes_offline_and_writes_all_outputs(
         ("system", "not_found", ""),
         ("baseline", "not_found", ""),
     }
+    lines = read_replies(out)
+    assert [(x["id"], x["arm"], x["started_at"]) for x in lines] == [
+        (r["id"], r["arm"], r["started_at"]) for r in rows
+    ]
+    assert [x["reply"]["outcome"] for x in lines] == [r["outcome"] for r in rows]
     assert core_files() == before
+    assert committed_replies() == committed
     assert db_calls == []
 
 
@@ -257,7 +276,7 @@ def test_dry_run_default_dir_is_in_the_temp_folder_not_the_repository(
     temp = tmp_path / "tmp"
     temp.mkdir()
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(temp))
-    before = core_files()
+    before, committed = core_files(), committed_replies()
     args = ["run", "--questions", str(qfile), "--dry-run", "--delay", "0"]
     assert cli.main(args) == 0
     expected = temp / DRY_RUN_DIR_NAME
@@ -265,7 +284,9 @@ def test_dry_run_default_dir_is_in_the_temp_folder_not_the_repository(
         f"Asked 5, skipped 0, errors 0; report in {expected / 'results.md'}"
     )
     assert (expected / "results.md").is_file()
+    assert len(read_replies(expected)) == 5
     assert core_files() == before
+    assert committed_replies() == committed
 
 
 # --- run with a fake runner ---------------------------------------------------------------
