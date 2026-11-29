@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { claimText } from '@/lib/claims';
 import { RECORDED, SNAPSHOT } from '@/lib/source';
 import Evidence from '@/tabs/Evidence';
+import { EntranceScope } from '@/lib/motion';
+import { holdMotionClock } from '@/test/motionClock';
 import { renderInApp } from '@/test/renderInApp';
 
 vi.mock('@/components/EChart', () => ({
@@ -35,5 +37,23 @@ describe('Evidence tab', () => {
     for (const l of RECORDED.limits) expect(c.textContent).toContain(l.title);
     expect(c.textContent).not.toContain('**');
     expect(c.querySelector('b, strong')).toBeNull();
+  });
+});
+
+describe('Evidence pipeline drawing, once per tab per session', () => {
+  // Parts not yet drawn: a box or arrowhead still faded out, or a connector not yet drawn along its length.
+  const undrawn = (c: HTMLElement) => c.querySelectorAll('svg.ev-flow [style*="opacity: 0"], svg.ev-flow line[stroke-dashoffset="1px"]');
+
+  const flow = (c: HTMLElement) => waitFor(() => expect(c.querySelector('svg.ev-flow')).not.toBeNull());
+
+  it('draws the pipeline step by step on the first visit and complete at once on a return', async () => {
+    holdMotionClock();
+    const first = renderInApp(<EntranceScope name="evidence-visits"><Evidence /></EntranceScope>);
+    await flow(first.container);
+    expect(undrawn(first.container).length).toBeGreaterThan(0);
+    first.unmount();
+    const back = renderInApp(<EntranceScope name="evidence-visits"><Evidence /></EntranceScope>);
+    await flow(back.container);
+    expect(undrawn(back.container)).toHaveLength(0);
   });
 });

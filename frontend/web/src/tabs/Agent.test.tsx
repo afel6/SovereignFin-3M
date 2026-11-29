@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { useApp } from '@/app/context';
 import { type FakeCall, type FakeFetch } from '@/test/fakeFetch';
 import { renderLiveApp } from '@/test/live';
+import { holdMotionClock } from '@/test/motionClock';
+import { reduceMotion } from '@/test/reducedMotion';
+import { frame } from '@/test/sse';
 import { RECORDED } from '@/lib/source';
 import type { AskResponse, RecordedAnswer } from '@/lib/types';
 import { AnswerCard, viewOfRecorded } from '@/tabs/agent/AnswerCard';
@@ -47,11 +50,6 @@ function askCall(fake: FakeFetch, path = '/ask/stream'): FakeCall {
   return call;
 }
 
-const frame = (event: string, data: unknown): string => `event: ${event}
-data: ${JSON.stringify(data)}
-
-`;
-
 describe('Agent tab kept alive', () => {
   it('a reply that arrives while another tab is open fills its card on return', async () => {
     const user = userEvent.setup();
@@ -82,12 +80,7 @@ describe('Agent tab kept alive', () => {
 
 describe('WaitingRail under reduced motion', () => {
   it('draws the rail still and keeps the elapsed seconds', () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q === '(prefers-reduced-motion: reduce)',
-      media: q,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }));
+    reduceMotion();
     render(<WaitingRail startedAt={performance.now()} />);
     expect(screen.getByText(/Waiting for the agent: \d+\.\d s/)).toBeInTheDocument();
     const pulses = document.querySelectorAll('li[data-slot] > span[aria-hidden="true"]');
@@ -108,6 +101,16 @@ async function ask(user: ReturnType<typeof userEvent.setup>, question: string): 
 }
 
 const stepList = () => screen.findByRole('list', { name: 'Steps the agent has taken so far' });
+
+/** A step that started but never ended, on a card that has finished: hollow, no pulse, worded as not finished. */
+function expectNotFinished(step: string): void {
+  const item = document.querySelector<HTMLElement>(`ol.ag-steps li[data-step="${step}"]`)!;
+  expect(item).not.toBeNull();
+  expect(within(item).getByText('not finished')).toBeInTheDocument();
+  expect(within(item).queryByText('running')).toBeNull();
+  expect(item.querySelectorAll('span[aria-hidden="true"]')).toHaveLength(0);
+  expect(item.style.borderTopStyle).toBe('dashed');
+}
 
 describe('Agent tab live stream', () => {
   it('lights each step when its event arrives, with its real ms, and shows no step the server did not send', async () => {
@@ -149,6 +152,7 @@ describe('Agent tab live stream', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(detail);
     expect(alert.querySelector('b')).toBeNull();
+    expectNotFinished('plan');
   });
 
   it('falls back to POST /ask when the stream route is missing, waiting on the whole-reply rail', async () => {
@@ -174,6 +178,7 @@ describe('Agent tab live stream', () => {
     await ask(user, 'Second question?');
     expect(first.aborted).toBe(true);
     expect(await screen.findByText('Stopped: a newer question was asked.')).toBeInTheDocument();
+    expectNotFinished('plan');
     body.send(frame('answer', { ...REPLY, answer: 'Late answer to the first.' }));
     const second = await fake.call(2);
     expect(second.url).toBe('/ask/stream');
@@ -202,8 +207,11 @@ describe('Recorded answer trace', () => {
     not_recorded: [],
   };
   const bars = () => [...document.querySelectorAll<HTMLElement>('ol.ag-steps li > span[aria-hidden="true"]')];
+  /** Well past the trace draw's 600 ms. */
+  const PAST_REVEAL_MS = 3000;
 
   it('shows a recorded trace complete at rest and replays it, under its own label, on request', async () => {
+    const clock = holdMotionClock();
     const user = userEvent.setup();
     render(<AnswerCard view={viewOfRecorded(recorded)} />);
     expect(bars()).toHaveLength(2);
@@ -211,9 +219,11 @@ describe('Recorded answer trace', () => {
     expect(screen.queryByText('Replay of a recorded run')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Replay the trace' }));
     expect(screen.getByText('Replay of a recorded run')).toBeInTheDocument();
-    // The draw starts again from the left edge: every bar is partway (scale under 1), none complete.
-    for (const bar of bars()) expect(bar.style.transform).toMatch(/^scaleX\(0(\.\d+)?\)$/);
+    // With the clock held, the draw stands at its start: every bar from its left edge, none drawn yet.
+    for (const bar of bars()) expect(bar.style.transform).toBe('scaleX(0)');
     expect(within(screen.getByRole('list', { name: 'Steps the agent took' })).getByText('900 ms')).toBeInTheDocument();
+    await clock.advance(PAST_REVEAL_MS);
+    for (const bar of bars()) expect(bar.style.transform).not.toContain('scaleX(0');
   });
 
   it('offers no replay for an answer whose trace was not recorded', () => {
@@ -224,10 +234,7 @@ describe('Recorded answer trace', () => {
   });
 
   it('offers no replay under reduced motion: the trace stays at rest', () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q === '(prefers-reduced-motion: reduce)', media: q,
-      addEventListener: () => undefined, removeEventListener: () => undefined,
-    }));
+    reduceMotion();
     render(<AnswerCard view={viewOfRecorded(recorded)} />);
     expect(bars()).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Replay the trace' })).toBeNull();

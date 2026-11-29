@@ -41,6 +41,19 @@ describe('watchFps', () => {
     expect(c.waiting()).toBe(false);
   });
 
+  it('drops nothing for a window at exactly the floor: only a rate under it drops a step', () => {
+    const c = fakeClock();
+    const { drops } = watch(c);
+    // Exactly FPS_FLOOR frames a second over the window, on 25 ms frames so no rounding decides it.
+    const frameMs = 25;
+    const frames = (FPS_FLOOR * SAMPLE_MS) / 1000;
+    c.play(1000 / frameMs, (frames - 1) * frameMs);
+    c.wait(SAMPLE_MS - frames * frameMs);
+    c.play(1000 / frameMs, frameMs);
+    expect(drops).toEqual([]);
+    expect(c.waiting()).toBe(false);
+  });
+
   it('drops bloom, then particles, then the pixel ratio while each window stays under the floor, then stops', () => {
     const c = fakeClock();
     const { drops } = watch(c);

@@ -16,6 +16,8 @@ export interface ViewProps {
   active: boolean;
   /** Node positions of the 3D layout, written by the 3D view, so the flat view can start from the same shape. */
   positions?: { current: ReadonlyMap<string, { x?: number; y?: number }> };
+  /** Called once the view has drawn (or fallen back to the canvas view): a crossfade to it waits for this. */
+  onReady?: () => void;
 }
 
 /** The node whose neighbourhood stays lit: the hovered node while there is one, else the selected node. */

@@ -2,7 +2,7 @@
 import { motion } from 'motion/react';
 import { Panel } from '@/components/Panel';
 import { fmt } from '@/lib/format';
-import { DUR_MS, EASE, staggerMs, useEntrance } from '@/lib/motion';
+import { DUR_MS, EASE, PANELS_AT_MS, staggerMs, useEntrance } from '@/lib/motion';
 import { reasonLabel } from '@/lib/reasons';
 import type { Panel as PanelData, ReasonRow } from '@/lib/types';
 
@@ -14,8 +14,6 @@ export interface ReasonsProps {
 }
 
 const MS_PER_S = 1000;
-/** The bars grow with the Red flags sequence's later beats, after the headline and the exhibit. */
-const GROW_AT_MS = 600;
 
 export function Reasons({ panel, picked, onPick }: ReasonsProps) {
   const enter = useEntrance();
@@ -35,7 +33,7 @@ export function Reasons({ panel, picked, onPick }: ReasonsProps) {
             <motion.span
               style={{ width: `${(r.invoice_count / max) * 100}%`, transformOrigin: 'left' }}
               initial={enter ? { scaleX: 0 } : false} animate={{ scaleX: 1 }}
-              transition={{ duration: DUR_MS.slow / MS_PER_S, delay: (GROW_AT_MS + staggerMs(i, 'items', false)) / MS_PER_S, ease: EASE.out }}
+              transition={{ duration: DUR_MS.slow / MS_PER_S, delay: (PANELS_AT_MS + staggerMs(i, 'items', false)) / MS_PER_S, ease: EASE.out }}
             />
             <em>{fmt.int(r.invoice_count)}</em>
           </button>

@@ -11,14 +11,14 @@ const SETTLE_MS = DUR_MS.story;
 /** The value after `delayMs` (0 until then), so a number rolls up from zero on the tab's first visit; at once on a
  * return to the tab and under reduced motion. */
 export function useRollIn(value: number, delayMs: number): number {
-  const reduced = !useEntrance();
-  const [shown, setShown] = useState(reduced ? value : 0);
+  const still = !useEntrance();
+  const [shown, setShown] = useState(still ? value : 0);
   useEffect(() => {
-    if (reduced) { setShown(value); return undefined; }
+    if (still) { setShown(value); return undefined; }
     const id = window.setTimeout(() => setShown(value), delayMs);
     return () => window.clearTimeout(id);
-  }, [value, delayMs, reduced]);
-  return reduced ? value : shown;
+  }, [value, delayMs, still]);
+  return still ? value : shown;
 }
 
 export interface RollProps {
@@ -57,13 +57,13 @@ export function Roll({ value, text, digits = 0, prefix, suffix, animated = true,
 
 /** A provenance mark that fades in after the number it belongs to has settled. */
 export function LateMark({ delayMs, children }: { delayMs: number; children: ReactNode }) {
-  const reduced = !useEntrance();
+  const still = !useEntrance();
   return (
     <motion.span
       style={{ display: 'contents' }}
-      initial={reduced ? false : { opacity: 0 }}
+      initial={still ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: durS('fast', reduced), delay: (delayMs + SETTLE_MS) / MS_PER_S, ease: EASE.out }}
+      transition={{ duration: durS('fast', still), delay: (delayMs + SETTLE_MS) / MS_PER_S, ease: EASE.out }}
     >
       {children}
     </motion.span>

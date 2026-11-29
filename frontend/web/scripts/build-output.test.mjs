@@ -93,11 +93,15 @@ describe('dist/index.html', () => {
 });
 
 describe('Tailwind source scan', () => {
+  const css = new NodeURL('../src/styles/index.css', import.meta.url);
+  const left = [...readFileSync(css, 'utf8').matchAll(/@source\s+not\s+"([^"]+)"\s*;/g)].map((m) => new NodeURL(`${m[1]}/`, css).href);
+
   it('leaves dist out, so a rebuild on top of the page equals a build into an empty dist', () => {
-    const css = new NodeURL('../src/styles/index.css', import.meta.url);
-    const rule = /@source\s+not\s+"([^"]+)"\s*;/.exec(readFileSync(css, 'utf8'));
-    expect(rule).not.toBeNull();
-    expect(new NodeURL(`${rule[1]}/`, css).href).toBe(new NodeURL('../dist/', import.meta.url).href);
+    expect(left).toContain(new NodeURL('../dist/', import.meta.url).href);
+  });
+
+  it('leaves the coverage report out, so a build after a coverage run equals a clean build', () => {
+    expect(left).toContain(new NodeURL('../coverage/', import.meta.url).href);
   });
 });
 

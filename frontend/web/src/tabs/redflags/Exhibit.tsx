@@ -56,9 +56,9 @@ function sortRows(rows: ExhibitRow[]): ExhibitRow[] {
 interface BarBox { r: ExhibitRow; i: number; x: number; w: number }
 type YOf = (v: number) => number;
 
-function Bar({ b, y, reduced }: { b: BarBox; y: YOf; reduced: boolean }) {
+function Bar({ b, y, still }: { b: BarBox; y: YOf; still: boolean }) {
   const { r, i, x, w } = b;
-  const delay = BARS_AT_S + staggerMs(i, 'items', reduced) / MS_PER_S;
+  const delay = BARS_AT_S + staggerMs(i, 'items', still) / MS_PER_S;
   const top = y(r.amount);
   const mid = x + w / 2;
   return (
@@ -67,13 +67,13 @@ function Bar({ b, y, reduced }: { b: BarBox; y: YOf; reduced: boolean }) {
         x={x} y={top} width={w} height={BASE - top} rx={1}
         className={r.flagged ? 'b-risk' : 'b-off'}
         style={{ transformBox: 'fill-box', transformOrigin: 'bottom' }}
-        initial={reduced ? false : { scaleY: 0 }} animate={{ scaleY: 1 }}
-        transition={{ duration: durS('slow', reduced), delay, ease: EASE.out }}
+        initial={still ? false : { scaleY: 0 }} animate={{ scaleY: 1 }}
+        transition={{ duration: durS('slow', still), delay, ease: EASE.out }}
       />
       <motion.text
         x={mid} y={r.flagged ? top + FLAGGED_LABEL_DROP : top - UNFLAGGED_LABEL_RISE} textAnchor="middle" className={r.flagged ? 'in' : undefined}
-        initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }}
-        transition={{ duration: durS('fast', reduced), delay: delay + DUR_MS.slow / MS_PER_S / 2 }}
+        initial={still ? false : { opacity: 0 }} animate={{ opacity: 1 }}
+        transition={{ duration: durS('fast', still), delay: delay + DUR_MS.slow / MS_PER_S / 2 }}
       >
         {r.flagged ? fmt.int(Math.round(r.amount)) : 'not flagged'}
       </motion.text>
@@ -83,21 +83,31 @@ function Bar({ b, y, reduced }: { b: BarBox; y: YOf; reduced: boolean }) {
   );
 }
 
-function LimitLine({ at, threshold, reduced }: { at: number; threshold: number; reduced: boolean }) {
+function LimitLine({ at, threshold, still }: { at: number; threshold: number; still: boolean }) {
   return (
     <>
       <motion.line
         x1={0} x2={W} y1={at} y2={at} className="limit"
         style={{ transformBox: 'fill-box', transformOrigin: 'left' }}
-        initial={reduced ? false : { scaleX: 0 }} animate={{ scaleX: 1 }}
-        transition={{ duration: dur('story', reduced) / 2 / MS_PER_S, delay: LIMIT_AT_S, ease: EASE.out }}
+        initial={still ? false : { scaleX: 0 }} animate={{ scaleX: 1 }}
+        transition={{ duration: dur('story', still) / 2 / MS_PER_S, delay: LIMIT_AT_S, ease: EASE.out }}
       />
       <text x={W} y={at - LIMIT_LABEL_RISE} textAnchor="end" className="lbl">{`$${fmt.int(threshold)} approval limit`}</text>
     </>
   );
 }
 
-function Ring({ bars, y, reduced }: { bars: BarBox[]; y: YOf; reduced: boolean }) {
+/** The flagged bars in runs of neighbours: a ring goes round each run, so no unflagged bar sits inside one. */
+function flaggedRuns(bars: readonly BarBox[]): BarBox[][] {
+  return bars.reduce<BarBox[][]>((runs, b, i) => {
+    if (!b.r.flagged) return runs;
+    const last = runs[runs.length - 1];
+    const joins = last !== undefined && i > 0 && bars[i - 1].r.flagged;
+    return joins ? [...runs.slice(0, -1), [...last, b]] : [...runs, [b]];
+  }, []);
+}
+
+function Ring({ bars, y, still }: { bars: BarBox[]; y: YOf; still: boolean }) {
   const left = Math.min(...bars.map((b) => b.x)) - RING_PAD / 2;
   const right = Math.max(...bars.map((b) => b.x + b.w)) + RING_PAD / 2;
   const top = Math.min(...bars.map((b) => y(b.r.amount))) - RING_PAD;
@@ -105,15 +115,15 @@ function Ring({ bars, y, reduced }: { bars: BarBox[]; y: YOf; reduced: boolean }
     <motion.path
       d={`M${left} ${top} H${right} V${BASE + RING_BELOW_BASE} H${left} Z`}
       fill="none" strokeLinejoin="round" style={{ stroke: 'var(--risk)', strokeWidth: RING_WIDTH }}
-      initial={reduced ? false : { pathLength: 0 }} animate={{ pathLength: 1 }}
-      transition={{ duration: reduced ? 0 : RING_MS / MS_PER_S, delay: RING_AT_S, ease: EASE.out }}
+      initial={still ? false : { pathLength: 0 }} animate={{ pathLength: 1 }}
+      transition={{ duration: still ? 0 : RING_MS / MS_PER_S, delay: RING_AT_S, ease: EASE.out }}
     />
   );
 }
 
 function Chart({ rows, threshold }: { rows: ExhibitRow[]; threshold: number | null }) {
   // Still (final state at once) under reduced motion and on a return to the tab.
-  const reduced = !useEntrance();
+  const still = !useEntrance();
   const max = Math.max(1, threshold === null ? 0 : threshold * LIMIT_HEADROOM, ...rows.map((r) => r.amount));
   const y: YOf = (v) => BASE - (v / max) * (BASE - TOP);
   const bw = W / Math.max(rows.length, 1);
@@ -123,9 +133,9 @@ function Chart({ rows, threshold }: { rows: ExhibitRow[]; threshold: number | nu
   const label = `${rows.length} invoices from one vendor; ${flagged.length} are flagged${limit}.`;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" width="100%" aria-label={label}>
-      {bars.map((b) => <Bar key={b.r.txn_id} b={b} y={y} reduced={reduced} />)}
-      {threshold !== null && <LimitLine at={y(threshold)} threshold={threshold} reduced={reduced} />}
-      {flagged.length > 0 && <Ring bars={flagged} y={y} reduced={reduced} />}
+      {bars.map((b) => <Bar key={b.r.txn_id} b={b} y={y} still={still} />)}
+      {threshold !== null && <LimitLine at={y(threshold)} threshold={threshold} still={still} />}
+      {flaggedRuns(bars).map((run) => <Ring key={run[0].r.txn_id} bars={run} y={y} still={still} />)}
     </svg>
   );
 }

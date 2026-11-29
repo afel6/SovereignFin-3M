@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { installFakeFetch, type FakeFetch } from '@/test/fakeFetch';
-import { App } from '@/app/App';
-import { OK, renderLiveApp } from '@/test/live';
+import type { FakeFetch } from '@/test/fakeFetch';
+import { OK, renderLiveApp, renderRecordedApp } from '@/test/live';
 import type { HealthReply } from '@/lib/types';
 
 const graphBroken = vi.hoisted(() => ({ on: false }));
@@ -43,9 +42,7 @@ async function renderLive(health: HealthReply): Promise<FakeFetch> {
 }
 
 async function renderRecorded(): Promise<void> {
-  const fake = installFakeFetch();
-  render(<App />);
-  (await fake.call(0)).fail();
+  await renderRecordedApp();
 }
 
 describe('App modes', () => {

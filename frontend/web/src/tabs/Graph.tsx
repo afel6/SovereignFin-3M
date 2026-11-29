@@ -33,37 +33,54 @@ function useWidth(): number {
 type Switchable = '3d' | 'flat';
 const LAYER = { position: 'absolute', inset: 0 } as const;
 
+type LayerState = {
+  mounted: readonly Switchable[]; leaving: Switchable | null; drawn: ReadonlySet<Switchable>;
+  faded: () => void; ready: (v: Switchable) => void;
+};
+
 /** The views shown so far stay mounted: a switch crossfades them and keeps the selection. The view fading out stays
- * drawn until its fade ends; a hidden 3D view then pauses, and resumes before it fades back in. */
-function useLayers(view: Switchable, reduced: boolean): { mounted: readonly Switchable[]; leaving: Switchable | null; faded: () => void } {
+ * drawn in full until the incoming one has drawn its first frame, then the two crossfade; a hidden 3D view then
+ * pauses, and resumes before it fades back in. */
+function useLayers(view: Switchable, reduced: boolean): LayerState {
   const [last, setLast] = useState(view);
   const [mounted, setMounted] = useState<readonly Switchable[]>([view]);
   const [leaving, setLeaving] = useState<Switchable | null>(null);
+  const [drawn, setDrawn] = useState<ReadonlySet<Switchable>>(() => new Set());
   if (view !== last) {
     setLast(view);
     // Under reduced motion the switch is instant: nothing fades, so the hidden view pauses at once.
     setLeaving(reduced ? null : last);
     if (!mounted.includes(view)) setMounted([...mounted, view]);
   }
-  return { mounted, leaving, faded: () => setLeaving(null) };
+  const ready = (v: Switchable): void => setDrawn((d) => (d.has(v) ? d : new Set([...d, v])));
+  return { mounted, leaving, drawn, faded: () => setLeaving(null), ready };
+}
+
+/** A layer's opacity: the shown view once it has drawn (the first view at once), the leaving view until then. */
+function layerOpacity(v: Switchable, view: Switchable, first: Switchable, s: LayerState, reduced: boolean): number {
+  const incomingDrawn = reduced || view === first || s.drawn.has(view);
+  if (v === view) return incomingDrawn ? 1 : 0;
+  return s.leaving === v && !incomingDrawn ? 1 : 0;
 }
 
 function Layers({ view, props }: { view: Switchable; props: ViewProps }) {
   const reduced = useReducedMotion();
-  const { mounted, leaving, faded } = useLayers(view, reduced);
+  const layers = useLayers(view, reduced);
+  const { mounted, leaving, faded, ready } = layers;
   const [first] = useState(view);
   return (
     <div style={{ position: 'relative', height: props.height }}>
       {mounted.map((v) => {
         const shown = v === view;
-        const layerProps = { ...props, active: props.active && (shown || leaving === v) };
+        const layerProps = { ...props, active: props.active && (shown || leaving === v), onReady: () => ready(v) };
+        const opacity = layerOpacity(v, view, first, layers, reduced);
         return (
           <motion.div
             key={v} data-view={v} style={{ ...LAYER, pointerEvents: shown ? 'auto' : 'none' }}
             inert={!shown} aria-hidden={shown ? undefined : true}
-            initial={v === first ? false : { opacity: 0 }} animate={{ opacity: shown ? 1 : 0 }}
+            initial={v === first ? false : { opacity: 0 }} animate={{ opacity }}
             transition={{ duration: durS('base', reduced) }}
-            onAnimationComplete={() => { if (!shown && leaving === v) faded(); }}
+            onAnimationComplete={() => { if (!shown && leaving === v && opacity === 0) faded(); }}
           >
             <Suspense fallback={<p className="note">Loading the graph.</p>}>
               {v === 'flat' ? <GraphFlat {...layerProps} /> : <Graph3D {...layerProps} />}

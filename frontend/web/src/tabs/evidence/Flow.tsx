@@ -23,17 +23,17 @@ const toolY = (i: number): number => 20 + i * 60;
 
 function useReveal(step: number) {
   // Drawn on the tab's first visit only; still under reduced motion.
-  const reduced = !useEntrance();
-  const transition = { duration: durS('fast', reduced), delay: reduced ? 0 : step * STEP_S, ease: EASE.out };
-  return { reduced, transition };
+  const still = !useEntrance();
+  const transition = { duration: durS('fast', still), delay: still ? 0 : step * STEP_S, ease: EASE.out };
+  return { still, transition };
 }
 
 interface BoxProps { step: number; x: number; y: number; w: number; h: number; lines: string[]; accent?: boolean }
 
 function Box({ step, x, y, w, h, lines, accent }: BoxProps) {
-  const { reduced, transition } = useReveal(step);
+  const { still, transition } = useReveal(step);
   return (
-    <motion.g initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1, transition }}>
+    <motion.g initial={still ? false : { opacity: 0 }} animate={{ opacity: 1, transition }}>
       <rect x={x} y={y} width={w} height={h} rx={4} className={accent ? 'ev-box k' : 'ev-box'} />
       {lines.map((t, i) => (
         <text key={t} x={x + w / 2} y={y + h / 2 + 4 + (i - (lines.length - 1) / 2) * 15} textAnchor="middle" className={i === 0 ? 'lbl' : undefined}>
@@ -48,7 +48,7 @@ interface LinkProps { step: number; x1: number; y1: number; x2: number; y2: numb
 
 /** A connector drawn from its start to its end, with an arrowhead that appears when it arrives. */
 function Link({ step, x1, y1, x2, y2 }: LinkProps) {
-  const { reduced, transition } = useReveal(step);
+  const { still, transition } = useReveal(step);
   const a = Math.atan2(y2 - y1, x2 - x1);
   const bx = x2 - HEAD_LEN * Math.cos(a);
   const by = y2 - HEAD_LEN * Math.sin(a);
@@ -59,11 +59,11 @@ function Link({ step, x1, y1, x2, y2 }: LinkProps) {
     <g>
       <motion.line
         x1={x1} y1={y1} x2={x2} y2={y2} className="ev-ar"
-        initial={reduced ? false : { pathLength: 0 }} animate={{ pathLength: 1, transition }}
+        initial={still ? false : { pathLength: 0 }} animate={{ pathLength: 1, transition }}
       />
       <motion.polygon
         points={head} style={{ fill: 'var(--ink-3)' }}
-        initial={reduced ? false : { opacity: 0 }}
+        initial={still ? false : { opacity: 0 }}
         animate={{ opacity: 1, transition: { ...transition, delay: transition.delay + transition.duration } }}
       />
     </g>

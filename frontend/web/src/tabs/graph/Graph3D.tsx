@@ -84,6 +84,17 @@ type Stage = { g: ForceGraph3DInstance; bloom: UnrealBloomPass; fps: FpsWatch; d
 type ModelArgs = Pick<ViewProps, 'model' | 'selected' | 'showAll' | 'sectors'> & { reduced: boolean; particlesOff: boolean };
 type PaintArgs = { model: GraphModel; sectors: readonly string[]; selected: string | null; hovered: string | null };
 
+/** A node's colour in 3D: its own, or `dim` while a node is lit (`near` holds it and its neighbours) and this one is
+ * not among them. */
+export function node3dColor(id: string, own: string, dim: string, near: ReadonlySet<string> | null): string {
+  return near !== null && !near.has(id) ? dim : own;
+}
+
+/** A fact's colour in 3D: its own while nothing is lit or while it touches the lit node, else `dim`. */
+export function link3dColor(ends: readonly [string, string], own: string, dim: string, lit: string | null): string {
+  return lit === null || ends.includes(lit) ? own : dim;
+}
+
 /** Colours nodes and links; with a node selected or hovered, everything outside it and its neighbours dims at once.
  * Only the colour accessors change, so the layout is not reheated. */
 function paint(g: ForceGraph3DInstance, el: HTMLElement, p: PaintArgs): void {
@@ -91,11 +102,10 @@ function paint(g: ForceGraph3DInstance, el: HTMLElement, p: PaintArgs): void {
   const lit = litNode(p.hovered, p.selected);
   const near = lit === null ? null : neighbourIds(p.model, lit);
   const dim = colors.token('rule');
-  g.nodeColor((n) => (near !== null && !near.has((n as GNode).id) ? dim : colors.node(n as GNode, p.sectors)))
+  g.nodeColor((n) => node3dColor((n as GNode).id, colors.node(n as GNode, p.sectors), dim, near))
     .linkColor((l) => {
       const link = l as GLink;
-      const touches = lit !== null && (endId(link.source) === lit || endId(link.target) === lit);
-      return near !== null && !touches ? dim : colors.relation(link.relation);
+      return link3dColor([endId(link.source), endId(link.target)], colors.relation(link.relation), dim, lit);
     });
 }
 
@@ -144,11 +154,15 @@ function createStage(el: HTMLDivElement, live: MutableRefObject<Live>, hidden: M
   resize?.observe(el);
   const onVisible = (): void => { hidden.current = document.hidden; applyPause(g, fps, live.current.active && !hidden.current); };
   document.addEventListener('visibilitychange', onVisible);
+  // The graph reports no hover end when the pointer leaves the canvas itself, so the stage ends it.
+  const onLeave = (): void => live.current.onHover(null);
+  el.addEventListener('pointerleave', onLeave);
   hidden.current = document.hidden;
   applyPause(g, fps, live.current.active && !hidden.current);
   const destroy = (): void => {
     fps.stop();
     document.removeEventListener('visibilitychange', onVisible);
+    el.removeEventListener('pointerleave', onLeave);
     resize?.disconnect();
     stopOrbit();
     g._destructor();
@@ -194,7 +208,7 @@ function dropOne(stage: Stage | null, taken: ReadonlySet<Drop>, d: Drop): Readon
   return new Set([...taken, d]);
 }
 
-export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active, positions }: ViewProps) {
+export default function Graph3D({ model, selected, showAll, sectors, height, onSelect, active, positions, onReady }: ViewProps) {
   const stage = useRef<HTMLDivElement>(null);
   const graph = useRef<ForceGraph3DInstance | null>(null);
   const made = useRef<Stage | null>(null);
@@ -211,6 +225,8 @@ export default function Graph3D({ model, selected, showAll, sectors, height, onS
     painted.current = { ...painted.current, hovered: id };
     if (graph.current && stage.current) paint(graph.current, stage.current, painted.current);
   };
+  const ready = useRef(onReady);
+  ready.current = onReady;
   const live = useRef<Live>({ onSelect, onHover, onDrop, reduced, active, height });
   live.current = { onSelect, onHover, onDrop, reduced, active, height };
 
@@ -220,6 +236,7 @@ export default function Graph3D({ model, selected, showAll, sectors, height, onS
     const stageNow = createStage(el, live, hidden);
     made.current = stageNow;
     graph.current = stageNow.g;
+    ready.current?.();
     const known = nodes.current;
     return () => {
       stageNow.destroy();

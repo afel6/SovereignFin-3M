@@ -189,6 +189,8 @@ export function GraphFlat(props: ViewProps) {
       } catch {
         setFailed(true);
       }
+      // Drawn either way: the canvas view stands in when Sigma cannot draw.
+      latest.current.onReady?.();
     };
     // Sigma refuses a container with no size, so it starts on the first size that has one.
     const watcher = new ResizeObserver((entries) => {

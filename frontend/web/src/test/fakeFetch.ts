@@ -56,6 +56,18 @@ const abortError = (): DOMException => new DOMException('The operation was abort
 const lowerKeys = (headers: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
 
+/** The parts of a Response the page reads: status, headers by any case, and a body read whole as text or JSON. */
+function responseLike(status: number, headers: Record<string, string>, text: Promise<string>) {
+  const lower = lowerKeys(headers);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name: string) => lower[name.toLowerCase()] ?? null },
+    text: () => text,
+    json: () => text.then((t) => JSON.parse(t) as unknown),
+  };
+}
+
 function streamBody(onAbort: (stop: () => void) => void): { body: ReadableStream<Uint8Array>; controls: FakeStream } {
   let ctrl!: ReadableStreamDefaultController<Uint8Array>;
   let cancelled = false;
@@ -101,27 +113,12 @@ function makeCall(url: string, init: RequestInit | undefined) {
     init,
     get aborted() { return aborted; },
     respondStream(status, headers = {}) {
-      const lower = lowerKeys(headers);
       const { body, controls } = streamBody((stop) => onAbort.push(stop));
-      head.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        headers: { get: (name: string) => lower[name.toLowerCase()] ?? null },
-        body,
-        text: () => text.promise,
-        json: () => text.promise.then((t) => JSON.parse(t) as unknown),
-      });
+      head.resolve({ ...responseLike(status, headers, text.promise), body });
       return controls;
     },
     respond(status, headers = {}) {
-      const lower = lowerKeys(headers);
-      head.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        headers: { get: (name: string) => lower[name.toLowerCase()] ?? null },
-        text: () => text.promise,
-        json: () => text.promise.then((t) => JSON.parse(t) as unknown),
-      });
+      head.resolve(responseLike(status, headers, text.promise));
       return reply;
     },
     fail(error = new TypeError('Failed to fetch')) { head.reject(error); },

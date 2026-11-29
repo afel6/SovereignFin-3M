@@ -1,20 +1,13 @@
 import { render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EntranceScope, forgetEntrances, useEntrance } from '@/lib/motion';
+import { describe, expect, it } from 'vitest';
+import { EntranceScope, useEntrance } from '@/lib/motion';
+import { reduceMotion } from '@/test/reducedMotion';
 
 function Probe() {
   return <p>{useEntrance() ? 'plays' : 'still'}</p>;
 }
 
-function reduceMotion(): void {
-  vi.stubGlobal('matchMedia', (q: string) => ({
-    matches: q === '(prefers-reduced-motion: reduce)', media: q,
-    addEventListener: () => undefined, removeEventListener: () => undefined,
-  }));
-}
-
-afterEach(() => forgetEntrances());
-
+// The page session lasts as long as this test file: each test mounts tabs no other test has mounted.
 describe('useEntrance', () => {
   it('plays on the first mount of a tab in this session and never on a return to it', () => {
     const first = render(<EntranceScope name="flags"><Probe /></EntranceScope>);
@@ -25,8 +18,8 @@ describe('useEntrance', () => {
   });
 
   it('keeps a separate first visit for each tab', () => {
-    render(<EntranceScope name="flags"><Probe /></EntranceScope>).unmount();
-    render(<EntranceScope name="data"><Probe /></EntranceScope>);
+    render(<EntranceScope name="data"><Probe /></EntranceScope>).unmount();
+    render(<EntranceScope name="evidence"><Probe /></EntranceScope>);
     expect(screen.getByText('plays')).toBeInTheDocument();
   });
 
@@ -38,7 +31,7 @@ describe('useEntrance', () => {
 
   it('never plays under reduced motion', () => {
     reduceMotion();
-    render(<EntranceScope name="flags"><Probe /></EntranceScope>);
+    render(<EntranceScope name="graph"><Probe /></EntranceScope>);
     expect(screen.getByText('still')).toBeInTheDocument();
   });
 

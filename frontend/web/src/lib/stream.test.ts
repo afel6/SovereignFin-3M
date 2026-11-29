@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installFakeFetch, type FakeCall, type FakeFetch, type FakeStream } from '@/test/fakeFetch';
+import { frame } from '@/test/sse';
 import { ASK_TIMEOUT_MS, MSG } from '@/lib/source';
 import { askLive, SseParser, STREAM_PATH, type StreamStep } from '@/lib/stream';
 import type { AskResponse } from '@/lib/types';
@@ -14,7 +15,6 @@ const REPLY: AskResponse = {
 
 /** Only catches a hang: the wait ends as soon as the step arrives. */
 const WAIT_LIMIT_MS = 30_000;
-const frame = (event: string, data: unknown): string => `event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
 const running = (step: string): string => frame('step', { step, status: 'running' });
 const ended = (step: string, ms: number, status = 'ok'): string => frame('step', { step, status, ms });
 

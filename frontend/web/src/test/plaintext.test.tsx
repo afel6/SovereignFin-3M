@@ -6,6 +6,7 @@ import { RECORDED } from '@/lib/source';
 import type { AskResponse, KgShape } from '@/lib/types';
 import { installFakeFetch } from './fakeFetch';
 import { renderInApp } from './renderInApp';
+import { frame } from './sse';
 
 vi.mock('@/components/EChart', () => ({
   EChart: (p: { ariaLabel: string }) => <div role="img" aria-label={p.ariaLabel} />,
@@ -55,17 +56,11 @@ describe('plain text only', () => {
     expect(call.url).toBe('/ask/stream');
     const body = call.respondStream(200);
     const step = '<b>plan</b>';
-    body.send(`event: step
-data: ${JSON.stringify({ step, status: '<i>running</i>' })}
-
-`);
+    body.send(frame('step', { step, status: '<i>running</i>' }));
     await waitFor(() => expect(container.textContent).toContain(step));
     expect(container.textContent).toContain('<i>running</i>');
     expect(container.querySelector(FORBIDDEN)).toBeNull();
-    body.send(`event: answer
-data: ${JSON.stringify(reply)}
-
-`);
+    body.send(frame('answer', reply));
     await waitFor(() => expect(container.querySelector('p.ag-ans')).not.toBeNull());
     expect(container.querySelector('p.ag-ans')?.textContent).toBe(ANSWER);
     const literal = [reply.citations[0].id, reply.citations[0].text, '<b>W</b>', '<b>T</b>', '<img src=x onerror=alert(1)>'];

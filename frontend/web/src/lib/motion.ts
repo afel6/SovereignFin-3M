@@ -12,6 +12,9 @@ export const EASE = {
   in: [0.4, 0, 1, 1],
   move: [0.65, 0, 0.35, 1],
 } as const;
+/** The Red flags first-load sequence's later beat (t600): the heatmap columns and the reason bars come in together,
+ * after the headline and Exhibit A have begun. */
+export const PANELS_AT_MS = 600;
 export const RISE_PX = 8;
 export const SHIFT_PX = 12;
 
@@ -71,9 +74,4 @@ export function useEntrance(): boolean {
   const first = useContext(EntranceContext);
   const reduced = useReducedMotion();
   return first && !reduced;
-}
-
-/** Forgets which tabs have shown their entrance, as a new page session would. */
-export function forgetEntrances(): void {
-  played.clear();
 }

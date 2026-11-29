@@ -105,17 +105,19 @@ function Elapsed({ startedAt }: { startedAt: number }) {
   return <p className="note num">Waiting for the agent: {useElapsed(startedAt)} s</p>;
 }
 
-/** The words under a streamed step: "running" while it runs, then its status and real ms, as the trace shows them. */
-export function streamLabel(s: StreamStep): string {
-  if (s.status === 'running') return 'running';
+/** The words under a streamed step: "running" while it runs, then its status and real ms, as the trace shows them.
+ * A step still running when the run ended (an error, or a newer question) is "not finished". */
+export function streamLabel(s: StreamStep, ended = false): string {
+  if (s.status === 'running') return ended ? 'not finished' : 'running';
   const ms = s.ms === undefined ? '' : `${s.ms} ms`;
   if (s.status === 'ok') return ms;
   return ms === '' ? s.status : `${s.status}, ${ms}`;
 }
 
-function StreamItem({ s, reduced }: { s: StreamStep; reduced: boolean }) {
-  const runningNow = s.status === 'running';
-  const hollow = runningNow || s.status === 'skipped';
+function StreamItem({ s, reduced, ended }: { s: StreamStep; reduced: boolean; ended: boolean }) {
+  // Once the run has ended, a step left running pulses no more: it shows no progress it does not have.
+  const runningNow = s.status === 'running' && !ended;
+  const hollow = s.status === 'running' || s.status === 'skipped';
   return (
     <li
       data-step={s.step}
@@ -142,18 +144,20 @@ function StreamItem({ s, reduced }: { s: StreamStep; reduced: boolean }) {
       )}
       <span>{s.step}</span>
       <br />
-      <span className="num">{streamLabel(s)}</span>
+      <span className="num">{streamLabel(s, ended)}</span>
     </li>
   );
 }
 
-/** Live stream: only the steps the server has sent, in the order they first arrived, each lit as its event lands. */
+/** Live stream: only the steps the server has sent, in the order they first arrived, each lit as its event lands.
+ * `startedAt` null means the run has ended (an error or a stop), so nothing on the rail still runs. */
 export function StreamRail({ steps, startedAt }: { steps: StreamStep[]; startedAt: number | null }) {
   const reduced = useReducedMotion();
+  const ended = startedAt === null;
   return (
     <div>
       <ol className="ag-steps" aria-label="Steps the agent has taken so far">
-        {steps.map((s) => <StreamItem key={s.step} s={s} reduced={reduced} />)}
+        {steps.map((s) => <StreamItem key={s.step} s={s} reduced={reduced} ended={ended} />)}
       </ol>
       {startedAt !== null && <Elapsed startedAt={startedAt} />}
     </div>

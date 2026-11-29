@@ -31,6 +31,20 @@ describe('probeHealth', () => {
     expect(result).toEqual({ mode: 'live', health: h });
   });
 
+  it('asks nothing from a page opened from disk: there is no server to ask, so it is recorded at once', async () => {
+    // vitest's jsdom environment exposes its JSDOM instance, whose URL can be changed for one test.
+    const dom = (globalThis as unknown as { jsdom: { reconfigure: (o: { url: string }) => void } }).jsdom;
+    const before = window.location.href;
+    const fake = installFakeFetch();
+    dom.reconfigure({ url: 'file:///C:/app/dist/index.html' });
+    try {
+      expect(await probeHealth()).toEqual(RECORDED_PROBE);
+      expect(fake.calls).toHaveLength(0);
+    } finally {
+      dom.reconfigure({ url: before });
+    }
+  });
+
   it('asks exactly /health', async () => {
     const { fake } = await probeWith(200, OK);
     expect(fake.calls[0].url).toBe('/health');

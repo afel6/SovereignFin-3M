@@ -42,11 +42,19 @@ export function sortRows(rows: FlagRow[], sort: Sort): FlagRow[] {
   });
 }
 
-/** The count sentence around the rolling number: `${before}${n}${after}`. */
-export function countParts(l: Listing, filter: KindFilter, listed: number, allTotal: number): { before: string; after: string } {
+/** All flagged invoices of the filtered kind, from the reasons panel; null for all reasons or a kind it lacks. */
+export function kindTotal(red: RedflagsShape, filter: KindFilter): number | null {
+  if (filter === null) return null;
+  return red.reasons.rows.find((r) => r.reason_kind === filter.kind)?.invoice_count ?? null;
+}
+
+/** The count sentence around the rolling number: `${before}${n}${after}`. A kind no panel lists is counted among the
+ * listed flags and, when the reasons panel has it, against all flagged invoices of that kind. */
+export function countParts(l: Listing, filter: KindFilter, listed: number, allTotal: number, ofKind: number | null = null): { before: string; after: string } {
   if (filter === null) return { before: 'Showing ', after: ` of ${fmt.int(allTotal)} flagged invoices, highest score first` };
   if (l.total !== null) return { before: 'Showing ', after: ` of ${fmt.int(l.total)} flagged invoices of this kind` };
-  return { before: '', after: ` of the ${listed} listed flags` };
+  const inAll = ofKind === null ? '' : `, out of ${fmt.int(ofKind)} flagged invoices of this kind in all`;
+  return { before: '', after: ` of the ${listed} listed flags are of this kind${inAll}` };
 }
 
 /** The sentence when every listed score is the same, else null. */

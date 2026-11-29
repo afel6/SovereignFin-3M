@@ -2,26 +2,33 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const made = vi.hoisted(() => ({ graphs: [] as { getEdgeAttributes: (a: string, b: string) => Record<string, unknown> }[], opts: [] as Record<string, unknown>[], resize: 0, kill: 0, throwOnCreate: false,
+  cameraStates: [] as { x: number; y: number }[], settles: 0,
   handlers: new Map<string, (e: { node: string }) => void>(),
   // The dim colour is the --rule token read from the page; jsdom has no stylesheet, so it reads as empty.
   dim: '' }));
 vi.mock('sigma', () => ({
   default: class {
+    g: { hasNode: (id: string) => boolean; getNodeAttribute: (id: string, name: string) => number };
     constructor(g: (typeof made.graphs)[number], _el: unknown, opts: Record<string, unknown>) {
       if (made.throwOnCreate) throw new Error('Sigma: Container has no width.');
       made.opts.push(opts);
       made.graphs.push(g);
+      this.g = g as unknown as typeof this.g;
     }
     on(name: string, fn: (e: { node: string }) => void) { made.handlers.set(name, fn); return this; }
-    getNodeDisplayData() { return undefined; }
-    getCamera() { return { animate: () => Promise.resolve(), setState: () => undefined }; }
+    getNodeDisplayData(id: string) {
+      return this.g.hasNode(id) ? { x: this.g.getNodeAttribute(id, 'x'), y: this.g.getNodeAttribute(id, 'y') } : undefined;
+    }
+    getCamera() {
+      return { animate: () => Promise.resolve(), setState: (st: { x: number; y: number }) => { made.cameraStates.push(st); } };
+    }
     resize() { made.resize++; }
     refresh() { return undefined; }
     kill() { made.kill++; }
   },
 }));
 vi.mock('graphology-layout-forceatlas2/worker', () => ({
-  default: class { start() { return undefined; } stop() { return undefined; } kill() { return undefined; } },
+  default: class { start() { made.settles++; } stop() { return undefined; } kill() { return undefined; } },
 }));
 
 import { buildGraph, defaultFocus, neighbourIds, RELATIONS } from '@/lib/graph';
@@ -46,6 +53,7 @@ const props = { model, selected: null, showAll: false, sectors: [], height: 400,
 
 beforeEach(() => {
   made.opts = []; made.graphs = []; made.resize = 0; made.kill = 0; made.throwOnCreate = false; made.handlers.clear();
+  made.cameraStates = []; made.settles = 0;
   watchers.report = null; watchers.disconnects = 0;
   vi.stubGlobal('ResizeObserver', FakeObserver);
 });
@@ -165,6 +173,27 @@ describe('GraphFlat seeded from the 3D layout', () => {
       expect(g.getNodeAttribute(n.id, 'x')).toBe(positions.get(n.id)!.x);
       expect(g.getNodeAttribute(n.id, 'y')).toBe(positions.get(n.id)!.y);
     }
+  });
+
+  it('starts the camera on the selected node, at its 3D x/y', () => {
+    const positions = new Map(rich.nodes.map((n, i) => [n.id, { x: i * 0.01, y: -i * 0.02 }]));
+    const picked = rich.nodes[1].id;
+    render(<GraphFlat {...props} model={rich} selected={picked} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    expect(made.cameraStates).toEqual([{ x: positions.get(picked)!.x, y: positions.get(picked)!.y }]);
+  });
+
+  it('runs no ForceAtlas2 settle on the 3D positions, and one when it lays the graph out itself', () => {
+    const positions = new Map(rich.nodes.map((n, i) => [n.id, { x: i * 0.01, y: -i * 0.02 }]));
+    const seeded = render(<GraphFlat {...props} model={rich} positions={{ current: positions }} />);
+    act(() => watchers.report?.(300, 400));
+    expect(made.graphs).toHaveLength(1);
+    expect(made.settles).toBe(0);
+    seeded.unmount();
+    render(<GraphFlat {...props} model={rich} />);
+    act(() => watchers.report?.(300, 400));
+    expect(made.graphs).toHaveLength(2);
+    expect(made.settles).toBe(1);
   });
 
   it('uses its own layout when the 3D layout lacks a node', () => {

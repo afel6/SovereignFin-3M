@@ -1,17 +1,38 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Each stand-in view reports that it has drawn as soon as it mounts, unless a test holds the flat view back.
+const views = vi.hoisted(() => ({ holdFlat: false, flatReady: null as (() => void) | null }));
 vi.mock('@/lib/webgl', () => ({ hasWebGL: () => true }));
-vi.mock('@/tabs/graph/Graph3D', () => ({
-  default: (p: { active: boolean }) => <div data-testid="3d-view" data-active={String(p.active)} />,
-}));
-vi.mock('@/tabs/graph/GraphFlat', () => ({ GraphFlat: () => <div data-testid="flat-view" /> }));
+vi.mock('@/tabs/graph/Graph3D', async () => {
+  const { useEffect } = await import('react');
+  return {
+    default: (p: { active: boolean; onReady?: () => void }) => {
+      useEffect(() => { p.onReady?.(); }, []);
+      return <div data-testid="3d-view" data-active={String(p.active)} />;
+    },
+  };
+});
+vi.mock('@/tabs/graph/GraphFlat', async () => {
+  const { useEffect } = await import('react');
+  return {
+    GraphFlat: (p: { onReady?: () => void }) => {
+      useEffect(() => {
+        if (views.holdFlat) views.flatReady = () => p.onReady?.();
+        else p.onReady?.();
+      }, []);
+      return <div data-testid="flat-view" />;
+    },
+  };
+});
 
 import { NOTE, factsOf } from '@/lib/graph';
 import { SNAPSHOT } from '@/lib/source';
 import Graph from '@/tabs/Graph';
+import { holdMotionClock } from '@/test/motionClock';
 import { renderInApp } from '@/test/renderInApp';
+import { reduceMotion } from '@/test/reducedMotion';
 
 const kg = SNAPSHOT.kg;
 const apple = kg.nodes.find((n) => n.label === 'Apple Inc.')!;
@@ -28,7 +49,14 @@ async function pickApple(user: ReturnType<typeof userEvent.setup>) {
   await user.click(hits[0]!);
 }
 
-beforeEach(() => { window.innerWidth = 1280; });
+/** Well past the crossfade's base duration (240 ms). */
+const PAST_FADE_MS = 2000;
+
+// Both views load lazily: load their modules once up front, so no test waits on a first import.
+beforeAll(async () => {
+  await Promise.all([import('@/tabs/graph/Graph3D'), import('@/tabs/graph/GraphFlat')]);
+});
+beforeEach(() => { window.innerWidth = 1280; views.holdFlat = false; views.flatReady = null; });
 afterEach(() => { window.innerWidth = realWidth; });
 
 describe('Graph tab views', () => {
@@ -40,6 +68,7 @@ describe('Graph tab views', () => {
   });
 
   it('loads the 3D view on a wide screen and crossfades to flat on request, the 3D view kept but hidden and paused', async () => {
+    const clock = holdMotionClock();
     const user = userEvent.setup();
     setup(1280);
     const three = await screen.findByTestId('3d-view');
@@ -52,15 +81,41 @@ describe('Graph tab views', () => {
     const layer = three.closest('[data-view]')!;
     expect(layer).toHaveAttribute('inert');
     expect(layer).toHaveAttribute('aria-hidden', 'true');
-    await waitFor(() => expect(three).toHaveAttribute('data-active', 'false'));
+    // The 3D view keeps drawing while it fades out, and pauses once the fade has ended.
+    expect(three).toHaveAttribute('data-active', 'true');
+    await clock.advance(PAST_FADE_MS);
+    expect(three).toHaveAttribute('data-active', 'false');
   });
 
-  it('resumes the kept 3D view before it fades back in', async () => {
+  it('keeps the 3D view in full until the flat view has drawn, then crossfades the two', async () => {
+    views.holdFlat = true;
+    const clock = holdMotionClock();
     const user = userEvent.setup();
     setup(1280);
     const three = await screen.findByTestId('3d-view');
     await user.click(screen.getByRole('button', { name: 'Flat view' }));
-    await waitFor(() => expect(three).toHaveAttribute('data-active', 'false'));
+    const flat = await screen.findByTestId('flat-view');
+    const opacity = (el: HTMLElement) => (el.closest('[data-view]') as HTMLElement).style.opacity;
+    await clock.advance(PAST_FADE_MS);
+    expect(opacity(flat)).toBe('0');
+    expect(opacity(three)).toBe('1');
+    expect(three).toHaveAttribute('data-active', 'true');
+    act(() => views.flatReady!());
+    await clock.advance(PAST_FADE_MS);
+    expect(opacity(flat)).toBe('1');
+    expect(opacity(three)).toBe('0');
+    expect(three).toHaveAttribute('data-active', 'false');
+  });
+
+  it('resumes the kept 3D view before it fades back in', async () => {
+    const clock = holdMotionClock();
+    const user = userEvent.setup();
+    setup(1280);
+    const three = await screen.findByTestId('3d-view');
+    await user.click(screen.getByRole('button', { name: 'Flat view' }));
+    await screen.findByTestId('flat-view');
+    await clock.advance(PAST_FADE_MS);
+    expect(three).toHaveAttribute('data-active', 'false');
     await user.click(screen.getByRole('button', { name: '3D view' }));
     expect(three).toHaveAttribute('data-active', 'true');
     expect(three.closest('[data-view]')).not.toHaveAttribute('inert');
@@ -68,10 +123,7 @@ describe('Graph tab views', () => {
   });
 
   it('never loads the 3D view under reduced motion until the person picks it', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q === '(prefers-reduced-motion: reduce)', media: q,
-      addEventListener: () => undefined, removeEventListener: () => undefined,
-    }));
+    reduceMotion();
     const user = userEvent.setup();
     setup(1280);
     expect(await screen.findByTestId('flat-view')).toBeInTheDocument();

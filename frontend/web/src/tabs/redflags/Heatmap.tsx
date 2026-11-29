@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import { Panel } from '@/components/Panel';
 import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/format';
-import { DUR_MS, STAGGER_MS, useEntrance } from '@/lib/motion';
+import { DUR_MS, PANELS_AT_MS, STAGGER_MS, useEntrance } from '@/lib/motion';
 import type { HeatmapRow, WindowRow } from '@/lib/types';
 
 const TOP_COMPANIES = 20;
@@ -14,8 +14,6 @@ const WINDOW_LABEL: Record<WindowRow['window'], string> = {
 };
 
 const MS_PER_S = 1000;
-/** The cascade starts with the Red flags sequence's later beats (the headline and exhibit come first). */
-const CASCADE_AT_MS = 600;
 
 /** The months appear left to right in time order: one cover over the table slides off to the right (one element,
  * transform only, instead of a fade on every cell). It spans the months' stagger (capped) plus one fade. */
@@ -27,7 +25,7 @@ function Cascade({ months }: { months: number }) {
     <div className="heat-veil" aria-hidden="true">
       <motion.div
         className="heat-veil-in" initial={{ x: '0%' }} animate={{ x: '100%' }}
-        transition={{ duration: ms / MS_PER_S, delay: CASCADE_AT_MS / MS_PER_S, ease: 'linear' }}
+        transition={{ duration: ms / MS_PER_S, delay: PANELS_AT_MS / MS_PER_S, ease: 'linear' }}
         onAnimationComplete={() => setDone(true)}
       />
     </div>

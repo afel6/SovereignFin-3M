@@ -1,7 +1,7 @@
 // POST /ask/stream: the agent's steps as server-sent events while it works, then its answer (or error) as the
 // final event. Read with fetch and a body reader (EventSource cannot POST); falls back to POST /ask when the stream
 // route is missing or the connection fails before the first event.
-import { detailOf, interpret, MSG } from '@/lib/http';
+import { deadline, detailOf, MSG, readWhole, type Deadline } from '@/lib/http';
 import { ask, ASK_TIMEOUT_MS, askInit, type AskResult } from '@/lib/source';
 import type { AskResponse } from '@/lib/types';
 
@@ -139,35 +139,19 @@ async function readStream(body: ReadableStream<Uint8Array>, onStep: StreamHooks[
 }
 
 /** A reply that is not a stream: its body is read whole and worded as for /ask. */
-async function statusReply(res: Response, halt: Halt, late: () => boolean): Promise<AskResult> {
-  let text: string;
-  try {
-    text = await res.text();
-  } catch {
-    return halt() ?? { ok: false, error: MSG.network };
-  }
-  if (late()) return { ok: false, error: MSG.timeout };
-  const parsed = parseJson(text);
-  if (!parsed.ok) return UNREADABLE;
-  const out = interpret(res, parsed.value);
+async function statusReply(res: Response, limit: Deadline): Promise<AskResult> {
+  const out = await readWhole(res, limit);
   return out.ok ? UNREADABLE : out;
 }
 
 async function streamOnce(question: string, threadId: string, signal: AbortSignal, onStep: StreamHooks['onStep']): Promise<Final> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const began = performance.now();
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, ASK_TIMEOUT_MS);
-  const onAbort = (): void => controller.abort();
-  if (signal.aborted) controller.abort();
-  else signal.addEventListener('abort', onAbort, { once: true });
-  const halt: Halt = () => (signal.aborted ? { ok: false, error: MSG.network } : timedOut ? { ok: false, error: MSG.timeout } : null);
-  const late = (): boolean => timedOut || performance.now() - began > ASK_TIMEOUT_MS;
+  const limit = deadline(ASK_TIMEOUT_MS, signal);
+  const halt: Halt = () => (signal.aborted ? { ok: false, error: MSG.network } : limit.timedOut() ? { ok: false, error: MSG.timeout } : null);
   const guarded = (step: StreamStep): void => { if (halt() === null) onStep(step); };
   try {
     let res: Response;
     try {
-      res = await fetch(STREAM_PATH, { ...askInit(question, threadId), signal: controller.signal });
+      res = await fetch(STREAM_PATH, { ...askInit(question, threadId), signal: limit.signal });
     } catch {
       return halt() ?? 'fallback';
     }
@@ -175,12 +159,11 @@ async function streamOnce(question: string, threadId: string, signal: AbortSigna
       res.body?.cancel().catch(() => undefined);
       return halt() ?? 'fallback';
     }
-    if (res.status !== HTTP_OK) return await statusReply(res, halt, late);
+    if (res.status !== HTTP_OK) return await statusReply(res, limit);
     if (!res.body) return halt() ?? 'fallback';
-    return await readStream(res.body, guarded, halt, late);
+    return await readStream(res.body, guarded, halt, limit.late);
   } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', onAbort);
+    limit.done();
   }
 }
 

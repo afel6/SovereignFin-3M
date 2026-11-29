@@ -38,10 +38,15 @@ function asHealth(data: unknown): HealthReply | null {
   return data as unknown as HealthReply;
 }
 
+const recordedProbe = (): Probe => ({ mode: 'recorded', health: null });
+/** A page opened from disk has no server beside it: asking would only log a blocked request. */
+const FROM_DISK = 'file:';
+
 export async function probeHealth(): Promise<Probe> {
+  if (window.location.protocol === FROM_DISK) return recordedProbe();
   const res = await fetchJson('/health', { method: 'GET' }, HEALTH_TIMEOUT_MS);
   const health = res.ok ? asHealth(res.data) : null;
-  return health ? { mode: 'live', health } : { mode: 'recorded', health: null };
+  return health ? { mode: 'live', health } : recordedProbe();
 }
 
 export async function detectMode(): Promise<Mode> {

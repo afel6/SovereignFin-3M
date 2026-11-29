@@ -51,12 +51,20 @@ export function interpret(res: Response, data: unknown): FetchResult {
   return { ok: false, error: `The server answered with status ${status}.` };
 }
 
-export async function fetchJson(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<FetchResult> {
+/** The time limit of one request: a timer that aborts it and stays set until the whole reply is read, plus the same
+ * limit on the monotonic clock, checked again when the reply completes. A caller's `signal` aborts it too. */
+export interface Deadline {
+  signal: AbortSignal;
+  timedOut: () => boolean;
+  /** True once the limit has passed, by the timer or by the clock. */
+  late: () => boolean;
+  /** The one line for a request that failed before its reply was whole. */
+  failed: () => FetchResult & { ok: false };
+  /** Clears the timer and lets go of the caller's signal. */
+  done: () => void;
+}
+
+export function deadline(timeoutMs: number, signal?: AbortSignal): Deadline {
   const controller = new AbortController();
   let timedOut = false;
   const began = performance.now();
@@ -69,30 +77,52 @@ export async function fetchJson(
     if (signal.aborted) controller.abort();
     else signal.addEventListener('abort', onAbort, { once: true });
   }
-  const failed = (): FetchResult => ({ ok: false, error: timedOut ? MSG.timeout : MSG.network });
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    late: () => timedOut || performance.now() - began > timeoutMs,
+    failed: () => ({ ok: false, error: timedOut ? MSG.timeout : MSG.network }),
+    done: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
+/** Reads a reply whole and words it: a body that did not arrive, came too late or is not JSON has its own line. */
+export async function readWhole(res: Response, limit: Deadline): Promise<FetchResult> {
+  let text: string;
+  try {
+    text = await res.text();
+  } catch {
+    return limit.failed();
+  }
+  if (limit.late()) return { ok: false, error: MSG.timeout };
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return { ok: false, error: MSG.unreadable };
+  }
+  return interpret(res, body);
+}
+
+export async function fetchJson(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<FetchResult> {
+  const limit = deadline(timeoutMs, signal);
   try {
     let res: Response;
     try {
-      res = await fetch(url, { ...init, signal: controller.signal });
+      res = await fetch(url, { ...init, signal: limit.signal });
     } catch {
-      return failed();
+      return limit.failed();
     }
-    let text: string;
-    try {
-      text = await res.text();
-    } catch {
-      return failed();
-    }
-    if (timedOut || performance.now() - began > timeoutMs) return { ok: false, error: MSG.timeout };
-    let body: unknown;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      return { ok: false, error: MSG.unreadable };
-    }
-    return interpret(res, body);
+    return await readWhole(res, limit);
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
+    limit.done();
   }
 }

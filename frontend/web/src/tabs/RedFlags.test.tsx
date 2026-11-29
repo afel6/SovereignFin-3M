@@ -1,13 +1,14 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AppState } from '@/app/context';
 import { fmt, monthsBetween } from '@/lib/format';
-import { EntranceScope, forgetEntrances } from '@/lib/motion';
+import { EntranceScope } from '@/lib/motion';
 import { reasonLabel } from '@/lib/reasons';
 import { SNAPSHOT } from '@/lib/source';
 import RedFlags from '@/tabs/RedFlags';
 import { renderInApp } from '@/test/renderInApp';
+import { reduceMotion } from '@/test/reducedMotion';
 
 vi.mock('@/components/EChart', () => ({
   EChart: (p: { ariaLabel: string }) => <div role="img" aria-label={p.ariaLabel} />,
@@ -99,6 +100,35 @@ describe('Red flags tab with the committed snapshot', () => {
     expect(vi.mocked(state.openCompany).mock.calls[0][0]).toBe(EXHIBIT.company.ticker);
   });
 
+  it('rings the flagged bars of Exhibit A and never an unflagged bar between them', async () => {
+    renderTab();
+    await screen.findByText(EXHIBIT.rule);
+    const span = (r: Element): [number, number] => [Number(r.getAttribute('x')), Number(r.getAttribute('x')) + Number(r.getAttribute('width'))];
+    const rings = [...document.querySelectorAll('.exhibit svg path')].map((p) => {
+      const d = /^M([\d.]+) [\d.-]+ H([\d.]+)/.exec(p.getAttribute('d') ?? '');
+      if (!d) throw new Error(`not a ring path: ${p.getAttribute('d')}`);
+      return [Number(d[1]), Number(d[2])] as const;
+    });
+    expect(rings.length).toBeGreaterThan(0);
+    const inRing = ([a, b]: [number, number]) => rings.some(([l, r]) => a >= l && b <= r);
+    const touchesRing = ([a, b]: [number, number]) => rings.some(([l, r]) => b > l && a < r);
+    for (const bar of document.querySelectorAll('.exhibit rect.b-risk')) expect(inRing(span(bar))).toBe(true);
+    const off = [...document.querySelectorAll('.exhibit rect.b-off')];
+    expect(off.length).toBe(EXHIBIT.rows.filter((r) => !r.flagged).length);
+    for (const bar of off) expect(touchesRing(span(bar))).toBe(false);
+  });
+
+  it('counts the flags without a rule reason against all such flags when no panel lists them', async () => {
+    renderTab();
+    const kindTotal = RED.reasons.rows.find((r) => r.reason_kind === null)!.invoice_count;
+    const listed = RED.top_flags.rows.filter((r) => r.reason_kinds.length === 0).length;
+    const chips = await screen.findAllByRole('button', { name: reasonLabel(null) });
+    await userEvent.click(chips[chips.length - 1]);
+    expect(await screen.findByText(
+      `${listed} of the ${RED.top_flags.rows.length} listed flags are of this kind, out of ${fmt.int(kindTotal)} flagged invoices of this kind in all`,
+    )).toBeInTheDocument();
+  });
+
   it('lists a reason kind from top_by_kind with its own "showing 25 of N" line', async () => {
     renderTab();
     const panel = RED.top_by_kind!.split_payment!;
@@ -132,14 +162,13 @@ describe('Red flags tab with the committed snapshot', () => {
 });
 
 describe('Red flags entrances, once per tab per session', () => {
-  afterEach(() => { forgetEntrances(); vi.unstubAllGlobals(); });
-
-  const mountTab = () => renderInApp(<EntranceScope name="flags"><RedFlags /></EntranceScope>);
+  // Entrances are remembered for the page session (this test file): each test mounts a tab name of its own.
+  const mountTab = (name: string) => renderInApp(<EntranceScope name={name}><RedFlags /></EntranceScope>);
   const reasonBars = () => [...document.querySelectorAll<HTMLElement>('.bars .bar span')];
   const firstRows = () => [...document.querySelectorAll<HTMLElement>('table.flags tbody tr')].slice(0, 3);
 
   it('cascades the heatmap, grows the reason bars and fades the first table rows on the first visit only', async () => {
-    const first = mountTab();
+    const first = mountTab('flags-visits');
     await heatmap();
     expect(document.querySelector('.heat-veil')).not.toBeNull();
     expect(reasonBars().length).toBe(RED.reasons.rows.length);
@@ -148,7 +177,7 @@ describe('Red flags entrances, once per tab per session', () => {
     expect(document.querySelectorAll('.exhibit rect[style*="scaleY(0)"]')).toHaveLength(EXHIBIT.rows.length);
     first.unmount();
 
-    mountTab();
+    mountTab('flags-visits');
     await heatmap();
     expect(document.querySelector('.heat-veil')).toBeNull();
     for (const bar of reasonBars()) expect(bar.style.transform).not.toContain('scaleX(0)');
@@ -157,11 +186,8 @@ describe('Red flags entrances, once per tab per session', () => {
   });
 
   it('shows the final state at once under reduced motion', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q === '(prefers-reduced-motion: reduce)', media: q,
-      addEventListener: () => undefined, removeEventListener: () => undefined,
-    }));
-    mountTab();
+    reduceMotion();
+    mountTab('flags-reduced');
     await heatmap();
     expect(document.querySelector('.heat-veil')).toBeNull();
     for (const bar of reasonBars()) expect(bar.style.transform).not.toContain('scaleX(0)');

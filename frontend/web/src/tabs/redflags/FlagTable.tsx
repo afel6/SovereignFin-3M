@@ -7,7 +7,7 @@ import { fmt } from '@/lib/format';
 import { durS, EASE, RISE_PX, staggerMs, useEntrance, useReducedMotion } from '@/lib/motion';
 import { NO_REASON_LABEL, REASON_KINDS, reasonLabel } from '@/lib/reasons';
 import type { FlagRow, RedflagsShape } from '@/lib/types';
-import { countParts, listing, SORT_OPTIONS, sortRows, tieNote, type KindFilter, type Sort, type SortKey } from './flagRows';
+import { countParts, kindTotal, listing, SORT_OPTIONS, sortRows, tieNote, type KindFilter, type Sort, type SortKey } from './flagRows';
 import { Roll } from './Roll';
 
 const MS_PER_S = 1000;
@@ -132,7 +132,7 @@ export function FlagTable({ redflags, filter, onFilter, openCompany }: FlagTable
   const tickers = [...new Set(base.rows.map((r) => r.ticker))].sort();
   const chosen = tickers.includes(ticker) ? ticker : ALL_COMPANIES;
   const rows = sortRows(base.rows.filter((r) => chosen === ALL_COMPANIES || r.ticker === chosen), sort);
-  const parts = countParts(base, filter, redflags.top_flags.rows.length, redflags.top_flags.rows[0]?.total_rows ?? 0);
+  const parts = countParts(base, filter, redflags.top_flags.rows.length, redflags.top_flags.rows[0]?.total_rows ?? 0, kindTotal(redflags, filter));
   const tie = tieNote(rows);
   // Rows 1-8 fade in on the tab's first visit only; rows a filter or sort brings in later just move.
   const entrance = useEntrance();

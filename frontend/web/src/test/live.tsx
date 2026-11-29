@@ -12,3 +12,11 @@ export async function renderLiveApp(health: HealthReply = OK): Promise<FakeFetch
   (await fake.call(0)).respond(200).body(health);
   return fake;
 }
+
+/** Renders the app with its health probe failing, so it runs on the recorded snapshot. */
+export async function renderRecordedApp(): Promise<FakeFetch> {
+  const fake = installFakeFetch();
+  render(<App />);
+  (await fake.call(0)).fail();
+  return fake;
+}

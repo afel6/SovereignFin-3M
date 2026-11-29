@@ -9,27 +9,48 @@ import { fileURLToPath } from 'node:url';
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const PAGE = fileURLToPath(new URL('../dist/index.html', import.meta.url));
 
+/** A failure the check words itself; anything else is reported by its error code. */
+class CheckError extends Error {}
+
+const codeOf = (err) => (typeof err?.code === 'string' ? err.code : 'unknown error');
+
+/** Runs one file-system step; an OS error becomes one line naming the step and its error code. */
+function fsStep(what, act) {
+  try {
+    return act();
+  } catch (err) {
+    throw new CheckError(`rebuild-check: cannot ${what} dist/index.html (${codeOf(err)})`);
+  }
+}
+
 function build() {
   // One command string, no args array: npm is npm.cmd on Windows, which needs a shell, and a shell with args warns (DEP0190).
   const run = spawnSync('npm run build', { cwd: WEB, stdio: ['ignore', 'ignore', 'inherit'], shell: true });
-  if (run.status !== 0) throw new Error(`rebuild-check: npm run build failed (exit ${run.status ?? run.signal})`);
-  return createHash('sha256').update(readFileSync(PAGE)).digest('hex');
+  if (run.error) throw new CheckError(`rebuild-check: npm run build could not start (${codeOf(run.error)})`);
+  if (run.status !== 0) {
+    const how = run.signal ? `signal ${run.signal}` : `exit ${run.status}`;
+    throw new CheckError(`rebuild-check: npm run build failed (${how})`);
+  }
+  return createHash('sha256').update(fsStep('read', () => readFileSync(PAGE))).digest('hex');
 }
 
 export function main() {
   try {
-    rmSync(PAGE, { force: true });
+    fsStep('delete', () => rmSync(PAGE, { force: true }));
     const fromEmpty = build();
     const onTop = build();
     if (fromEmpty !== onTop) {
-      process.stderr.write(`rebuild-check: a rebuild on top of the page differs from a build into an empty dist (${fromEmpty.slice(0, 8)} then ${onTop.slice(0, 8)})\n`);
+      process.stderr.write(`rebuild-check: a rebuild on top of the page differs from a build into an empty dist (${fromEmpty.slice(0, 8)} then ${onTop.slice(0, 8)})
+`);
       return 1;
     }
-    process.stdout.write(`rebuild-check: from-empty build and rebuild agree, sha256 ${fromEmpty}\n`);
+    process.stdout.write(`rebuild-check: from-empty build and rebuild agree, sha256 ${fromEmpty}
+`);
     return 0;
   } catch (err) {
-    const message = err instanceof Error && err.message.startsWith('rebuild-check:') ? err.message : 'rebuild-check: failed';
-    process.stderr.write(`${message.split('\n')[0]}\n`);
+    const message = err instanceof CheckError ? err.message : `rebuild-check: failed (${codeOf(err)})`;
+    process.stderr.write(`${message}
+`);
     return 1;
   }
 }
