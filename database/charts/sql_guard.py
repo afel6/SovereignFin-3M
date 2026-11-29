@@ -1,5 +1,7 @@
 """Extra read-only checks for PostgreSQL queries."""
 
+import string
+
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
@@ -31,7 +33,33 @@ ALLOWED_FUNCTIONS = frozenset(
 # SQL syntax that sqlglot models as functions; none of it calls a function.
 _SYNTAX = (exp.And, exp.Or, exp.Case, exp.Exists, exp.Collate, exp.Array)
 
+# `x = ALL(...)` and `x = SOME(...)` compare with each element; PostgreSQL reserves these words.
+_QUANTIFIERS = frozenset({TokenType.ALL, TokenType.ANY, TokenType.SOME})
+
+# Reserved words that PostgreSQL reads as a call of a session-information function.
+_VALUE_FUNCTIONS = frozenset(
+    {
+        "current_catalog",
+        "current_date",
+        "current_role",
+        "current_schema",
+        "current_time",
+        "current_timestamp",
+        "current_user",
+        "localtime",
+        "localtimestamp",
+        "session_user",
+        "system_user",
+        "user",
+    }
+)
+
+# The characters a PostgreSQL operator name is made of.
+_OPERATOR_CHARACTERS = frozenset("+-*/<>=~!@#%^&|`?")
+
 _FUNCTION_SCHEMA = "pg_catalog"
+
+_ASCII_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 _PAREN_DEPTH = {TokenType.L_PAREN: 1, TokenType.R_PAREN: -1}
 
@@ -66,24 +94,54 @@ def _closes_at_end(tokens: list[Token], start: int) -> bool:
     return False
 
 
-def _written_name(node: exp.Func) -> str | None:
-    """The name the call has in the SQL the guard returns, as PostgreSQL reads it.
+def _sql(node: exp.Expression) -> str:
+    return node.sql(dialect="postgres", comments=False)
+
+
+def _call_name(node: exp.Func) -> Token | None:
+    """The name token of the call that the SQL the guard returns writes for the node.
 
     None unless the node is written as one call, `name(...)` or `prefix.name(...)`,
-    so an operator such as `lower(x) ~ 'a'` is never read as its left operand. A quoted
-    name keeps its case; an unquoted one folds ASCII letters only.
+    so an operator such as `lower(x) ~ 'a'` is never read as its left operand.
     """
     written = node.parent if _prefixed(node) else node
-    tokens = sqlglot.tokenize(written.sql(dialect="postgres", comments=False), read="postgres")
+    tokens = sqlglot.tokenize(_sql(written), read="postgres")
     call = 3 if _prefixed(node) else 1
     if len(tokens) <= call or tokens[call].token_type != TokenType.L_PAREN:
         return None
     if not _closes_at_end(tokens, call):
         return None
-    name = tokens[call - 1]
-    if name.token_type == TokenType.IDENTIFIER:
-        return name.text
-    return name.text.lower() if name.text.isascii() else None
+    return tokens[call - 1]
+
+
+def _read_name(token: Token) -> str | None:
+    """The name as PostgreSQL reads it: quoted keeps its case, unquoted folds ASCII letters only."""
+    if token.token_type == TokenType.IDENTIFIER:
+        return token.text
+    return token.text.lower() if token.text.isascii() else None
+
+
+def _operands(node: exp.Func) -> tuple[object, object]:
+    if isinstance(node, exp.MatchAgainst) and len(node.expressions) == 1:
+        return node.expressions[0], node.this
+    return node.this, node.args.get("expression")
+
+
+def _written_as_operator(node: exp.Func) -> bool:
+    """True when the returned SQL writes the node as `left <operator> right`: no function call."""
+    left, right = _operands(node)
+    if not (isinstance(left, exp.Expression) and isinstance(right, exp.Expression)):
+        return False
+    text, head, tail = _sql(node), _sql(left), _sql(right)
+    if len(text) <= len(head) + len(tail) or not (text.startswith(head) and text.endswith(tail)):
+        return False
+    operator = text[len(head) : len(text) - len(tail)].strip()
+    return (
+        bool(operator)
+        and set(operator) <= _OPERATOR_CHARACTERS
+        and "--" not in operator
+        and "/*" not in operator
+    )
 
 
 def _function_allowed(node: exp.Func) -> bool:
@@ -91,7 +149,54 @@ def _function_allowed(node: exp.Func) -> bool:
         isinstance(node, exp.If) and isinstance(node.parent, exp.Case)
     ):
         return True
-    return _written_name(node) in ALLOWED_FUNCTIONS and _schema_allowed(node)
+    name = _call_name(node)
+    if name is None:
+        return _written_as_operator(node)
+    if name.token_type in _QUANTIFIERS and not _prefixed(node):
+        return True
+    return _read_name(name) in ALLOWED_FUNCTIONS and _schema_allowed(node)
+
+
+def _as_postgres_reads(tree: exp.Expression) -> exp.Expression:
+    """A copy whose unquoted names are folded the way PostgreSQL folds them (ASCII letters only)."""
+    reads = tree.copy()
+    for ident in reads.find_all(exp.Identifier):
+        if not ident.quoted:
+            ident.set("this", ident.name.translate(_ASCII_FOLD))
+    return reads
+
+
+def _field_allowed(dot: exp.Dot) -> bool:
+    """`(expr).name` runs name(expr) when expr has no field of that name, so name must be listed."""
+    field = dot.expression
+    if isinstance(field, (exp.Func, exp.Star)):
+        return True
+    return isinstance(field, exp.Identifier) and field.name in ALLOWED_FUNCTIONS
+
+
+def _value_function(column: exp.Column) -> bool:
+    """A bare unquoted `user` or `current_role` calls a function, whatever the tables hold."""
+    ident = column.this
+    return (
+        not column.table
+        and isinstance(ident, exp.Identifier)
+        and not ident.quoted
+        and ident.name in _VALUE_FUNCTIONS
+    )
+
+
+def _check_tables(reads: exp.Expression, allowed_tables: frozenset[str]) -> None:
+    for scope in traverse_scope(reads):
+        for source in scope.sources.values():
+            if isinstance(source, exp.Table) and (
+                source.catalog
+                or (source.db and source.db != "public")
+                or source.name not in allowed_tables
+            ):
+                raise UnsafeSQLError("This table is not allowed.")
+    # A function in FROM is no table, and `alias.name` over it runs name(alias).
+    if any(not isinstance(item.this, exp.Subquery) for item in reads.find_all(exp.Lateral)):
+        raise UnsafeSQLError("This table is not allowed.")
 
 
 def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
@@ -100,15 +205,13 @@ def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
     forbidden = (exp.DML, exp.DDL, exp.Command, exp.Into, exp.Lock)
     if any(isinstance(node, forbidden) for node in tree.walk()):
         raise UnsafeSQLError("Only read-only queries are allowed.")
-    for scope in traverse_scope(tree):
-        for source in scope.sources.values():
-            if isinstance(source, exp.Table) and (
-                source.catalog
-                or (source.db and source.db != "public")
-                or source.name not in allowed_tables
-            ):
-                raise UnsafeSQLError("This table is not allowed.")
-    if any(not _function_allowed(node) for node in tree.find_all(exp.Func)):
+    reads = _as_postgres_reads(tree)
+    _check_tables(reads, allowed_tables)
+    if (
+        any(not _field_allowed(dot) for dot in reads.find_all(exp.Dot))
+        or any(_value_function(column) for column in reads.find_all(exp.Column))
+        or any(not _function_allowed(node) for node in tree.find_all(exp.Func))
+    ):
         raise UnsafeSQLError("This function is not allowed.")
     if any(options.args.get("with_ties") for options in tree.find_all(exp.LimitOptions)):
         raise UnsafeSQLError("Row limits with ties are not allowed.")

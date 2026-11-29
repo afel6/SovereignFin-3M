@@ -80,9 +80,21 @@ from database.charts import UnsafeSQLError, ensure_read_only
         'SELECT pg_catalog."LOWER"(name) FROM vendors',
         "SELECT pg_catalog.ſum(amount) FROM payments",
         "SELECT ARRAY[pg_sleep(1)] FROM vendors",
-        "SELECT lower(name) ~ 'a' FROM vendors",
-        "SELECT coalesce(name, 'x') -> 'k' FROM vendors",
-        "SELECT lower(name) @@ 'a' FROM vendors",
+        "SELECT ('server_version').current_setting FROM vendors",
+        "SELECT (0.2).pg_sleep FROM vendors",
+        "SELECT (ARRAY[0.2])[1].pg_sleep FROM vendors",
+        'SELECT (name)."LOWER" FROM vendors',
+        "SELECT s.current_setting FROM vendors, LATERAL LOWER('server_version') AS s",
+        "SELECT s.current_setting FROM vendors "
+        "JOIN LATERAL pg_catalog.lower('server_version') AS s ON true",
+        'WITH Secrets AS (SELECT 1) SELECT * FROM "Secrets"',
+        'WITH "Secrets" AS (SELECT 1) SELECT * FROM Secrets',
+        "SELECT user FROM vendors",
+        "SELECT current_role FROM vendors",
+        "SELECT system_user FROM vendors",
+        "SELECT name FROM vendors WHERE name = USER",
+        "SELECT pg_sleep(1) ~ 'a' FROM vendors",
+        'SELECT id = "some"(ARRAY[1]) FROM vendors',
         "SELECT * FROM vendors FETCH FIRST 5 ROWS WITH TIES",
         "SELECT * FROM vendors LIMIT 5 WITH TIES",
         "SELECT 'abc",
@@ -143,6 +155,25 @@ def test_rejects_attacks(sql, allowed):
         ("SELECT * FROM vendors FETCH FIRST 1000 ROWS ONLY", 100),
         ("SELECT * FROM vendors FETCH FIRST (1 + 1) ROWS ONLY", 100),
         ("SELECT * FROM vendors OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY", 3),
+        (
+            "SELECT name ~ 'a', name ~* 'a', name -> 'k', name ->> 'k', name #> '{a}', "
+            "name #>> '{a}' FROM vendors",
+            100,
+        ),
+        (
+            "SELECT name @> 'a', name <@ 'a', name && 'a', name ? 'a', name @? '$', "
+            "name #- '{a}', name @@ 'a' FROM vendors",
+            100,
+        ),
+        (
+            "SELECT lower(name) ~ 'a', coalesce(name, 'x') -> 'k', lower(name) @@ 'a' FROM vendors",
+            100,
+        ),
+        ("SELECT id FROM vendors WHERE id = ALL(ARRAY[1]) AND id = SOME(ARRAY[1])", 100),
+        ("WITH T AS (SELECT * FROM PUBLIC.Vendors) SELECT * FROM t", 100),
+        ('SELECT (name).lower, (name)."lower", (v).* FROM vendors v', 100),
+        ('SELECT "user", v.user, v.current_role FROM vendors v', 100),
+        ("SELECT t.x FROM vendors, LATERAL (SELECT lower(name) AS x) AS t", 100),
     ],
 )
 def test_valid_queries(sql, limit, allowed):
@@ -165,16 +196,23 @@ def test_reason_never_names_the_input(allowed):
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "reason"),
     [
-        "SELECT query_to_xml('SELECT * FROM secrets', true, false, '') FROM secrets",
-        "SELECT * FROM secrets FETCH FIRST 1 ROWS WITH TIES",
+        (
+            "SELECT query_to_xml('SELECT * FROM secrets', true, false, '') FROM secrets",
+            "This table is not allowed.",
+        ),
+        ("SELECT * FROM secrets FETCH FIRST 1 ROWS WITH TIES", "This table is not allowed."),
+        (
+            "SELECT pg_sleep(1) FROM vendors FETCH FIRST 1 ROWS WITH TIES",
+            "This function is not allowed.",
+        ),
     ],
 )
-def test_table_check_comes_first(sql, allowed):
+def test_checks_run_in_contract_order(sql, reason, allowed):
     with pytest.raises(UnsafeSQLError) as error:
         ensure_read_only(sql, allowed)
-    assert error.value.reason == "This table is not allowed."
+    assert error.value.reason == reason
 
 
 @pytest.mark.parametrize(
