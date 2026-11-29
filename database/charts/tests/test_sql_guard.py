@@ -71,6 +71,7 @@ from database.charts import UnsafeSQLError, ensure_read_only
         'SELECT "PG_CATALOG".count(*) FROM vendors',
         "SELECT * FROM vendors CROSS JOIN LATERAL other.lower(name) AS l",
         "SELECT a.b.count(*) FROM vendors",
+        "SELECT 'a'.count(*) FROM vendors",
         "SELECT ltrim(name) FROM vendors",
         "SELECT rtrim(name) FROM vendors",
         "SELECT trim(leading from name) FROM vendors",
