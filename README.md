@@ -48,7 +48,7 @@ Headline claims (the reports with confidence intervals and caveats are linked un
 | Benchmark, 10-K numeric match (n=80): system 0.925, plain dense RAG 0.875 | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
 | Benchmark, 10-K citation correct (n=120): system 0.900, plain dense RAG 0.825 | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
 | Benchmark, database questions (system): SQL citation correct 15/15, anomaly 15/15 (in-sample) | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
-| Benchmark, latency: 10-K p50 / p95 system 4172 / 7388 ms, plain dense RAG 2427 / 6017 ms; p95 over all 150 system questions 7.1 s | [runs.csv](evaluation/core/runs.csv) | `python verify.py` |
+| Benchmark, latency: 10-K p50 / p95 system 4172 / 7388 ms, plain dense RAG 2427 / 6017 ms; p95 without 429 backoff 7.1 s over the 150 system questions of questions.csv (6.5 s over all 260 system asks, the Targets table of [results.md](evaluation/core/results.md)) | [runs.csv](evaluation/core/runs.csv) | `python verify.py` |
 
 ## Repository layout
 
@@ -188,7 +188,7 @@ Measured on the real data with the free hosted LLM. The benchmark and knowledge-
 | Benchmark, 10-K numeric match (n=80) | System 0.925, plain dense RAG 0.875: +0.050, the same within noise (strict rule, n=75: +0.053, 95% CI -0.013 to +0.133, exact McNemar p = 0.289) | [core/results.md](evaluation/core/results.md) |
 | Benchmark, 10-K citation correct (n=120) | System 0.900, plain dense RAG 0.825: +0.075. The two paired tests disagree: the paired bootstrap 95% CI, +0.008 to +0.142, excludes zero (significant at the 95% level by that test), while the exact McNemar test on the 14 vs 5 questions only one arm got right gives p = 0.064 (not significant at 0.05) | [core/results.md](evaluation/core/results.md) |
 | Benchmark, database questions (system) | SQL citation correct 15/15. Anomaly 15/15, measured on the same 15 questions whose 5 misses in an earlier run led to the routing change: in-sample, not a held-out score. On 90 held-out questions about 15 companies the answering code never names, worded without access to the routing rules: SQL citation correct 61/75, anomaly 15/15 | [core/results.md](evaluation/core/results.md) |
-| Benchmark, latency | 10-K p50 / p95: system 4172 / 7388 ms (two model calls), plain dense RAG 2427 / 6017 ms (one call). p95 over all 150 system questions 7.1 s, target 15 s. Latency leaves out the harness's pacing waits, and none of these 10-K asks waited after a rate-limit reply. The 10-K p50 was about 16% higher for the system and 33% higher for the baseline than in the previous run (688a60a, also of the development history); the code changed between the two runs, and the free model service's latency varies from run to run | [core/results.md](evaluation/core/results.md) |
+| Benchmark, latency | 10-K p50 / p95: system 4172 / 7388 ms (two model calls), plain dense RAG 2427 / 6017 ms (one call). p95 without 429 backoff: 7.1 s over the 150 system questions of questions.csv (what `python verify.py` recomputes from runs.csv), 6.5 s over all 260 system asks including the two-source and held-out questions (the Targets table's value), target 15 s. Latency leaves out the harness's pacing waits, and none of these 10-K asks waited after a rate-limit reply. The 10-K p50 was about 16% higher for the system and 33% higher for the baseline than in the previous run (688a60a, also of the development history); the code changed between the two runs, and the free model service's latency varies from run to run | [core/results.md](evaluation/core/results.md) |
 
 ### Known limitations
 
@@ -196,7 +196,7 @@ Measured on the real data with the free hosted LLM. The benchmark and knowledge-
 - **GBDT, not GNN.** The graph neural network scored lower than the gradient-boosted trees, so the stored anomaly scores come from the GBDT.
 - **Partly in-sample anomaly scores.** The model is fitted on the train window and then scores every transaction, so 68% of the stored scores are in-sample; only the test window is fully held out.
 - **The KG comparison shows reachability.** KG off can hardly reach the ERP facts the questions ask about, so the comparison shows that the KG route makes them reachable, not that retrieval got better. The live sample has 20 questions; it illustrates, it does not measure.
-- **Small benchmark.** 120 10-K questions, 80 of them numeric, and 15 of each database kind; the system-baseline differences are within noise or not significant, and the anomaly 15/15 is in-sample.
+- **Small benchmark.** 120 10-K questions, 80 of them numeric, and 15 of each database kind; the numeric match difference (+0.050) is within noise, on citation correct (+0.075) the paired bootstrap and McNemar readings disagree, and the anomaly 15/15 is in-sample.
 - **AtlasKV not yet run.** The Colab notebook is ready; there is no AtlasKV result yet.
 - **One free LLM provider.** Every question goes to the NVIDIA build API's free tier, and its latency varies from run to run. The `local` mode (an Ollama model on this machine) is a future option.
 - **Local-only demo.** The API, with its app page at `/app`, and the Streamlit dashboard listen on 127.0.0.1; nothing is deployed.
