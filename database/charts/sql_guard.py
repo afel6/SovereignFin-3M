@@ -33,8 +33,9 @@ ALLOWED_FUNCTIONS = frozenset(
 # SQL syntax that sqlglot models as functions; none of it calls a function.
 _SYNTAX = (exp.And, exp.Or, exp.Case, exp.Exists, exp.Collate, exp.Array)
 
-# `x = ALL(...)` and `x = SOME(...)` compare with each element; PostgreSQL reserves these words.
-_QUANTIFIERS = frozenset({TokenType.ALL, TokenType.ANY, TokenType.SOME})
+# Words written like a call that call no function: `x = ALL(...)` and `x = SOME(...)` compare
+# with each element, and `ROW(...)` builds a row. PostgreSQL reads them as words only unquoted.
+_SYNTAX_WORDS = frozenset({TokenType.ALL, TokenType.ANY, TokenType.SOME, TokenType.ROW})
 
 # Reserved words that PostgreSQL reads as a call of a session-information function.
 _VALUE_FUNCTIONS = frozenset(
@@ -152,7 +153,7 @@ def _function_allowed(node: exp.Func) -> bool:
     name = _call_name(node)
     if name is None:
         return _written_as_operator(node)
-    if name.token_type in _QUANTIFIERS and not _prefixed(node):
+    if name.token_type in _SYNTAX_WORDS and not _prefixed(node):
         return True
     return _read_name(name) in ALLOWED_FUNCTIONS and _schema_allowed(node)
 
