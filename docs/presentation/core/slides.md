@@ -168,7 +168,7 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 
 - Numeric match difference **+0.050: the same within noise** (strict rule, n=75: +0.053, 95% CI -0.013 to +0.133)
 - Citation correct difference +0.075, and the two paired tests disagree: the bootstrap 95% CI +0.008 to +0.142 excludes zero (**significant at the 95% level**); exact McNemar on the 14 vs 5 questions only one arm got right gives **p = 0.064, not significant**
-- The system is slower (2 calls vs 1). Latency leaves out pacing waits, and no ask here waited after a rate-limit reply. It varies with the free model service: p50 about 16% (system) and 33% (baseline) above the previous run (688a60a)
+- The system is slower (2 calls vs 1). Latency leaves out pacing waits, and no ask here waited after a rate-limit reply. p50 about 16% (system) and 33% (baseline) above the previous run (688a60a); the code changed between the runs, and the free service's latency varies from run to run
 
 ![bg right:38% fit](../../../evaluation/core/accuracy.png)
 
