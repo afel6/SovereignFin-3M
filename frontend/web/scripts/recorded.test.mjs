@@ -252,6 +252,17 @@ describe('main on damaged inputs', () => {
     expectOneLine(dir, `recorded: ${rel} has an unexpected shape`);
   });
 
+  it.each([
+    ['- Code: retrieval level 1111111; live level 2222222 (development history)', '2222222'],
+    ['- Code: 3333333', '3333333'],
+  ])('takes the live-level commit of the kg results line %s', (line, sha) => {
+    const dir = copyInputs();
+    rewrite(dir, 'evaluation/kg/results.md', (t) => t.replace(/^- Code: .*$/m, line));
+    const kg = buildRecorded(dir).answers.filter((a) => a.group === 'kg');
+    expect(kg).toHaveLength(KG_COUNT);
+    for (const a of kg) expect(a.commit).toBe(sha);
+  });
+
   it('says replies.jsonl is not valid JSON', () => {
     const dir = copyInputs();
     rewrite(dir, REPLIES, (t) => `${t}{"id": cut off\n`);
