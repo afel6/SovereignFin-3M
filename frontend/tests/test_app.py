@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -7,12 +9,36 @@ from streamlit.testing.v1 import AppTest
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 UNTRUSTED = "<img src=https://example.invalid/track> **text**"
+# Only catches a hang: a cold interpreter start usually takes a few seconds.
+PROCESS_TIMEOUT_SECONDS = 120
+# Loads app.py as a module, as `streamlit run` does, without running main().
+LOAD_APP = (
+    "import importlib.util, sys; "
+    "spec = importlib.util.spec_from_file_location('dashboard', sys.argv[1]); "
+    "spec.loader.exec_module(importlib.util.module_from_spec(spec))"
+)
 
 
 @pytest.fixture(autouse=True)
 def isolate_uvicorn_logging(monkeypatch):
     # AppTest runs no server, so leave Uvicorn logging to the tests that own it.
     monkeypatch.setattr("streamlit.logger.init_uvicorn_logs", lambda: None)
+
+
+def test_app_starts_outside_the_repository_root(tmp_path):
+    # `uv run streamlit run frontend/app.py` puts neither the repository root nor the working
+    # folder on sys.path; -I and a foreign working folder reproduce that.
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", LOAD_APP, str(APP)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=PROCESS_TIMEOUT_SECONDS,
+        check=False,
+    )
+    assert "ModuleNotFoundError" not in result.stderr
+    assert result.returncode == 0
 
 
 @pytest.fixture

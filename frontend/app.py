@@ -1,14 +1,28 @@
-"""Streamlit dashboard for the SovereignFin HTTP API."""
+"""Streamlit dashboard for the SovereignFin HTTP API.
+
+Run it from the repository root with: uv run streamlit run frontend/app.py
+"""
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
 import streamlit as st
 
-from frontend import api_client, connection
-from orchestrator.api_contract import MAX_QUESTION_CHARS, AskResponse, HealthResponse, Mode, Outcome
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from frontend import api_client, connection  # noqa: E402
+from orchestrator.api_contract import (  # noqa: E402
+    MAX_QUESTION_CHARS,
+    AskResponse,
+    HealthResponse,
+    Mode,
+    Outcome,
+)
 
 OUTCOME_LABELS: dict[Outcome, str] = {
     "answered": "Answered",
