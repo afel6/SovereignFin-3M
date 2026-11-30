@@ -102,11 +102,11 @@ question -> POST /ask (FastAPI, bound to 127.0.0.1)
 - **Numbers check**: a sentence stays only when the evidence it cites backs its figures; otherwise it is removed, and if what remains still fails the check the answer becomes "not found"
 - **Citations**: an answered reply cites at least one source
 - **Safety**: harmful requests are refused; SQL runs only as named, parameterised queries under a read-only role; request bodies over 32 KiB get 413; every server string is plain text
-- **Cost of the check**: on the benchmark it acted on 8 of the system's 10-K answers and 5 of them ended "not found"; that traded 2 correct answers (one resting on a computed number) for 1 wrong answer avoided
+- **Cost of the check**: on the benchmark it acted on 3 of the system's 10-K answers, and all 3 ended "not found" (the baseline answered them, matching 1 of the 2 numeric golds). With the check off: strict numeric match 0.947 vs 0.920, citation correct 0.925 vs 0.900, within noise (McNemar p 0.500 and 0.250)
 
-<!-- source: evaluation/core/results.md ("Latency" bullet: two model calls per 10-K question, one for database questions) -->
+<!-- source: docs/contracts.md (timeouts block: "At most 2 LLM calls per question (plan, then answer)"); orchestrator/nodes.py (synthesize_node: with no 10-K or KG evidence the answer is answer.template over the rows, with no model call) -->
 <!-- source: docs/contracts.md (answered has at least 1 citation; 413 over 32 KiB; read-only role + named queries; plain text; timeouts block: "A call may add one JSON repair request") -->
-<!-- source: evaluation/core/results.md ("What the guard costs and saves": 8 answers, 5 not_found, 2 correct answers for 1 wrong answer avoided) -->
+<!-- source: evaluation/core/results.md (Notes, first bullet: the answer check acted on 3 system 10-K rows, 3/3 ended not found, the baseline answered 3/3 and matched in 1/2 with a numeric gold; "10-K questions" table, system_guard_off row: numeric match 0.947, cite correct 0.925; "Paired comparisons", system minus system_guard_off: McNemar p 0.500 and 0.250, not significant) -->
 <!-- Each call may be retried: docs/contracts.md timeouts block, "20 s per attempt; at most 2 retries (3 attempts)". -->
 
 ---
@@ -148,7 +148,7 @@ Test window Oct-Dec 2023: 28622 transactions, 421 positives (base rate 0.015). 5
 - **AtlasKV**: a Colab notebook is prepared; it has **not been run yet**
 
 <!-- source: 6447 is not in a committed file: counted in data/kg/kg_triples.parquet, which `uv run python -m atlas_kv build` writes (git-ignored): operates_in_sector 69, supplied_by 4138, pays_late_to 194, shares_vendor_with 2046. -->
-<!-- source: evaluation/kg/results.md (run at 688a60a; retrieval level "all" and "all except pays_late_to"; end to end "all" and "all except pays_late_to"; "the KG lookup indexes every company's triples"; "KG off can hardly reach these facts": only 14 of the 1788 vendor names appear in the 10-K corpus, the sector label is in the 10-K text of 2 of the 8 held-out companies; AtlasKV "has not been run"). Notebook: notebooks/atlaskv_colab.ipynb -->
+<!-- source: evaluation/kg/results.md (run at a009cad; retrieval level "all" and "all except pays_late_to"; end to end "all" and "all except pays_late_to"; "the KG lookup indexes every company's triples"; "KG off can hardly reach these facts": only 14 of the 1788 vendor names appear in the 10-K corpus, the sector label is in the 10-K text of 2 of the 8 held-out companies; AtlasKV "has not been run"). Notebook: notebooks/atlaskv_colab.ipynb -->
 
 ---
 
@@ -167,12 +167,12 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 | latency p50 / p95 (ms) | 4172 / 7388 | 2427 / 6017 |
 
 - Numeric match difference **+0.050: the same within noise** (strict rule, n=75: +0.053, 95% CI -0.013 to +0.133)
-- Citation correct difference +0.075, 95% CI +0.008 to +0.142, exact McNemar p = 0.064: **higher on this sample, not significant by McNemar**
-- The system is slower (2 calls vs 1); latency depends on the free model service: between two runs it fell about 40% in both arms, the baseline included, whose code had not changed
+- Citation correct difference +0.075, and the two paired tests disagree: the bootstrap 95% CI +0.008 to +0.142 excludes zero (**significant at the 95% level**); exact McNemar on the 14 vs 5 questions only one arm got right gives **p = 0.064, not significant**
+- The system is slower (2 calls vs 1). Latency leaves out pacing waits, and no ask here waited after a rate-limit reply. It varies with the free model service: p50 about 16% (system) and 33% (baseline) above the previous run (688a60a)
 
 ![bg right:38% fit](../../../evaluation/core/accuracy.png)
 
-<!-- source: evaluation/core/results.md (run at 688a60a; "10-K questions" table; paired bootstrap line; Method: dense-only top-5 plus one strong-model call, no guard; "Citations: higher on this sample, not significant": +0.075, CI 0.000 to +0.150, McNemar p = 0.09; "Changes from the 2026-11-25 run": latency fell by about 40% in both arms, the baseline's path has no change). Same text in evaluation/core/notes.md. -->
+<!-- source: evaluation/core/results.md (run at a009cad; "10-K questions" table: lenient match for numeric match (n=80), cite correct, not found, wrong, p50/p95; Method: the baseline makes one model call with no answer check; "Paired comparisons on 10-K questions", system minus baseline: numeric_match +0.053, CI -0.013 to +0.133, p 0.289; citation_correct +0.075, CI +0.008 to +0.142, 14 / 5, McNemar p 0.064, verdict "significant at the 95% level" from the CI; Method: "Latency excludes the harness's own pacing waits"). evaluation/core/arms.py (BASELINE_K = 5: dense top 5). evaluation/core/runs.csv (backoff_429_ms is 0 on the latest row of every 10-K system and baseline ask). Previous run: evaluation/core/results.md at be55c15 (results of 688a60a; commits of the development history, which are not on GitHub), "10-K questions" table p50; the rise is this run's p50 over that one, rounded. -->
 
 ---
 
@@ -187,15 +187,16 @@ System only (the baseline has no database access):
 | SQL | 15 | 1.000 (12 numeric) | 15/15 | 1443 / 1798 |
 | anomaly | 15 | n/a | **15/15** | 1364 / 3344 |
 
-- Anomaly 15/15 is **in-sample**: the same 15 questions on which an earlier run missed 5 ("the 5 biggest red flags"), and the routing change was made for those misses
-- Anomaly citation correct checks routing and quoting (a top-scored transaction is cited), not detection
-- 270 asks, 0 errors, 0 HTTP 429 replies
-- Targets: numeric match 0.925 >= 0.6 **PASS**; p95 over all 150 system questions, without 429 backoff, 6.3 s <= 15.0 s **PASS**
+- Anomaly 15/15 is **in-sample**: an earlier run missed 5 of these 15 ("the 5 biggest red flags") and the routing change was made for them; it checks routing and quoting (a top-scored transaction is cited), not detection
+- **Held out** (15 companies the answering code never names, worded without the routing rules): SQL citation correct 61/75, numeric match 53/60; anomaly 15/15
+- **Two-source** (a 10-K part and an ERP part): both right and cited 16/20; baseline 0/20 (no database route)
+- 640 asks over four arms, none ended in an error; 191 of 1246 model attempts got HTTP 429 and were asked again
+- Targets: strict numeric match 0.920 >= 0.6 **PASS**; p95 without 429 backoff 6.5 s over all 260 system asks (7.1 s over the 150 core questions) <= 15.0 s **PASS**
 
-![bg right:40% fit](../../../evaluation/core/latency.png)
+![bg right:34% fit](../../../evaluation/core/latency.png)
 
-<!-- source: evaluation/core/results.md (run at 688a60a; "System on database questions" table; "Anomaly 15 of 15 is not a held-out score": the 2026-11-25 run missed 5 of these 15, the change was made for those misses, in-sample; "Database questions": the metric checks routing and quoting, not detection; "Reading the rows": 270 asks, 0 errors, 0 HTTP 429; Targets table: 0.925, 6.3) -->
-<!-- source: evaluation/core/results.csv (150 system rows; numpy 95th percentile of latency_excl_429_ms = 6321 ms, the 6.3 s of the Targets table) -->
+<!-- source: evaluation/core/results.md (run at a009cad; "Database questions (system)" table: sql, anomaly, heldout_sql 61/75, heldout_anomaly 15/15; first bullet under it: the anomaly change was made after the first run missed 5 of these 15, in-sample; held-out bullet: 15 companies, wordings written without access to the routing rules; last bullet: anomaly gold is every transaction tied at the company's top score, so the metric checks routing and quoting, not detection; "Two-source questions": 16/20 and 0/20, the baseline has no route to the ERP database; Method: model attempts 1246, rate limited 191, no ask ended in an error, progress per arm; Targets table: 0.920, 6.5) -->
+<!-- source: evaluation/core/results.csv (numpy 95th percentile of latency_excl_429_ms: 6548 ms over the 260 system rows, the 6.5 s of the Targets table; 7113 ms over the 150 system rows of questions.csv, the 7.1 s that `python verify.py` recomputes as core.system.p95_excl_429_s); heldout_sql numeric match 53/60: `python verify.py` (heldout.sql.system.numeric_match) -->
 
 ---
 
@@ -225,14 +226,14 @@ System only (the baseline has no database access):
 - **The GNN is worse than the GBDT** (AUPRC -0.025, CI below 0); the stored scores come from the GBDT
 - **Scores partly in-sample**: 68% of stored anomaly scores were fitted on
 - **The KG comparison shows reachability**, not better retrieval; the live KG sample has 20 questions; KG lists can be partial (the lookup returns 8 facts)
-- **Small benchmark**: 80 numeric questions; numeric match +0.038 is within noise, citation +0.075 is not significant; anomaly 15/15 is in-sample
+- **Small benchmark**: 80 numeric questions; numeric match +0.050 is within noise; on citation +0.075 the bootstrap and McNemar readings disagree (see the 10-K slide); the core anomaly 15/15 is in-sample
 - **AtlasKV is not run yet**
 - **One free LLM provider** (NVIDIA build API, free tier), whose latency varies from run to run; a local model (Ollama) is a future option
 - **Local-only demo**: the server binds 127.0.0.1; nothing is deployed
 
 <!-- source: evaluation/rdl/results.md (-0.025, CI; 68% of 149286) -->
 <!-- source: evaluation/kg/results.md (live sample size 20; AtlasKV not run); docs/contracts.md (knowledge-api: lookup k = 8) -->
-<!-- source: evaluation/core/results.md (n=80; +0.038, CI -0.038 to +0.125; citation +0.075, CI 0.000 to +0.150; anomaly 15 of 15 in-sample; latency fell about 40% between runs) -->
+<!-- source: evaluation/core/results.md (run at a009cad; lenient match n=80, 0.925 and 0.875; "Paired comparisons": citation_correct +0.075, CI +0.008 to +0.142, McNemar p 0.064; anomaly 15 of 15 in-sample) -->
 <!-- source: README.md (intro: the local mode is a future option; "Known limitations" has the full list) -->
 
 ---
