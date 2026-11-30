@@ -241,6 +241,54 @@ def test_reason_never_names_the_input(allowed):
         assert "x7q" not in error.value.reason
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        # Each comes back as another node: JSON_VALUE, SCOPE_RESOLUTION, `id % 2`,
+        # `'a' LIKE name`, `'a' GLOB name`, `name COLLATE 'C'` or one LOWER(HEX(id)).
+        "json_value(name, 'a')",
+        "scope_resolution(name)",
+        "mod(id, 2)",
+        "like(name, 'a')",
+        "glob(name, 'a')",
+        "collate(name, 'C')",
+        "lower(hex(id))",
+        "lower(to_hex(id))",
+        "lower_hex(id)",
+        "\"json_value\"(name, 'a')",
+        '"scope_resolution"(name)',
+        '"mod"(id, 2)',
+        "\"like\"(name, 'a')",
+        "\"glob\"(name, 'a')",
+        "\"collate\"(name, 'C')",
+        'lower("hex"(id))',
+        'lower("to_hex"(id))',
+        '"lower_hex"(id)',
+        "U&\"json_value\"(name, 'a')",
+        "U&\"\\006Ason_value\"(name, 'a')",
+        "U&\"!006Ason_value\" UESCAPE '!'(name, 'a')",
+        '"array"(1)',
+        '"exists"(1)',
+        "pg_catalog.json_value(name, 'a')",
+        "pg_catalog.scope_resolution(name)",
+        "pg_catalog.mod(id, 2)",
+        "pg_catalog.like(name, 'a')",
+        "pg_catalog.glob(name, 'a')",
+        "pg_catalog.collate(name, 'C')",
+        "lower(pg_catalog.hex(id))",
+        "lower(pg_catalog.to_hex(id))",
+        "pg_catalog.lower_hex(id)",
+        "name -> pg_sleep(1)",
+        "pg_sleep(1) -> 0",
+        "pg_sleep(1) ->> 0",
+    ],
+)
+def test_refuses_each_unlisted_name_written_as_a_call(call, allowed):
+    with pytest.raises(UnsafeSQLError) as error:
+        ensure_read_only(f"SELECT {call} FROM vendors", allowed)
+    assert error.value.reason == "This function is not allowed."
+
+
 def test_parse_failure_keeps_no_parse_error(allowed):
     with pytest.raises(UnsafeSQLError) as error:
         ensure_read_only("SELEC * FROM vendors", allowed)

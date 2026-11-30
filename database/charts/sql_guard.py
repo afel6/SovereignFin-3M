@@ -4,6 +4,7 @@ import string
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.postgres import Postgres
 from sqlglot.optimizer.scope import traverse_scope
 from sqlglot.tokens import Token, TokenType
 
@@ -36,6 +37,10 @@ _SYNTAX = (exp.And, exp.Or, exp.Case, exp.Exists, exp.Collate, exp.Array)
 # Words written like a call that call no function: `x = ALL(...)` and `x = SOME(...)` compare
 # with each element, and `ROW(...)` builds a row. PostgreSQL reads them as words only unquoted.
 _SYNTAX_WORDS = frozenset({TokenType.ALL, TokenType.ANY, TokenType.SOME, TokenType.ROW})
+
+# Words the parser reads like a call's name that PostgreSQL reads as syntax when unquoted:
+# the ones above, `EXISTS (SELECT ...)`, `ARRAY(SELECT ...)` and `CASE (x) WHEN ...`.
+_SYNTAX_CALL_WORDS = _SYNTAX_WORDS | {TokenType.EXISTS, TokenType.ARRAY, TokenType.CASE}
 
 # Reserved words that PostgreSQL reads as a call of a session-information function.
 _VALUE_FUNCTIONS = frozenset(
@@ -73,6 +78,31 @@ class UnsafeSQLError(Exception):
     def __init__(self, reason: str):
         self.reason = reason
         super().__init__(reason)
+
+
+class _CallReader(Postgres.Parser):
+    """The PostgreSQL parser, keeping the name token of each call the query writes.
+
+    A name counts when the parser reads a function from it and its opening parenthesis comes
+    next, whatever node the function becomes: `mod(a, b)` becomes `a % b` and `lower(hex(x))`
+    one LOWER node, yet `mod` and `hex` are kept. A type modifier such as `numeric(10, 2)`,
+    a column list such as `AS t(a, b)` and keywords such as `IN (` are no function to the parser.
+    """
+
+    def reset(self) -> None:
+        super().reset()
+        # Each call as (name token, written after a dot).
+        self.calls: tuple[tuple[Token, bool], ...] = ()
+
+    def _parse_function_call(self, *args: object, **kwargs: object) -> exp.Expression | None:
+        name, prefixed = self._curr, self._prev.token_type == TokenType.DOT
+        opens = self._next.token_type == TokenType.L_PAREN
+        node = super()._parse_function_call(*args, **kwargs)
+        # A call read on a path the parser later leaves still counts, so this can only refuse
+        # more; drop such calls on _retreat if that ever refuses a query worth passing.
+        if node is not None and opens:
+            self.calls = (*self.calls, (name, prefixed))
+        return node
 
 
 def _fold(name: str) -> str:
@@ -219,16 +249,28 @@ def _check_tables(folded: exp.Expression, allowed_tables: frozenset[str]) -> Non
         raise UnsafeSQLError("This table is not allowed.")
 
 
-def _check_functions(tree: exp.Expression, folded: exp.Expression) -> None:
+def _call_allowed(name: Token, prefixed: bool) -> bool:
+    """A call the query writes: a listed name, or a syntax word written unquoted and bare."""
+    if name.token_type in _SYNTAX_CALL_WORDS and not prefixed:
+        return True
+    return _read_name(name) in ALLOWED_FUNCTIONS
+
+
+def _check_functions(
+    tree: exp.Expression, folded: exp.Expression, calls: tuple[tuple[Token, bool], ...]
+) -> None:
     if (
-        any(not _field_allowed(dot) for dot in folded.find_all(exp.Dot))
+        any(not _call_allowed(name, prefixed) for name, prefixed in calls)
+        or any(not _field_allowed(dot) for dot in folded.find_all(exp.Dot))
         or any(_is_value_function(column) for column in folded.find_all(exp.Column))
         or any(not _function_allowed(node) for node in tree.find_all(exp.Func))
     ):
         raise UnsafeSQLError("This function is not allowed.")
 
 
-def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
+def _check_tree(
+    tree: exp.Expression, allowed_tables: frozenset[str], calls: tuple[tuple[Token, bool], ...]
+) -> None:
     # UNION, INTERSECT and EXCEPT combine SELECT queries into one.
     if not isinstance(tree, (exp.Select, exp.SetOperation)):
         raise UnsafeSQLError("Only one SELECT query is allowed.")
@@ -237,7 +279,7 @@ def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
         raise UnsafeSQLError("Only read-only queries are allowed.")
     folded = _as_postgres_reads(tree)
     _check_tables(folded, allowed_tables)
-    _check_functions(tree, folded)
+    _check_functions(tree, folded, calls)
     if any(options.args.get("with_ties") for options in tree.find_all(exp.LimitOptions)):
         raise UnsafeSQLError("Row limits with ties are not allowed.")
 
@@ -262,10 +304,12 @@ def _row_count(tree: exp.Expression) -> int | None:
 
 
 def _checked(sql: str, allowed_tables: frozenset[str]) -> exp.Expression:
-    statements = sqlglot.parse(sql, read="postgres")
+    dialect = Postgres()
+    reader = _CallReader(dialect=dialect)
+    statements = reader.parse(dialect.tokenize(sql), sql)
     if len(statements) != 1 or statements[0] is None:
         raise UnsafeSQLError("Only one SELECT query is allowed.")
-    _check_tree(statements[0], allowed_tables)
+    _check_tree(statements[0], allowed_tables, reader.calls)
     return statements[0]
 
 
