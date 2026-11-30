@@ -153,6 +153,32 @@ def test_claims_equal_verify_claims(page_data: dict[str, Any]) -> None:
     assert got == expected
 
 
+# verify.py takes these over the questions.csv rows only, while runs.csv also holds the system
+# asks of the two-source and held-out sets, so each label names the rows its value covers.
+CORE_SCOPES = {
+    "core.system.questions": "system questions of questions.csv",
+    "core.system.p95_excl_429_s": "over the {system} system questions of questions.csv",
+    "core.sql.system.citation_correct": "over the {sql} sql questions of questions.csv",
+    "core.anomaly.system.citation_correct": "over the {anomaly} anomaly questions of questions.csv",
+    "core.sql.system.p50_ms": "over the {sql} sql questions of questions.csv",
+    "core.sql.system.p95_ms": "over the {sql} sql questions of questions.csv",
+    "core.anomaly.system.p50_ms": "over the {anomaly} anomaly questions of questions.csv",
+    "core.anomaly.system.p95_ms": "over the {anomaly} anomaly questions of questions.csv",
+}
+
+
+def test_core_labels_name_the_questions_csv_rows(page_data: dict[str, Any]) -> None:
+    # catches a label such as 'All system questions p95' or 'SQL p50' that names every system
+    # ask of runs.csv for a value verify.py takes over the questions of questions.csv
+    questions = read_csv(build_data.ROOT, build_data.QUESTIONS)
+    values = {c["name"]: c["value"] for c in page_data["claims"]}
+    counts = {"system": values["core.system.questions"]}
+    counts |= {k: str(sum(1 for q in questions if q["kind"] == k)) for k in ("sql", "anomaly")}
+    labels = {c["name"]: c["label"].lower() for c in page_data["claims"]}
+    wrong = [n for n, scope in CORE_SCOPES.items() if scope.format(**counts) not in labels[n]]
+    assert wrong == []
+
+
 def _first_group(rel: str, pattern: str) -> str:
     found = re.search(pattern, (build_data.ROOT / rel).read_text(encoding="utf-8"))
     assert found is not None

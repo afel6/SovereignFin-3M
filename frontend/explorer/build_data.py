@@ -87,6 +87,11 @@ G_LAT = "Latency"
 G_KG = "Knowledge graph on vs off"
 G_RET = "Retrieval, 10-K test split"
 G_RDL = "Anomaly detection, test AUPRC"
+# runs.csv also holds the two-source and held-out asks; these values cover questions.csv only
+CORE_ROWS = "over the {core} system questions of questions.csv"
+SQL_ROWS = "over the {sql} SQL questions of questions.csv"
+ANOMALY_ROWS = "over the {anomaly} anomaly questions of questions.csv"
+DB_KINDS = ("sql", "anomaly")
 
 # fmt: off
 CLAIM_LABELS: dict[str, tuple[str, str]] = {
@@ -95,18 +100,20 @@ CLAIM_LABELS: dict[str, tuple[str, str]] = {
     "core.10k.baseline.numeric_match": (G_10K, "Numeric match, plain dense RAG (n={numeric})"),
     "core.10k.system.citation_correct": (G_10K, "Citation correct, system (n={tenk})"),
     "core.10k.baseline.citation_correct": (G_10K, "Citation correct, plain dense RAG (n={tenk})"),
-    "core.sql.system.citation_correct": (G_DB, "SQL, citation correct"),
-    "core.anomaly.system.citation_correct": (G_DB, "Anomaly, citation correct (in-sample)"),
+    "core.sql.system.citation_correct": (G_DB, f"SQL, citation correct, {SQL_ROWS}"),
+    "core.anomaly.system.citation_correct": (
+        G_DB, f"Anomaly, citation correct (in-sample), {ANOMALY_ROWS}",
+    ),
     "core.10k.system.p50_ms": (G_LAT, "10-K p50, system (ms)"),
     "core.10k.system.p95_ms": (G_LAT, "10-K p95, system (ms)"),
     "core.10k.baseline.p50_ms": (G_LAT, "10-K p50, plain dense RAG (ms)"),
     "core.10k.baseline.p95_ms": (G_LAT, "10-K p95, plain dense RAG (ms)"),
-    "core.system.questions": (G_LAT, "System questions timed"),
-    "core.system.p95_excl_429_s": (G_LAT, "All system questions p95, no rate-limit waits (s)"),
-    "core.sql.system.p50_ms": (G_LAT, "SQL p50, system (ms)"),
-    "core.sql.system.p95_ms": (G_LAT, "SQL p95, system (ms)"),
-    "core.anomaly.system.p50_ms": (G_LAT, "Anomaly p50, system (ms)"),
-    "core.anomaly.system.p95_ms": (G_LAT, "Anomaly p95, system (ms)"),
+    "core.system.questions": (G_LAT, "System questions of questions.csv timed"),
+    "core.system.p95_excl_429_s": (G_LAT, f"p95 without rate-limit waits, {CORE_ROWS} (s)"),
+    "core.sql.system.p50_ms": (G_LAT, f"SQL p50, system, {SQL_ROWS} (ms)"),
+    "core.sql.system.p95_ms": (G_LAT, f"SQL p95, system, {SQL_ROWS} (ms)"),
+    "core.anomaly.system.p50_ms": (G_LAT, f"Anomaly p50, system, {ANOMALY_ROWS} (ms)"),
+    "core.anomaly.system.p95_ms": (G_LAT, f"Anomaly p95, system, {ANOMALY_ROWS} (ms)"),
     "kg.retrieval.kg_on.evidence_hit": (G_KG, "Gold value in the evidence, KG on"),
     "kg.retrieval.kg_off.evidence_hit": (G_KG, "Gold value in the evidence, KG off"),
     "kg.live.kg_on.answer_hit": (G_KG, "Gold value in the live answer, KG on"),
@@ -208,6 +215,8 @@ def _check_gold(outcomes: list[dict[str, Any]], gold: dict[str, list[str]]) -> N
 def _claims_block(claims: list[Any], questions: list[dict[str, str]]) -> list[dict[str, Any]]:
     tenk = [q for q in questions if q["kind"] == items.TENK]
     counts = {"tenk": len(tenk), "numeric": sum(1 for q in tenk if q["gold_number"])}
+    counts |= {"core": len(questions)}
+    counts |= {k: sum(1 for q in questions if q["kind"] == k) for k in DB_KINDS}
     out = []
     for c in claims:
         group, label = CLAIM_LABELS.get(c.name, (c.readme or OTHER_GROUP, c.name))
