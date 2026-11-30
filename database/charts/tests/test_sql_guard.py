@@ -289,6 +289,24 @@ def test_refuses_each_unlisted_name_written_as_a_call(call, allowed):
     assert error.value.reason == "This function is not allowed."
 
 
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "name -> 0",
+        "name ->> 0",
+        "name -> 0 -> 1",
+        "name -> -1",
+        "name ->> -1",
+        "name #> '{a,0}'",
+        "name #>> '{a,0}'",
+    ],
+)
+def test_json_array_index_comes_back_as_an_operator(operation, allowed):
+    assert ensure_read_only(f"SELECT {operation} FROM vendors", allowed, 100) == (
+        f"SELECT {operation} FROM vendors LIMIT 100"
+    )
+
+
 def test_parse_failure_keeps_no_parse_error(allowed):
     with pytest.raises(UnsafeSQLError) as error:
         ensure_read_only("SELEC * FROM vendors", allowed)

@@ -42,6 +42,9 @@ _SYNTAX_WORDS = frozenset({TokenType.ALL, TokenType.ANY, TokenType.SOME, TokenTy
 # the ones above, `EXISTS (SELECT ...)`, `ARRAY(SELECT ...)` and `CASE (x) WHEN ...`.
 _SYNTAX_CALL_WORDS = _SYNTAX_WORDS | {TokenType.EXISTS, TokenType.ARRAY, TokenType.CASE}
 
+# The tokens a JSON path operand is written as after its operator: an array index or a key.
+_PATH_STEP_TOKENS = frozenset({TokenType.NUMBER, TokenType.STRING})
+
 # Reserved words that PostgreSQL reads as a call of a session-information function.
 _VALUE_FUNCTIONS = frozenset(
     {
@@ -166,21 +169,41 @@ def _operands(node: exp.Func) -> tuple[object, object]:
     return node.this, node.args.get("expression")
 
 
+def _is_operator(text: str) -> bool:
+    return (
+        bool(text) and set(text) <= _OPERATOR_CHARACTERS and "--" not in text and "/*" not in text
+    )
+
+
+def _path_steps(text: str) -> bool:
+    """True when the text is `<operator> <step>` pairs only, such as ` -> 0` or ` -> 'a'`.
+
+    A JSON path operand is written as its steps, an array index bare and a key quoted, so its
+    own SQL (`'0'`) is not what the operator's text ends with.
+    """
+    tokens = sqlglot.tokenize(text, read="postgres")
+    return (
+        bool(tokens)
+        and len(tokens) % 2 == 0
+        and all(
+            _is_operator(operator.text) and step.token_type in _PATH_STEP_TOKENS
+            for operator, step in zip(tokens[::2], tokens[1::2], strict=True)
+        )
+    )
+
+
 def _written_as_operator(node: exp.Func) -> bool:
     """True when the returned SQL writes the node as `left <operator> right`: no function call."""
     left, right = _operands(node)
     if not (isinstance(left, exp.Expression) and isinstance(right, exp.Expression)):
         return False
-    text, head, tail = _sql(node), _sql(left), _sql(right)
+    text, head = _sql(node), _sql(left)
+    if isinstance(right, exp.JSONPath):
+        return text.startswith(head) and _path_steps(text[len(head) :])
+    tail = _sql(right)
     if len(text) <= len(head) + len(tail) or not (text.startswith(head) and text.endswith(tail)):
         return False
-    operator = text[len(head) : len(text) - len(tail)].strip()
-    return (
-        bool(operator)
-        and set(operator) <= _OPERATOR_CHARACTERS
-        and "--" not in operator
-        and "/*" not in operator
-    )
+    return _is_operator(text[len(head) : len(text) - len(tail)].strip())
 
 
 def _typed_as_call(node: exp.Func) -> bool:
