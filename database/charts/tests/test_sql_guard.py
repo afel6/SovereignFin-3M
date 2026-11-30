@@ -83,6 +83,7 @@ from database.charts import UnsafeSQLError, ensure_read_only
         "SELECT ('server_version').current_setting FROM vendors",
         "SELECT (0.2).pg_sleep FROM vendors",
         "SELECT (ARRAY[0.2])[1].pg_sleep FROM vendors",
+        "SELECT CAST(name AS varchar((0.2).pg_sleep)) FROM vendors",
         'SELECT (name)."LOWER" FROM vendors',
         "SELECT s.current_setting FROM vendors, LATERAL LOWER('server_version') AS s",
         "SELECT s.current_setting FROM vendors "
@@ -143,6 +144,12 @@ def test_rejects_attacks(sql, allowed):
         (
             "SELECT extract(year FROM paid_on), to_char(paid_on, 'YYYY'), CAST(amount AS int), "
             "amount::int FROM payments",
+            100,
+        ),
+        (
+            "SELECT CAST(name AS pg_catalog.text), amount::pg_catalog.int4, "
+            "name::pg_catalog.text[], CAST(name AS pg_catalog.varchar(10)), name::public.t "
+            "FROM payments",
             100,
         ),
         ("SELECT pg_catalog.count(*), PG_CATALOG.lower(name) FROM vendors", 100),

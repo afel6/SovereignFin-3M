@@ -173,7 +173,13 @@ def _as_postgres_reads(tree: exp.Expression) -> exp.Expression:
 
 
 def _field_allowed(dot: exp.Dot) -> bool:
-    """`(expr).name` runs name(expr) when expr has no field of that name, so name must be listed."""
+    """`(expr).name` runs name(expr) when expr has no field of that name, so name must be listed.
+
+    A dot in a type's own name, such as `pg_catalog.text` in a cast, names a schema and calls
+    nothing; a dot in a type modifier is checked like any other.
+    """
+    if isinstance(dot.find_ancestor(exp.DataType, exp.DataTypeParam), exp.DataType):
+        return True
     field = dot.expression
     if isinstance(field, (exp.Func, exp.Star)):
         return True
