@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from streamlit.runtime.scriptrunner import get_script_run_ctx
 from streamlit.testing.v1 import AppTest
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -141,6 +142,7 @@ def test_history_modes_health_and_safe_content(dashboard):
 
     submit(at, "  Revenue?  ")
     assert requests[0]["question"] == "Revenue?" and requests[0]["mode"] == "cloud"
+    assert at.text_input(key="question").value == ""
     values = [item.value for item in at.text]
     assert "rag · ACME · Revenue passage." in values
     assert f"sql · — · {UNTRUSTED}" in values
@@ -172,6 +174,10 @@ def test_invalid_input(dashboard, question):
     assert not requests
     assert "Enter a question of 1 to 2,000 characters." in [item.value for item in at.error]
     assert not at.exception
+    # A refused question stays in the input, so sending again sends it again.
+    next(button for button in at.button if button.label == "Send").click().run()
+    assert at.text_input(key="question").value == question
+    assert not requests
 
 
 def test_invalid_api_configuration_is_safe(monkeypatch):
@@ -295,3 +301,47 @@ def test_refresh_connection_reads_health_again(dashboard, api):
     next(button for button in at.button if button.label == "Refresh connection").click().run()
     assert {"Status: ok", "llm: up", "qdrant: up", "postgres: up"} <= set(sidebar_text(at))
     assert api.health_checks == 2
+
+
+INTERRUPTED = "This question was interrupted. Ask it again."
+
+
+def chat_text(at):
+    return [item.value for message in at.chat_message for item in message.text]
+
+
+def stop_this_run():
+    # What a widget event does to a run that waits on the API: Streamlit stops it and
+    # starts a new run at once.
+    get_script_run_ctx().script_requests.request_stop()
+
+
+def test_question_interrupted_while_waiting_is_kept(dashboard, api):
+    at, requests, _ = dashboard
+    api.in_flight["/ask"] = stop_this_run
+    submit(at.run(), "Revenue?")
+    assert chat_text(at) == ["Revenue?"]  # shown while it waits
+    api.in_flight.clear()
+    at.run()
+    assert chat_text(at) == ["Revenue?", INTERRUPTED]
+    assert len(requests) == 1
+    submit(at, "Late invoices?")
+    assert chat_text(at)[:2] == ["Revenue?", INTERRUPTED]
+    assert chat_text(at)[2] == "Late invoices?" and len(requests) == 2
+
+
+@pytest.mark.parametrize("question", ["", "q"])
+def test_question_is_checked_by_the_contract_model(dashboard, question):
+    # The contract model strips whitespace but keeps -, which str.strip removes.
+    at, requests, _ = dashboard
+    submit(at.run(), question)
+    assert [request["question"] for request in requests] == [question]
+
+
+def test_error_reply_is_one_plain_line(dashboard, api):
+    at, _, _ = dashboard
+    api.detail = "LLM unavailable"
+    submit(at.run())
+    assistant = at.chat_message[1]
+    assert [item.value for item in assistant.text] == ["LLM unavailable"]
+    assert not assistant.markdown

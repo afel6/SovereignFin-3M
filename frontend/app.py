@@ -4,24 +4,20 @@ Run it from the repository root with: uv run streamlit run frontend/app.py
 """
 
 import sys
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from frontend import api_client, connection  # noqa: E402
-from orchestrator.api_contract import (  # noqa: E402
-    MAX_QUESTION_CHARS,
-    AskResponse,
-    HealthResponse,
-    Mode,
-    Outcome,
-)
+from orchestrator.api_contract import AskResponse, HealthResponse, Mode, Outcome  # noqa: E402
 
 OUTCOME_LABELS: dict[Outcome, str] = {
     "answered": "Answered",
@@ -31,13 +27,15 @@ OUTCOME_LABELS: dict[Outcome, str] = {
 }
 MAX_HISTORY_TURNS = 50
 MODES: dict[str, Mode] = {"Cloud": "cloud", "Local": "local"}
+INVALID_QUESTION = api_client.ApiError(api_client.INVALID_QUESTION)
+INTERRUPTED = api_client.ApiError("This question was interrupted. Ask it again.")
 
 
 @dataclass(frozen=True)
 class Turn:
     question: str
     mode: Mode
-    response: AskResponse | api_client.ApiError
+    response: AskResponse | api_client.ApiError | None = None  # None while the reply is awaited
 
 
 def render_turn(turn: Turn) -> None:
@@ -46,7 +44,6 @@ def render_turn(turn: Turn) -> None:
     with st.chat_message("assistant"):
         response = turn.response
         if isinstance(response, api_client.ApiError):
-            st.markdown("**Request failed**")
             st.text(response.message)
             return
 
@@ -98,21 +95,42 @@ def ask_question(question: str, mode: Mode) -> AskResponse | api_client.ApiError
         return api_client.ApiError(str(error))
 
 
-def submit_question(question: str, mode: Mode, transcript, empty) -> None:
-    question = question.strip()
-    if not 1 <= len(question) <= MAX_QUESTION_CHARS:
-        st.error(api_client.INVALID_QUESTION)
-        return
-    empty.empty()
-    with transcript:
+def settle_interrupted_turn() -> None:
+    """A turn still waiting when a run starts lost the run that asked it: say so."""
+    with st.session_state.turn_lock:
+        turns = st.session_state.turns
+        if turns and turns[-1].response is None:
+            st.session_state.turns = (*turns[:-1], replace(turns[-1], response=INTERRUPTED))
+
+
+def finish_turn(waiting: Turn, turns: tuple[Turn, ...]) -> bool:
+    """Store turns in place of the waiting turn, unless a later run has settled it."""
+    with st.session_state.turn_lock:
+        current = st.session_state.turns
+        if not current or current[-1] is not waiting:
+            return False
+        st.session_state.turns = turns
+        return True
+
+
+def submit_question(question: str, mode: Mode, transcript: DeltaGenerator) -> None:
+    previous = st.session_state.turns
+    waiting = Turn(question, mode)
+    turns = (*previous, waiting)[-MAX_HISTORY_TURNS:]
+    st.session_state.turns = turns
+    slot = transcript.empty()
+    with slot.container():
+        with st.chat_message("user"):
+            st.text(question)
         with st.spinner(f"Waiting for the {mode.title()} response…", show_time=True):
-            turn = Turn(question, mode, ask_question(question, mode))
-            turns = st.session_state.turns
-            turns.append(turn)
-            if len(turns) > MAX_HISTORY_TURNS:
-                del turns[:-MAX_HISTORY_TURNS]
-                st.rerun()
-        render_turn(turn)
+            reply = ask_question(question, mode)
+    if reply == INVALID_QUESTION:
+        slot.empty()
+        finish_turn(waiting, previous)
+        st.error(INVALID_QUESTION.message)
+    elif finish_turn(waiting, (*turns[:-1], replace(waiting, response=reply))):
+        st.session_state.clear_question = True
+        st.rerun()
 
 
 def render_sidebar():
@@ -121,7 +139,7 @@ def render_sidebar():
         st.caption("Financial intelligence")
         mode = MODES[st.radio("Execution mode", tuple(MODES), key="mode")]
         if st.button("New conversation", key="new_conversation", width="stretch"):
-            st.session_state.turns = []
+            st.session_state.turns = ()
             st.session_state.thread_id = uuid4().hex
         st.divider()
         refresh = st.button("Refresh connection", width="stretch")
@@ -139,28 +157,35 @@ def main() -> None:
     st.html(Path(__file__).with_name("dashboard.css"))
 
     if "turns" not in st.session_state:
-        st.session_state.turns = []
+        st.session_state.turns = ()
         st.session_state.thread_id = uuid4().hex
+        st.session_state.turn_lock = threading.Lock()
+    settle_interrupted_turn()
+    if st.session_state.pop("clear_question", False):
+        st.session_state.question = ""
 
     mode, health_panel = render_sidebar()
 
     st.title("Financial intelligence")
     st.subheader("Conversation")
-    if len(st.session_state.turns) >= MAX_HISTORY_TURNS:
+    turns = st.session_state.turns
+    if len(turns) >= MAX_HISTORY_TURNS:
         st.caption(f"Showing the latest {MAX_HISTORY_TURNS} questions in this session.")
     transcript = st.container()
-    empty = transcript.empty()
-    if not st.session_state.turns:
-        empty.caption("Ask about financial disclosures, vendor payments, or transaction anomalies.")
     with transcript:
-        for turn in st.session_state.turns:
+        if not turns:
+            st.caption(
+                "Ask about financial disclosures, vendor payments, or transaction anomalies."
+            )
+        for turn in turns:
             render_turn(turn)
 
-    with st.form("ask", clear_on_submit=True):
+    # The input keeps a question until it is sent, so a refused one can be edited.
+    with st.form("ask", clear_on_submit=False):
         question = st.text_input("Financial question", key="question")
         submitted = st.form_submit_button("Send", type="primary")
     if submitted:
-        submit_question(question, mode, transcript, empty)
+        submit_question(question, mode, transcript)
 
     with health_panel:
         render_health(st.session_state.api_health)
