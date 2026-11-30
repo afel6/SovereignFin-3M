@@ -4,8 +4,9 @@
 come from environment variables read at each call: SF_LLM_PROVIDER (nvidia, openai_compatible or
 stub) for mode "cloud"; SF_LLM_LOCAL_MODEL and OLLAMA_HOST for mode "local". A key is sent only to
 its own host, over https or to this machine's loopback, and no error message ever holds a key or a
-configured URL. SF_LLM_PROVIDER=stub
-answers from the scripted `stub` (a `StubLLM`) without any network call.
+configured URL. SF_LLM_PROVIDER=stub answers from the scripted `stub` (a `StubLLM`) without any
+network call. A `deadline` (absolute `time.monotonic()`) stops any attempt that cannot finish first;
+a set `cancelled` event stops `complete_json` before its next request, a stub one included.
 
 This module imports only the standard library, pydantic and httpx, so any folder may import it.
 """
@@ -13,6 +14,7 @@ This module imports only the standard library, pydantic and httpx, so any folder
 import ipaddress
 import json
 import os
+import threading
 import time
 from collections import deque
 from collections.abc import Iterable
@@ -31,17 +33,20 @@ Message = dict[str, str]
 
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
-OLLAMA_API_PATH = "v1"
 CHAT_PATH = "chat/completions"
+OLLAMA_CHAT_PATH = f"v1/{CHAT_PATH}"
 DEFAULT_MODELS: dict[str, str] = {
-    "fast": "meta/llama-3.1-8b-instruct",
-    "strong": "meta/llama-3.3-70b-instruct",
+    "fast": "nvidia/nemotron-3.5-bolt-e4b",
+    "strong": "nvidia/nemotron-3-ultra-550b-a55b",
 }
-TIER_MODEL_VARIABLES: dict[str, str] = {
-    "fast": "SF_LLM_FAST_MODEL",
-    "strong": "SF_LLM_STRONG_MODEL",
-}
+NO_THINKING_MODELS = frozenset({"nvidia/nemotron-3-ultra-550b-a55b"})
+TIER_MODEL_VARIABLES = {"fast": "SF_LLM_FAST_MODEL", "strong": "SF_LLM_STRONG_MODEL"}
 DEFAULT_MAX_TOKENS = 1024
+MAX_RESEND_TOKENS = 4096
+JSON_ROUNDS = 2  # complete_json: the request, then at most one repair
+# Fixed decoding so repeated runs give the same answers.
+LLM_TEMPERATURE = 0
+LLM_SEED = 0
 
 ATTEMPT_TIMEOUT_S = 20.0
 RETRY_BACKOFF_S = (1.0, 4.0)
@@ -66,8 +71,11 @@ CLEAR_TEXT_KEY = (
 RATE_LIMITED = "The LLM provider is rate limiting requests (HTTP 429)."
 TIMED_OUT = f"The LLM provider did not answer within {ATTEMPT_TIMEOUT_S:g} s."
 UNREADABLE_REPLY = "The LLM reply could not be read."
+EMPTY_REPLY = "The LLM reply was empty."
+DEADLINE_REACHED = "The request ran out of time before the LLM could be asked."
 SCHEMA_MISMATCH = "The LLM reply did not match the expected JSON schema."
 STUB_EXHAUSTED = "The stub LLM has no scripted reply left."
+CANCELLED = "The run was cancelled."
 CLIENT_SETUP_FAILED = (
     "LLM request failed: the HTTP client could not be set up ({error}); check HTTPS_PROXY, "
     "HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE and SSL_CERT_DIR."
@@ -96,6 +104,24 @@ class LLMError(Exception):
         self.kind: ErrorKind = kind
 
 
+class Cancelled(Exception):
+    """The caller's `cancelled` event was set: no further LLM request is sent."""
+
+
+def stop_if_cancelled(cancelled: threading.Event | None) -> None:
+    """Raise Cancelled once `cancelled` is set."""
+    if cancelled is not None and cancelled.is_set():
+        raise Cancelled(CANCELLED)
+
+
+class _Stop(NamedTuple):
+    """When a call stops: at `deadline` (an absolute time.monotonic(), None for no limit) and,
+    before its next request, once `cancelled` is set."""
+
+    deadline: float | None
+    cancelled: threading.Event | None = None
+
+
 class StubCall(NamedTuple):
     """One call received by a StubLLM: the tier and the chat messages as they would be sent."""
 
@@ -104,11 +130,7 @@ class StubCall(NamedTuple):
 
 
 class StubLLM:
-    """Scripted LLM for tests, used when SF_LLM_PROVIDER=stub and mode is "cloud".
-
-    Each call takes the next scripted item: a str is the reply, an LLMError is raised. Install one
-    with `monkeypatch.setattr(orchestrator.llm, "stub", StubLLM([...]))`.
-    """
+    """Scripted LLM for SF_LLM_PROVIDER=stub: each call takes the next str reply or LLMError."""
 
     def __init__(self, replies: Iterable[str | LLMError] = ()) -> None:
         self._replies = deque(replies)
@@ -129,12 +151,12 @@ stub = StubLLM()
 
 @dataclass(frozen=True)
 class _Endpoint:
-    url: str
-    url_variable: str  # variable that configured the URL; "" for the fixed NVIDIA URL
+    url: httpx.URL
     key: str = field(repr=False)  # "" sends no Authorization header
     key_variable: str
     model: str  # "" lets the endpoint choose its default model
     json_mode: bool  # the provider documents response_format {"type": "json_object"}
+    no_thinking: bool = False  # the model must be asked not to think before it answers
 
 
 def complete_text(
@@ -144,10 +166,11 @@ def complete_text(
     tier: Tier = "fast",
     mode: Mode = "cloud",
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    deadline: float | None = None,
 ) -> str:
     """Return the model's reply to one system + user message pair."""
-    backend = _backend(mode, tier)
-    return _complete(backend, tier, _messages(system, user), max_tokens, json_mode=False)
+    backend, messages = _backend(mode, tier), _messages(system, user)
+    return _complete(backend, tier, messages, max_tokens, _Stop(deadline), json_mode=False)
 
 
 def complete_json[T: BaseModel](
@@ -157,34 +180,58 @@ def complete_json[T: BaseModel](
     *,
     tier: Tier = "fast",
     mode: Mode = "cloud",
+    deadline: float | None = None,
+    cancelled: threading.Event | None = None,
 ) -> T:
-    """Return the model's reply validated as `schema`, after at most one repair request."""
+    """Return the model's reply validated as `schema`, after at most one repair request.
+
+    Once `cancelled` is set, no further request (a retry, a resend or the repair) is sent and
+    Cancelled is raised; a request already sent is not stopped.
+    """
     backend = _backend(mode, tier)
     instruction = JSON_INSTRUCTION + json.dumps(schema.model_json_schema())
     messages = _messages(f"{system}\n\n{instruction}", user)
-    reply = _complete(backend, tier, messages, DEFAULT_MAX_TOKENS, json_mode=True)
-    try:
-        return schema.model_validate_json(reply)
-    except ValidationError as error:
-        problems = _problems(error)
-    repair = [
-        *messages,
-        {"role": "assistant", "content": reply},
-        {"role": "user", "content": REPAIR_INSTRUCTION.format(problems=problems)},
-    ]
-    reply = _complete(backend, tier, repair, DEFAULT_MAX_TOKENS, json_mode=True)
-    try:
-        return schema.model_validate_json(reply)
-    except ValidationError:
-        raise LLMError("bad_output", SCHEMA_MISMATCH) from None
+    stop, refused = _Stop(deadline, cancelled), None
+    for _ in range(JSON_ROUNDS):
+        reply = _complete(
+            backend, tier, messages, DEFAULT_MAX_TOKENS, stop, json_mode=True, refused=refused
+        )
+        try:
+            return schema.model_validate_json(reply)
+        except ValidationError as error:
+            repair = REPAIR_INSTRUCTION.format(problems=_problems(error))
+        messages = [
+            *messages,
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": repair},
+        ]
+        refused = LLMError("bad_output", SCHEMA_MISMATCH)  # no time left for the repair
+    raise LLMError("bad_output", SCHEMA_MISMATCH)
+
+
+def ensure_configured(mode: Mode = "cloud") -> None:
+    """Raise the LLMError the first call in `mode` would raise before any request; send nothing."""
+    _backend(mode, "fast")
 
 
 def _env(name: str) -> str:
     return os.environ.get(name, "")
 
 
-def _join(base: str, path: str) -> str:
-    return base + path if base.endswith("/") else f"{base}/{path}"
+def _chat_url(base: str, path: str, variable: str) -> httpx.URL:
+    """`path` joined to the base URL's path (dot segments resolved), its query kept after it.
+
+    Userinfo in the URL is dropped and never sent: SF_LLM_API_KEY is the only credential.
+    """
+    try:
+        url = httpx.URL(base)
+    except (httpx.InvalidURL, UnicodeError):  # a lone surrogate cannot be percent-encoded
+        raise _invalid_url(variable) from None
+    if url.scheme not in ("http", "https") or not url.host:
+        raise _invalid_url(variable)
+    base_path, mark, query = url.raw_path.partition(b"?")
+    joined = base_path.removesuffix(b"/") + b"/" + path.encode("ascii") + mark + query
+    return url.copy_with(userinfo=b"", raw_path=joined)
 
 
 def _messages(system: str, user: str) -> list[Message]:
@@ -202,29 +249,20 @@ def _backend(mode: Mode, tier: Tier) -> _Endpoint | StubLLM:
         key = _env("NVIDIA_API_KEY")
         if not key:
             raise LLMError("not_configured", NVIDIA_NOT_CONFIGURED)
-        url = _join(NVIDIA_BASE_URL, CHAT_PATH)
-        return _Endpoint(url, "", key, "NVIDIA_API_KEY", model or DEFAULT_MODELS[tier], False)
+        url = _chat_url(NVIDIA_BASE_URL, CHAT_PATH, "")
+        resolved = model or DEFAULT_MODELS[tier]
+        no_thinking = resolved in NO_THINKING_MODELS
+        return _Endpoint(url, key, "NVIDIA_API_KEY", resolved, False, no_thinking)
     if provider == "openai_compatible":
         base = _env("SF_LLM_BASE_URL")
         if not base:
             raise LLMError("not_configured", OPENAI_COMPATIBLE_NOT_CONFIGURED)
         key = _env("SF_LLM_API_KEY")
-        url = _join(base, CHAT_PATH)
-        if key:
-            _check_key_transport(url)
-        return _Endpoint(url, "SF_LLM_BASE_URL", key, "SF_LLM_API_KEY", model, False)
+        url = _chat_url(base, CHAT_PATH, "SF_LLM_BASE_URL")
+        if key and url.scheme == "http" and not _is_loopback(url.host):
+            raise LLMError("http", CLEAR_TEXT_KEY)  # the key would cross the network in clear text
+        return _Endpoint(url, key, "SF_LLM_API_KEY", model, False)
     raise LLMError("not_configured", UNKNOWN_PROVIDER)
-
-
-def _check_key_transport(url: str) -> None:
-    """Refuse a URL that would carry the key in clear text off this machine."""
-    try:
-        parsed = httpx.URL(url)  # the parser the client connects with
-    except httpx.InvalidURL:
-        raise _invalid_url("SF_LLM_BASE_URL") from None
-    if parsed.scheme == "https" or (parsed.scheme == "http" and _is_loopback(parsed.host)):
-        return
-    raise LLMError("http", CLEAR_TEXT_KEY)
 
 
 def _is_loopback(host: str) -> bool:
@@ -245,8 +283,8 @@ def _local_endpoint() -> _Endpoint:
     if not model:
         raise LLMError("not_configured", LOCAL_NOT_CONFIGURED)
     host = _env("OLLAMA_HOST") or OLLAMA_DEFAULT_HOST
-    url = _join(_join(host, OLLAMA_API_PATH), CHAT_PATH)
-    return _Endpoint(url, "OLLAMA_HOST", "", "", model, True)
+    url = _chat_url(host, OLLAMA_CHAT_PATH, "OLLAMA_HOST")
+    return _Endpoint(url, "", "", model, True)
 
 
 def _complete(
@@ -254,26 +292,58 @@ def _complete(
     tier: Tier,
     messages: list[Message],
     max_tokens: int,
+    stop: _Stop,
     *,
     json_mode: bool,
+    refused: LLMError | None = None,
 ) -> str:
-    if isinstance(backend, StubLLM):
+    if isinstance(backend, StubLLM):  # it ignores the deadline, never the cancel
+        stop_if_cancelled(stop.cancelled)
         return backend.reply(tier, messages)
-    payload: dict[str, object] = {"messages": messages, "max_tokens": max_tokens}
-    if backend.model:
-        payload["model"] = backend.model
-    if json_mode and backend.json_mode:
+    for resend in (False, True):
+        tokens = min(2 * max_tokens, MAX_RESEND_TOKENS) if resend else max_tokens
+        body = _payload(backend, messages, tokens, json_mode)
+        first = refused or LLMError("timeout", DEADLINE_REACHED)  # no time for the first attempt
+        error = LLMError("bad_output", EMPTY_REPLY) if resend else first
+        content = _read_content(_send(backend, body, stop, error))
+        if content is not None and content.strip():
+            return content
+    raise LLMError("bad_output", EMPTY_REPLY)
+
+
+def _payload(endpoint: _Endpoint, messages: list[Message], tokens: int, json_mode: bool) -> bytes:
+    payload: dict[str, object] = {
+        "messages": messages,
+        "max_tokens": tokens,
+        "temperature": LLM_TEMPERATURE,
+        "seed": LLM_SEED,
+    }
+    if endpoint.model:
+        payload["model"] = endpoint.model
+    if json_mode and endpoint.json_mode:
         payload["response_format"] = {"type": "json_object"}
+    if endpoint.no_thinking:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     # ASCII escapes keep every character sendable, lone surrogates included.
-    return _read_content(_send(backend, json.dumps(payload).encode("ascii")))
+    return json.dumps(payload).encode("ascii")
 
 
-def _send(endpoint: _Endpoint, body: bytes) -> bytes:
-    """POST with up to MAX_ATTEMPTS attempts; retry on 429, 5xx and timeouts only."""
-    failure = LLMError("http", UNREADABLE_REPLY)  # replaced by every failed attempt
+def _time_left(deadline: float | None, backoff: float) -> bool:
+    """True when a wait of `backoff` plus one full attempt fits before `deadline`."""
+    return deadline is None or deadline - _monotonic() >= backoff + ATTEMPT_TIMEOUT_S
+
+
+def _send(endpoint: _Endpoint, body: bytes, stop: _Stop, refused: LLMError) -> bytes:
+    """POST up to MAX_ATTEMPTS times, retrying 429, 5xx and timeouts, while the deadline allows;
+    each attempt starts only while the call is not cancelled."""
+    failure: LLMError | None = None
     for attempt in range(MAX_ATTEMPTS):
+        backoff = RETRY_BACKOFF_S[attempt - 1] if attempt else 0.0
+        if not _time_left(stop.deadline, backoff):
+            raise failure or refused
         if attempt:
-            _sleep(RETRY_BACKOFF_S[attempt - 1])
+            _sleep(backoff)
+        stop_if_cancelled(stop.cancelled)
         try:
             status, reply = _attempt(endpoint, body)
         except LLMError as error:
@@ -286,15 +356,11 @@ def _send(endpoint: _Endpoint, body: bytes) -> bytes:
         failure = _status_error(status, endpoint)
         if status != HTTP_TOO_MANY_REQUESTS and status not in HTTP_SERVER_ERRORS:
             raise failure
-    raise failure
+    raise failure or refused
 
 
 def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
-    """One request, from connect to the last body byte, limited to ATTEMPT_TIMEOUT_S.
-
-    The exchange runs on a worker thread so the wait can end at the limit even while the body is
-    still arriving; closing the client then aborts the request.
-    """
+    """One request, connect to last body byte, limited to ATTEMPT_TIMEOUT_S (worker thread)."""
     started = _monotonic()
     client = _build_client(endpoint)
     worker = ThreadPoolExecutor(max_workers=1)
@@ -303,8 +369,6 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
         status, reply = future.result(timeout=ATTEMPT_TIMEOUT_S)
     except (FutureTimeout, httpx.TimeoutException):
         raise LLMError("timeout", TIMED_OUT) from None
-    except (httpx.InvalidURL, httpx.UnsupportedProtocol):
-        raise _invalid_url(endpoint.url_variable) from None
     except UnicodeEncodeError:
         message = f"LLM request failed: {endpoint.key_variable} must hold ASCII characters only."
         raise LLMError("http", message) from None
@@ -320,16 +384,11 @@ def _attempt(endpoint: _Endpoint, body: bytes) -> tuple[int, bytes]:
 
 
 def _build_client(endpoint: _Endpoint) -> httpx.Client:
-    """Build the HTTP client; proxy and TLS settings read from the environment can make this fail.
-
-    Any failure becomes one line naming those variables, never their values (a proxy URL can hold
-    credentials).
-    """
-    # A keyed plain-http request goes to loopback only, so it skips any configured proxy.
-    mounts = {"http://": None} if endpoint.key else None
+    """HTTP client that never uses a proxy for a loopback host; failures name variables only."""
+    mounts = {"http://": None, "https://": None} if _is_loopback(endpoint.url.host) else None
     try:
         return httpx.Client(transport=_transport, timeout=ATTEMPT_TIMEOUT_S, mounts=mounts)
-    except Exception as error:  # ImportError (SOCKS), ValueError (proxy scheme), OSError (TLS)
+    except Exception as error:  # ImportError (SOCKS), ValueError or InvalidURL (proxy), OSError
         message = CLIENT_SETUP_FAILED.format(error=type(error).__name__)
         raise LLMError("http", message) from None
 
@@ -354,12 +413,12 @@ def _status_error(status: int, endpoint: _Endpoint) -> LLMError:
     return LLMError("http", f"LLM request failed with HTTP {status}.")
 
 
-def _read_content(reply: bytes) -> str:
+def _read_content(reply: bytes) -> str | None:
     try:
         content = json.loads(reply)["choices"][0]["message"]["content"]
     except (ValueError, LookupError, TypeError, RecursionError):
         raise LLMError("bad_output", UNREADABLE_REPLY) from None
-    if not isinstance(content, str):
+    if content is not None and not isinstance(content, str):
         raise LLMError("bad_output", UNREADABLE_REPLY)
     return content
 

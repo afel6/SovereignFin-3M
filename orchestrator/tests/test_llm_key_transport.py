@@ -1,6 +1,9 @@
 """Tests for orchestrator.llm: SF_LLM_API_KEY travels only over https or straight to loopback."""
 
+import base64
 import json
+import logging
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -130,3 +133,127 @@ def test_keyed_plain_http_never_goes_through_a_proxy(monkeypatch, server, variab
     assert text() == "hi"
     assert proxy.seen == []
     assert [headers["Authorization"] for _, headers in target.seen] == ["Bearer " + KEY]
+
+
+USERINFO_BASE = "zq7user:zq7p%40ss@"
+FORMS = (
+    "zq7user",
+    "zq7p%40ss",
+    "zq7p@ss",
+    base64.b64encode(b"zq7user:zq7p@ss").decode("ascii"),
+)
+
+
+def _direct(monkeypatch):
+    """Send for real: no stand-in transport and no proxy from the environment."""
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setattr(llm, "_transport", None)
+
+
+def _leaks(*parts):
+    return [form for form in FORMS if any(form in part for part in parts)]
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        ("/v1?api-version=2024-01", "POST /v1/chat/completions?api-version=2024-01 HTTP/1.1"),
+        ("/a/../v1", "POST /v1/chat/completions HTTP/1.1"),
+        ("/v1:x;y,z@!$*+", "POST /v1:x;y,z@!$*+/chat/completions HTTP/1.1"),
+        ("/v1/é b", "POST /v1/%C3%A9%20b/chat/completions HTTP/1.1"),
+    ],
+)
+def test_request_line_joins_the_base_path_and_keeps_the_query(monkeypatch, server, path, line):
+    """Fails if the query moves, dot segments stay unresolved or punctuation gets encoded."""
+    target = server()
+    _direct(monkeypatch)
+    monkeypatch.setenv("SF_LLM_BASE_URL", f"http://127.0.0.1:{target.server_port}" + path)
+    assert text() == "hi"
+    assert [seen_line for seen_line, _ in target.seen] == [line]
+    assert [h["Authorization"] for _, h in target.seen] == ["Bearer " + KEY]
+
+
+def test_userinfo_is_stripped_before_sending_through_a_transport(monkeypatch):
+    """Fails if base URL userinfo reaches the request URL or any header."""
+    monkeypatch.setenv("SF_LLM_BASE_URL", "https://" + USERINFO_BASE + "llm.example.test/v1")
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        return httpx.Response(200, content=REPLY)
+
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(answer))
+    assert text() == "hi"
+    assert [r.headers.get_list("authorization") for r in seen] == [["Bearer " + KEY]]
+    assert [str(r.url) for r in seen] == ["https://llm.example.test/v1/chat/completions"]
+    values = [str(r.url).lower() for r in seen]
+    values += [v.lower() for r in seen for v in r.headers.values()]
+    assert _leaks(*values) == []
+    assert not any("basic" in v for v in values)
+
+
+def test_keyless_request_with_userinfo_sends_no_authorization(monkeypatch, server):
+    """Fails if base URL userinfo becomes Basic auth when SF_LLM_API_KEY is unset."""
+    target = server()
+    _direct(monkeypatch)
+    monkeypatch.delenv("SF_LLM_API_KEY")
+    monkeypatch.setenv(
+        "SF_LLM_BASE_URL", f"http://{USERINFO_BASE}127.0.0.1:{target.server_port}/v1"
+    )
+    assert text() == "hi"
+    ((line, headers),) = target.seen
+    assert [k for k in headers if k.lower() == "authorization"] == []
+    assert _leaks(line, *headers.values()) == []
+
+
+def test_keyed_request_with_userinfo_sends_only_the_bearer_key(monkeypatch, server):
+    """Fails if base URL userinfo replaces or joins the Bearer key on the wire."""
+    target = server()
+    _direct(monkeypatch)
+    monkeypatch.setenv(
+        "SF_LLM_BASE_URL", f"http://{USERINFO_BASE}127.0.0.1:{target.server_port}/v1"
+    )
+    assert text() == "hi"
+    assert [h["Authorization"] for _, h in target.seen] == ["Bearer " + KEY]
+
+
+def _closed_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _answer_with(status):
+    return httpx.MockTransport(lambda request: httpx.Response(status, content=REPLY))
+
+
+@pytest.mark.parametrize(
+    "case", ["success", "unauthorized", "refused_clear_text", "connect_failure"]
+)
+def test_userinfo_appears_in_no_error_and_no_log(monkeypatch, caplog, case):
+    """Fails if base URL userinfo shows up in an LLMError message or any log record."""
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="httpx")
+    scheme, host = "https", "llm.example.test"
+    if case == "success":
+        monkeypatch.setattr(llm, "_transport", _answer_with(200))
+    elif case == "unauthorized":
+        monkeypatch.setattr(llm, "_transport", _answer_with(401))
+    elif case == "refused_clear_text":
+        scheme = "http"
+    else:
+        _direct(monkeypatch)
+        scheme, host = "http", f"127.0.0.1:{_closed_port()}"
+    monkeypatch.setenv("SF_LLM_BASE_URL", f"{scheme}://{USERINFO_BASE}{host}/v1")
+    message = ""
+    if case == "success":
+        assert text() == "hi"
+    else:
+        with pytest.raises(llm.LLMError) as ei:
+            text()
+        assert ei.value.kind == "http"
+        message = str(ei.value)
+    records = [r.getMessage() for r in caplog.records]
+    assert _leaks(message, caplog.text, *records) == []

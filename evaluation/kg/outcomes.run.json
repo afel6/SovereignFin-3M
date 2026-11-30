@@ -1,0 +1,39 @@
+{
+ "retrieval": {
+  "date": "2026-11-30",
+  "started": "00:51",
+  "ended": "00:52",
+  "code_version": "a009cad",
+  "split": "test",
+  "questions": 93,
+  "control": {
+   "operates_in_sector": [
+    0,
+    8
+   ],
+   "pays_late_to": [
+    2,
+    8
+   ],
+   "shares_vendor_with": [
+    0,
+    7
+   ],
+   "supplied_by": [
+    8,
+    8
+   ]
+  },
+  "all_evidence": true
+ },
+ "live": {
+  "date": "2026-11-30",
+  "started": "00:52",
+  "ended": "00:57",
+  "code_version": "a009cad",
+  "calls_used": 68,
+  "max_calls": 80,
+  "pace_s": 3.0,
+  "all_evidence": true
+ }
+}

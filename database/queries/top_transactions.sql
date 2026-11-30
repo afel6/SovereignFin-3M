@@ -1,4 +1,5 @@
 -- params: ticker, start_date, end_date, limit
+-- total_rows: transactions that match, counted before the LIMIT
 SELECT t.txn_id,
        c.ticker,
        t.invoice_number,
@@ -8,7 +9,8 @@ SELECT t.txn_id,
        t.amount,
        v.vendor_id,
        v.vendor_name,
-       t.payment_method
+       t.payment_method,
+       COUNT(*) OVER () AS total_rows
 FROM transactions t
 JOIN companies c ON c.company_id = t.company_id
 JOIN vendors v ON v.vendor_id = t.vendor_id

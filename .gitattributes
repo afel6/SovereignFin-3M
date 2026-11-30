@@ -1,6 +1,11 @@
 # Normalize text files to LF in the repository and in working trees on every OS.
 * text=auto eol=lf
 
+# App UI: CI rebuilds dist/index.html and compares bytes, so git never converts it or the snapshot
+# it is built from. dist is one generated file: no text diff or merge; rebuild it instead.
+frontend/web/dist/index.html binary
+frontend/web/src/data/snapshot.json -text
+
 # Binary files: never convert or diff as text.
 *.parquet binary
 *.npy binary

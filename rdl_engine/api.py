@@ -4,8 +4,8 @@ import datetime
 
 from pydantic import BaseModel
 
-TOP_ANOMALIES_NOT_IMPLEMENTED = "rdl_engine.top_anomalies is not implemented yet (slice S3)."
-TRAIN_NOT_IMPLEMENTED = "rdl_engine.train_and_score is not implemented yet (slice S3)."
+from database.queries import QueryParamsError
+from rdl_engine import store
 
 
 class AnomalyHit(BaseModel):
@@ -20,6 +20,7 @@ class AnomalyHit(BaseModel):
     score: float
     reasons: list[str]
     model_version: str
+    paid_on: datetime.date | None = None
 
 
 class TrainReport(BaseModel):
@@ -34,9 +35,29 @@ class TrainReport(BaseModel):
 
 def top_anomalies(ticker: str | None = None, k: int = 10) -> list[AnomalyHit]:
     """Return the k highest-scoring anomalies from the anomaly_scores table."""
-    raise NotImplementedError(TOP_ANOMALIES_NOT_IMPLEMENTED)
+    if ticker is not None and not isinstance(ticker, str):
+        raise QueryParamsError("Parameter ticker must be a string.")
+    if isinstance(k, bool) or not isinstance(k, int) or k < 0:
+        raise QueryParamsError("Parameter k must be a non-negative integer.")
+    return [
+        AnomalyHit(
+            transaction_id=str(row["txn_id"]),
+            ticker=row["ticker"],
+            vendor_id=row["vendor_id"],
+            vendor_name=row["vendor_name"],
+            amount=float(row["amount"]),
+            invoice_date=row["invoice_date"],
+            score=float(row["score"]),
+            reasons=row["reasons"],
+            model_version=row["model_version"],
+            paid_on=row.get("paid_on"),
+        )
+        for row in store.read_top(ticker, k)
+    ]
 
 
 def train_and_score(db_url: str) -> TrainReport:
     """Train the model and score all transactions (offline batch)."""
-    raise NotImplementedError(TRAIN_NOT_IMPLEMENTED)
+    from rdl_engine import train
+
+    return train.run(db_url)

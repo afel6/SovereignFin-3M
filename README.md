@@ -1,56 +1,54 @@
 # SovereignFin-3M
 
-Local-first financial intelligence engine (university team project). A LangGraph supervisor routes analyst questions to:
+Local-first financial question answering (university team project). A LangGraph supervisor routes an analyst's question to:
 
-- **Agentic RAG** over SEC 10-K question/answer snippets (Qdrant)
-- **Relational Deep Learning** (PyTorch Geometric) that flags anomalous vendor transactions in a synthetic PostgreSQL database
+- **Retrieval** over SEC 10-K question/answer snippets (Qdrant, dense + BM25)
+- **Named read-only SQL** over a synthetic ERP database (PostgreSQL)
+- **Anomaly scores** for the ERP transactions: a gradient-boosted tree model, compared with a graph neural network (PyTorch Geometric)
 - **Knowledge-graph retrieval**: facts from a knowledge graph added to the prompt, plus an experimental AtlasKV study
 
-The LLM is a free hosted OpenAI-compatible API by default (NVIDIA build API); a local mode (Ollama) is planned. Embeddings, Qdrant, PostgreSQL and the graph model run locally. Data stays on the machine except the question and the retrieved snippets, which are sent to the configured LLM provider.
+and returns a cited answer with an optional chart.
 
-## Status
+The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on this machine; the question and the evidence retrieved for it are sent to the LLM provider. The API's `local` mode (an Ollama model on this machine) is a future option: until it is configured, a `local` request gets 503 "Local mode is not configured on this machine."
 
-University team project, in active development. The HTTP contract and mock server work now; the engines are being built behind it. There are no published benchmark results yet — see [evaluation/](evaluation/) for the metrics and benchmark harness.
+## For graders
 
-**What works now:** the repository layout, contracts, local gate (`scripts/gate.py`), and a mock server with canned answers matching the HTTP contract.
+Run these from the repository root of a fresh clone. Steps 1 to 4 need no API key, no Docker and no GPU.
 
-**Planned:** local LLM mode with Ollama, and the full RAG / relational-deep-learning / knowledge-graph engines.
+1. **Check the headline numbers.** Any Python 3.11 or newer; standard library only, so no install, no network and no keys; about 1 s:
 
-## Demo — mock server
+   ```bash
+   python verify.py          # recomputes the 72 headline claims from committed per-row files, PASS/FAIL per claim, exit 0 only if all pass
+   python verify.py --list   # the claims table: claim, expected value, source file
+   ```
 
-Start the mock server, then ask it a question. It picks a canned answer by keyword (`revenue`, `late`, `anomal`):
+   It recomputes point estimates and counts; confidence intervals, standard deviations and p-values stay with the report code.
 
-```bash
-uv run uvicorn orchestrator.mock_server:app --port 8000
-curl -s http://127.0.0.1:8000/health
-curl -s -X POST http://127.0.0.1:8000/ask \
-  -H "Content-Type: application/json" \
-  -d '{"question": "Did revenue grow year over year?", "mode": "cloud"}'
-```
+2. **Run the offline test suite.** It needs Python 3.13 (uv downloads it when it is missing) and installs every dependency group from the lock file, PyTorch CPU wheels included. The tests take about 6 minutes on a quiet machine after the install. The LLM is stubbed, so no key, Docker or database is needed; tests that need PostgreSQL or downloaded data are marked and left out by default.
 
-```json
-{
-  "answer": "Sample answer: ACME reports that revenue grew year over year, driven mainly by subscription sales. The figures in this mock response are illustrative only.",
-  "outcome": "answered",
-  "route": ["rag"],
-  "mode": "cloud"
-}
-```
+   ```bash
+   pip install uv                  # or any other way to install uv
+   uv sync --all-groups --locked
+   uv run pytest
+   ```
 
-Try `late` for late payments by vendor, and `anomal` for the top anomaly scores — both return a chart in the response.
+3. **Browse recorded answers.** Open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser; it needs no server. It replays answers recorded from the live system: the benchmark and knowledge-graph answers at commit a009cad and a few full replies at an earlier commit (commits of the development history). It does not call the API.
 
-## How it fits together
+4. **Browse the app page.** Open [frontend/web/dist/index.html](frontend/web/dist/index.html) in a browser; it needs no server and shows the recorded snapshot.
 
-```mermaid
-flowchart LR
-    User["Analyst question"] --> Supervisor["LangGraph supervisor<br/>orchestrator/"]
-    Supervisor --> RAG["Agentic RAG<br/>rag_engine/ · Qdrant<br/>SEC 10-K snippets"]
-    Supervisor --> RDL["Relational deep learning<br/>rdl_engine/ · PyTorch Geometric<br/>PostgreSQL"]
-    Supervisor --> KG["Knowledge-graph retrieval<br/>atlas_kv/"]
-    RAG --> Answer["Answer + sources"]
-    RDL --> Answer
-    KG --> Answer
-```
+5. **The live system** is optional and needs Docker and a free NVIDIA build API key: see [Run it from scratch](#run-it-from-scratch).
+
+Headline claims (the reports with confidence intervals and caveats are linked under [Results](#results)):
+
+| Claim | Result file | Recomputed by |
+|---|---|---|
+| Retrieval, 10-K test split: Recall@5 0.911 with the ticker filter, 0.868 without it, on the 1782 questions that name the company; 0.934 on all 5564 questions with the dataset's own ticker (an upper bound) | [rows_test.csv](evaluation/retrieval/rows_test.csv) | `python verify.py` |
+| Anomaly detection, test AUPRC: GBDT 0.999, GNN 0.974, rules 0.168 | [rows_test.csv.gz](evaluation/rdl/rows_test.csv.gz) | `python verify.py` |
+| Knowledge graph on vs off: gold value in the evidence 77/93 vs 8/93; in live answers 17/20 vs 3/20, and 14/14 vs 0/14 without pays_late_to | [outcomes.jsonl](evaluation/kg/outcomes.jsonl) | `python verify.py` |
+| Benchmark, 10-K numeric match (n=80): system 0.925, plain dense RAG 0.875 | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
+| Benchmark, 10-K citation correct (n=120): system 0.900, plain dense RAG 0.825 | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
+| Benchmark, database questions (system): SQL citation correct 15/15, anomaly 15/15 (in-sample) | [runs.csv](evaluation/core/runs.csv), [questions.csv](evaluation/core/questions.csv) | `python verify.py` |
+| Benchmark, latency: 10-K p50 / p95 system 4172 / 7388 ms, plain dense RAG 2427 / 6017 ms; p95 without 429 backoff 7.1 s over the 150 system questions of questions.csv (6.5 s over all 260 system asks, the Targets table of [results.md](evaluation/core/results.md)) | [runs.csv](evaluation/core/runs.csv) | `python verify.py` |
 
 ## Repository layout
 
@@ -58,24 +56,171 @@ flowchart LR
 |---|---|
 | `data_pipeline/` | Dataset download, cleaning, synthetic data generation |
 | `database/` | PostgreSQL schema (`init.sql`) and queries |
-| `rag_engine/` | Retrieval and answer generation over 10-K snippets |
-| `rdl_engine/` | Graph neural network for transaction anomaly detection |
+| `rag_engine/` | Hybrid retrieval over 10-K snippets |
+| `rdl_engine/` | Transaction anomaly scoring (gradient-boosted trees and a graph neural network) |
 | `atlas_kv/` | Knowledge-graph triples, fact retrieval and the experimental AtlasKV study |
-| `orchestrator/` | LangGraph supervisor and tools |
+| `orchestrator/` | LangGraph supervisor, tools and the HTTP API |
 | `frontend/` | User interface |
-| `evaluation/` | Metrics and benchmark harness |
+| `evaluation/` | Metrics, benchmark harness and results |
+| `notebooks/` | AtlasKV Colab notebook |
 | `docs/` | Contracts, task briefs and presentation |
 | `scripts/` | The local gate (`gate.py`) |
 
 ## Quick start
 
 ```bash
-uv sync --group api
+uv sync --group server
 cp .env.example .env   # fill in passwords; NVIDIA_API_KEY only for live LLM calls
 docker compose up -d   # Docker Desktop must be running
-uv run uvicorn orchestrator.mock_server:app --port 8000   # canned answers matching the HTTP contract while the engines are built
-uv run python scripts/gate.py
+uv run uvicorn orchestrator.mock_server:app --port 8000   # mock server: canned answers matching the HTTP contract
+uv run --env-file .env python -m orchestrator             # or the real server on 127.0.0.1:8000 (after "Run it from scratch")
+uv run python scripts/gate.py                             # lock check, ruff, pytest with coverage (about 6 minutes on a quiet machine, longer under load)
 ```
+
+## Run it from scratch
+
+You need Python 3.13 and uv, Docker (Docker Desktop on Windows and macOS) for PostgreSQL and Qdrant, and a free API key for the NVIDIA build API (build.nvidia.com). Run the steps from the repository root, in this order. The times are rough, measured on a laptop CPU.
+
+### 1. Install and configure
+
+```bash
+uv sync --all-groups   # every dependency group, including CPU PyTorch for the anomaly models
+cp .env.example .env
+```
+
+In `.env`, choose `POSTGRES_PASSWORD`, `SF_OWNER_PASSWORD` and `SF_READER_PASSWORD`, write the same passwords into `DATABASE_URL`, `DATABASE_URL_OWNER` and `DATABASE_URL_ADMIN`, and set `NVIDIA_API_KEY`. The other values can stay as they are. Then start the services (Compose reads `POSTGRES_PASSWORD` from `.env`):
+
+```bash
+docker compose up -d   # PostgreSQL on 127.0.0.1:5432, Qdrant on 127.0.0.1:6333
+```
+
+### 2. Data
+
+```bash
+uv run python -m data_pipeline.download                                           # 10-K Q/A file from Hugging Face into data/raw/
+uv run python -m data_pipeline.contract.build_reference --out-dir data/processed  # cleaned set: data/processed/cleaned_10k_reports.parquet
+uv run python -m data_pipeline.synth --out-dir data                               # synthetic companies, vendors, transactions and labels
+```
+
+### 3. Database and anomaly scores
+
+```bash
+uv run --env-file .env python -m database.rebuild   # roles, tables and the synthetic data
+uv run --env-file .env python -m rdl_engine.train   # fits the anomaly models and stores a score per transaction (about 3 minutes)
+```
+
+A rebuild empties the stored scores: run the train step again after every rebuild.
+
+### 4. Retrieval index and knowledge graph
+
+```bash
+uv run python -m rag_engine prefetch-models   # embedding models into data/models/ (once, about 65 MB, needs the network)
+uv run python -m rag_engine build-index       # Qdrant collection from the cleaned set (about 13 minutes)
+uv run python -m atlas_kv build               # knowledge graph into data/kg/ (offline)
+```
+
+[atlas_kv/README.md](atlas_kv/README.md) has the knowledge-graph details. Restart a running API after a rebuild.
+
+### 5. API, app page and dashboard
+
+```bash
+uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000, with the app page at /app
+uv run streamlit run frontend/fallback/app.py   # plain dashboard, in a second terminal
+```
+
+Once the API runs, open `http://127.0.0.1:8000/app`. The app page has five tabs:
+
+- **Red flags**: the flagged invoices: headline counts, a company-by-month heatmap, the top red flags, why invoices were flagged and one worked example; click a company for its own figures, flags and late payments.
+- **Data**: spend by sector over time, days to pay, the late-payment rate by sector and month, the top vendors, the anomaly model comparison and the question-answering benchmark.
+- **Agent**: ask a question and watch each step (plan, the tools, write, check, chart) light up with its time as the server sends it, then read the answer with its citations, chart and warnings.
+- **Knowledge graph**: the graph around one company, or the most connected part of the whole graph, in 3D or in a flat view; click a node for its facts.
+- **Evidence**: how the system works, the known limitations below and the claims `python verify.py` recomputes.
+
+The page reads its data from the API on the same address, so restart the API after a database rebuild or a new training run. Opened from disk, `frontend/web/dist/index.html` needs no server: it shows the recorded snapshot built into it, and its Agent tab replays recorded answers.
+
+The plain dashboard is the fallback: one Streamlit page that sends questions to the API and shows each answer with its citations and chart, and the status of the services. Start it from the repository root: Streamlit reads the project's `.streamlit/config.toml` from the folder it starts in, and that file makes it listen on 127.0.0.1 only and send no usage statistics. Open `http://127.0.0.1:8501`. The Streamlit page calls the API at `http://127.0.0.1:8000`; set `SF_API_BASE` to use another address. Both pages show every answer, citation and error as plain text. The HTTP API is specified in [docs/contracts.md](docs/contracts.md).
+
+To change the app page, work in `frontend/web` with Node 26.2.0 (the version in `frontend/web/.nvmrc`):
+
+```bash
+cd frontend/web
+npm ci                  # the exact packages of package-lock.json
+npm test                # the page's tests
+npm run check:rebuild   # builds dist/index.html from empty, then again on top of it, and checks the two are the same
+npm run test:dist       # tests the built page
+```
+
+Commit `dist/index.html` and `src/data/recorded.json` with the change: CI rebuilds them and fails when they differ. They also change when the README's known limitations or the evaluation results change. The recorded snapshot, `src/data/snapshot.json`, comes from the live database: `uv run --env-file .env python -m orchestrator.dashboard snapshot --out frontend/web/src/data/snapshot.json`.
+
+### 6. Evaluations
+
+Each of these writes its report over the committed one, so `git diff` shows any difference.
+
+```bash
+uv run python -m evaluation.retrieval --split test --skip-build   # recall on the test split, with the index from step 4
+uv run python -m evaluation.rdl.run                               # GBDT vs GNN on the anomaly task (about 6.5 minutes)
+uv run --env-file .env python -m evaluation.kg --live 20          # KG on vs off; --live 20 asks 20 questions end to end with the real LLM (about 70 calls), as in the committed results
+```
+
+The benchmark compares the system with a plain dense-retrieval baseline. A fresh database has a new snapshot, so its database questions are drawn again; give that run a folder of its own so the committed results stay as they are:
+
+```bash
+uv run --env-file .env python -m evaluation.core sample --out data/eval-core/questions.csv
+uv run --env-file .env python -m evaluation.core run --questions data/eval-core/questions.csv --out-dir data/eval-core
+uv run python -m evaluation.core report --questions data/eval-core/questions.csv --out-dir data/eval-core
+```
+
+`run` is resumable and waits `--delay` seconds (default 3) between model calls; it also takes `--limit N`, `--ids A,B`, `--arm both|system|baseline|system_guard_off|system_dense|ablation|all` and `--dry-run` (a stub LLM, output in the system temp folder). `sample --set two_source|heldout` draws the two-source and held-out question sets; `run` and `report` take several files after `--questions`.
+
+### AtlasKV study on Colab
+
+This step is run by hand by the maintainer on Google Colab (T4 GPU); neither the gate nor CI runs it. The notebook `notebooks/atlaskv_colab.ipynb` clones the branch named by `REPO_REF` in its first code cell, which is `main`, so it runs only once `main` holds `atlas_kv/kg2kv.py`; before that it stops in section 2 with one line. The steps are in [atlas_kv/README.md](atlas_kv/README.md#running-the-atlaskv-experiment-on-colab). Its results go in `evaluation/kg/atlaskv_results.md`, a file of their own, because every `python -m evaluation.kg` run rewrites `evaluation/kg/results.md`.
+
+## Results
+
+Measured on the real data with the free hosted LLM. The benchmark and knowledge-graph rows come from runs on one commit (a009cad, a commit of the development history), from 2026-11-29 to 2026-11-30. The linked files hold the full tables and their caveats; [docs/presentation/core/slides.md](docs/presentation/core/slides.md) presents them.
+
+| Area | Result | Source |
+|---|---|---|
+| Retrieval, 10-K test split | Recall@5 on the 1782 questions that name the company: 0.911 with the ticker filter, 0.868 without it. 0.934 on all 5564 questions uses the dataset's own ticker, which the system cannot know when a question does not name the company: an upper bound | [results_test.md](evaluation/retrieval/results_test.md) |
+| Anomaly detection, test AUPRC | GBDT 0.999 ± 0.001, GNN 0.974 ± 0.004, rules 0.168. GNN minus GBDT -0.025, 95% CI [-0.038, -0.013]: the GNN is worse, so the stored scores come from the GBDT. 68% of the stored scores are in-sample | [rdl/results.md](evaluation/rdl/results.md) |
+| Knowledge graph on vs off | Gold value in the evidence 77/93 vs 8/93. In live answers 17/20 vs 3/20, and 14/14 vs 0/14 without pays_late_to, which is never routed to the KG. The facts come from the ERP data, so KG off can hardly reach them: this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
+| Benchmark, 10-K numeric match (n=80) | System 0.925, plain dense RAG 0.875: +0.050, the same within noise (strict rule, n=75: +0.053, 95% CI -0.013 to +0.133, exact McNemar p = 0.289) | [core/results.md](evaluation/core/results.md) |
+| Benchmark, 10-K citation correct (n=120) | System 0.900, plain dense RAG 0.825: +0.075. The two paired tests disagree: the paired bootstrap 95% CI, +0.008 to +0.142, excludes zero (significant at the 95% level by that test), while the exact McNemar test on the 14 vs 5 questions only one arm got right gives p = 0.064 (not significant at 0.05) | [core/results.md](evaluation/core/results.md) |
+| Benchmark, database questions (system) | SQL citation correct 15/15. Anomaly 15/15, measured on the same 15 questions whose 5 misses in an earlier run led to the routing change: in-sample, not a held-out score. On 90 held-out questions about 15 companies the answering code never names, worded without access to the routing rules: SQL citation correct 61/75, anomaly 15/15 | [core/results.md](evaluation/core/results.md) |
+| Benchmark, latency | 10-K p50 / p95: system 4172 / 7388 ms (two model calls), plain dense RAG 2427 / 6017 ms (one call). p95 without 429 backoff: 7.1 s over the 150 system questions of questions.csv (what `python verify.py` recomputes from runs.csv), 6.5 s over all 260 system asks including the two-source and held-out questions (the Targets table's value), target 15 s. Latency leaves out the harness's pacing waits, and none of these 10-K asks waited after a rate-limit reply. The 10-K p50 was about 16% higher for the system and 33% higher for the baseline than in the previous run (688a60a, also of the development history); the code changed between the two runs, and the free model service's latency varies from run to run | [core/results.md](evaluation/core/results.md) |
+
+### Known limitations
+
+- **Synthetic ERP data.** The companies' vendors, invoices and payments come from a seeded generator, which also injects the anomalies; the anomaly results say nothing about real records.
+- **GBDT, not GNN.** The graph neural network scored lower than the gradient-boosted trees, so the stored anomaly scores come from the GBDT.
+- **Partly in-sample anomaly scores.** The model is fitted on the train window and then scores every transaction, so 68% of the stored scores are in-sample; only the test window is fully held out.
+- **The KG comparison shows reachability.** KG off can hardly reach the ERP facts the questions ask about, so the comparison shows that the KG route makes them reachable, not that retrieval got better. The live sample has 20 questions; it illustrates, it does not measure.
+- **Small benchmark.** 120 10-K questions, 80 of them numeric, and 15 of each database kind; the numeric match difference (+0.050) is within noise, on citation correct (+0.075) the paired bootstrap and McNemar readings disagree, and the anomaly 15/15 is in-sample.
+- **AtlasKV not yet run.** The Colab notebook is ready; there is no AtlasKV result yet.
+- **One free LLM provider.** Every question goes to the NVIDIA build API's free tier, and its latency varies from run to run. The `local` mode (an Ollama model on this machine) is a future option.
+- **Local-only demo.** The API, with its app page at `/app`, and the Streamlit dashboard listen on 127.0.0.1; nothing is deployed.
+- **"Across all years" shows only on template answers.** A question answered from the database alone gets a template answer that states the period of each query, "across all years" for a query with no dates (company_overview, anomaly_summary), even when the question names a year. When the model writes the answer from mixed evidence, it may leave that out.
+- **KG lists can be partial.** The fact lookup returns the 8 closest facts, so a list such as a company's suppliers can be incomplete. An answer that cites at least 2 of them when the lookup returned all 8 ends by saying the list may be incomplete; it gives no total.
+- **The dev retrieval table does not reproduce to the third decimal.** A re-run with the same code, data, models and index moved some dev-split values in the third decimal, and the cause is not found; the test-split table reproduced byte for byte on its last re-run.
+
+## Team modules
+
+Four contributors each built one module from a task brief in [docs/tasks/](docs/tasks/). The modules are merged into `main` on GitHub and are separate from the measured system: the core system imports none of them, so none of the numbers under [Results](#results) include them. Each result is as reported in the pull request; `python verify.py` does not recompute it.
+
+| Brief | Module | Files | Pull request | Contributor | Result |
+|---|---|---|---|---|---|
+| M3 | Baseline vector search: dense-only retrieval with FastEmbed and Qdrant | `rag_engine/contrib/` | [#6](https://github.com/afel6/SovereignFin-3M/pull/6), merge commit 1186c67 | [moathkhaled2k5](https://github.com/moathkhaled2k5) | Recall@5 on 100 sampled questions: 93/100 with the ticker filter, 86/100 without it |
+| M4 | SQL guard and chart conversion | `database/charts/` | [#4](https://github.com/afel6/SovereignFin-3M/pull/4), merge commit 2053e4e, and the maintainer's follow-up [#12](https://github.com/afel6/SovereignFin-3M/pull/12), merge commit e174bfd | [9yavi](https://github.com/9yavi) | 234 tests pass after #12; the known limits are listed in [#4](https://github.com/afel6/SovereignFin-3M/pull/4) and [#12](https://github.com/afel6/SovereignFin-3M/pull/12) |
+| M5 | Knowledge triple extractor for 10-K text | `atlas_kv/contrib/` | [#11](https://github.com/afel6/SovereignFin-3M/pull/11), merge commit 6f16549 | [mohammeddf503-beep](https://github.com/mohammeddf503-beep) | 56 offline tests pass; the live run and the precision on 20 hand-checked sample rows are not measured yet |
+| M6 | Dashboard API client | `frontend/api_client.py`, `frontend/connection.py` | [#5](https://github.com/afel6/SovereignFin-3M/pull/5), merge commit aa24b9e | [tahaelsanfaz](https://github.com/tahaelsanfaz) | 33 tests pass; statement and branch coverage of both files 100% |
+
+## Acknowledgements and data
+
+- **10-K question/answer dataset**: [virattt/financial-qa-10K](https://huggingface.co/datasets/virattt/financial-qa-10K) on Hugging Face, question/answer pairs over passages of SEC 10-K filings. `python -m data_pipeline.download` fetches the file `data/train-00000-of-00001.parquet` at revision `30e48b49ef40389cce6488b0bddef7d6f00f4c7a` and checks its SHA-256. Its source declares no license. The repository does not include the dataset file. Tracked files hold its text only where the evaluations and tests use it: the questions and gold answers of the sampled test questions (`evaluation/core/questions.csv` and `results.csv`), the answers the system and the baseline gave, the passage excerpts cited in `evaluation/kg/outcomes.jsonl`, two test fixtures and the dashboard screenshot in the slides.
+- **AtlasKV**: [HKUST-KnowComp/AtlasKV](https://github.com/HKUST-KnowComp/AtlasKV), MIT license. The Colab notebook clones it at commit `61e3abc` and patches it for the knowledge-graph study; it also downloads `unsloth/Llama-3.2-1B-Instruct`, which comes under the Llama 3.2 Community License.
+- **Models**: the embedding models `BAAI/bge-small-en-v1.5` (dense) and `Qdrant/bm25` (sparse), and the NVIDIA build API models `nvidia/nemotron-3.5-bolt-e4b` (plan) and `nvidia/nemotron-3-ultra-550b-a55b` (answer).
+- **Libraries**: LangGraph, FastAPI, Uvicorn, pydantic, httpx, qdrant-client, FastEmbed, psycopg, sqlglot, pandas, PyArrow, NumPy, scikit-learn, PyTorch, PyTorch Geometric, Streamlit, Matplotlib, Faker, pytest and Ruff, and the PostgreSQL and Qdrant servers, each under its own license.
 
 ## Contributing
 
@@ -85,3 +230,7 @@ uv run python scripts/gate.py
 - [AGENTS.md](AGENTS.md): repository rules for coding agents
 - [docs/contracts.md](docs/contracts.md): the fixed contracts
 - [docs/tasks/](docs/tasks/): task briefs
+
+## License
+
+The project's own code and documentation are under the [MIT License](LICENSE). It does not cover the third-party material the project uses, which keeps its own terms (details in [Acknowledgements and data](#acknowledgements-and-data)): the 10-K question/answer dataset, whose text some tracked files keep, declares no license; AtlasKV is under the MIT license; the Llama model that the Colab notebook downloads comes under the Llama 3.2 Community License.

@@ -7,10 +7,47 @@ from pydantic import BaseModel, Field, field_validator
 
 from atlas_kv.schema import Relation
 
-LOOKUP_NOT_IMPLEMENTED = "atlas_kv.lookup is not implemented yet (slice S5)."
+# Raised by stand-ins for a lookup that has no knowledge graph behind it.
+LOOKUP_NOT_IMPLEMENTED = "Knowledge-graph lookup is not available."
+KG_NOT_BUILT = "The knowledge graph is not built: run `uv run python -m atlas_kv build`."
+KG_MISMATCH = (
+    "The knowledge graph files are unreadable or do not match: "
+    "run `uv run python -m atlas_kv build` again."
+)
 _NUMBER_WORDS = re.compile(
     r"(?<![a-z])(?:thousand|million|billion|trillion)s?(?![a-z])", re.IGNORECASE
 )
+_SHARES_VENDOR = re.compile(
+    r"\b(shares?|sharing|shared|common|same)\s+(\w+\s+){0,2}(vendors?|suppliers?)\b"
+    r"|\b(vendors?|suppliers?)\s+in\s+common\b"
+)
+_PAYS_LATE = re.compile(
+    r"\b(pay|pays|paid|paying)\s+(\w+\s+){0,2}late\b|\blate\s+(payers?|payments?)\b"
+    r"|\bafter\s+(the\s+)?due\s+date\b|\boverdue\b|\bpast[- ]due\b"
+)
+_SECTOR = re.compile(r"\b(sectors?|industry|industries)\b")
+_COMPETES = re.compile(r"\b(competitors?|competes?|competing|rivals?)\b")
+_SUPPLIED_BY = re.compile(
+    r"\b(suppl(y|ies|ied|ier|iers|ying)|vendors?"
+    r"|(buy|buys|bought|purchase|purchases|purchased|source|sources|sourced)\s+from)\b"
+)
+
+
+def asked_relations(query: str) -> frozenset[str]:
+    """Return the relations the query asks about, or an empty set when it names none."""
+    text = query.casefold()
+    found = set()
+    if _SHARES_VENDOR.search(text):
+        found.add("shares_vendor_with")
+    if _PAYS_LATE.search(text):
+        found.add("pays_late_to")
+    if _SECTOR.search(text):
+        found.add("operates_in_sector")
+    if _COMPETES.search(text):
+        found.add("competes_with")
+    if not found & {"shares_vendor_with", "pays_late_to"} and _SUPPLIED_BY.search(text):
+        found.add("supplied_by")
+    return frozenset(found)
 
 
 def _is_numeric(text: str) -> bool:
@@ -49,6 +86,20 @@ class Fact(BaseModel):
     score: float
 
 
+class KGNotBuiltError(NotImplementedError):
+    """The knowledge-graph files are missing or do not match each other: run the build."""
+
+
 def lookup(query: str, tickers: list[str] | None = None, k: int = 8) -> list[Fact]:
-    """Return the k facts that best match the query, optionally limited to tickers."""
-    raise NotImplementedError(LOOKUP_NOT_IMPLEMENTED)
+    """Return the k facts that best match the query, optionally limited to tickers.
+
+    When the query asks about relations, only facts of those relations are candidates.
+
+    k < 1 or a blank query gives [] without reading anything. Raises KGNotBuiltError when the
+    knowledge graph is not built or its files do not match.
+    """
+    if k < 1 or not query.strip():
+        return []
+    from atlas_kv import index
+
+    return index.search(index.get_index(index.KG_DIR), query, tickers, k, asked_relations(query))

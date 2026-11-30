@@ -1,0 +1,32 @@
+[
+ {
+  "name": "rag",
+  "status": 200,
+  "body": "{\"answer\":\"Apple's total net sales were $383.3 billion in 2023 [1].\",\"outcome\":\"answered\",\"citations\":[{\"id\":\"0f3a9c1d2e4b5a69\",\"source\":\"rag\",\"ticker\":\"AAPL\",\"text\":\"Total net sales were $383,285 million in 2023, compared to $394,328 million in 2022, a decrease of 3%.\"}],\"chart\":null,\"route\":[\"rag\"],\"latency_ms\":0,\"mode\":\"cloud\",\"warnings\":[]}"
+ },
+ {
+  "name": "sql",
+  "status": 200,
+  "body": "{\"answer\":\"Results from the synthetic ERP data. late_payments for AAPL, invoices 2023-01-01 to 2023-12-31: 2 rows; late means paid more than 15 days after the due date [1]. Ticker AAPL; vendor id 17; vendor name Northwind Logistics; late count 4; average days late 21.50; maximum days late 30; late amount 48210.75 [2]. Ticker AAPL; vendor id 42; vendor name Contoso Supplies; late count 2; average days late 18.00; maximum days late 19; late amount 9120.00 [3].\",\"outcome\":\"answered\",\"citations\":[{\"id\":\"late_payments:AAPL:header\",\"source\":\"sql\",\"ticker\":\"AAPL\",\"text\":\"late_payments for AAPL, invoices 2023-01-01 to 2023-12-31: 2 rows; late means paid more than 15 days after the due date\"},{\"id\":\"late_payments:AAPL:17\",\"source\":\"sql\",\"ticker\":\"AAPL\",\"text\":\"Ticker AAPL; vendor id 17; vendor name Northwind Logistics; late count 4; average days late 21.50; maximum days late 30; late amount 48210.75\"},{\"id\":\"late_payments:AAPL:42\",\"source\":\"sql\",\"ticker\":\"AAPL\",\"text\":\"Ticker AAPL; vendor id 42; vendor name Contoso Supplies; late count 2; average days late 18.00; maximum days late 19; late amount 9120.00\"}],\"chart\":{\"chart_type\":\"bar\",\"title\":\"Late payments by vendor (synthetic ERP data)\",\"x_field\":\"vendor_name\",\"y_fields\":[\"late_count\"],\"data\":[{\"ticker\":\"AAPL\",\"vendor_id\":17,\"vendor_name\":\"Northwind Logistics\",\"late_count\":4,\"avg_days_late\":21.5,\"max_days_late\":30,\"late_amount\":48210.75},{\"ticker\":\"AAPL\",\"vendor_id\":42,\"vendor_name\":\"Contoso Supplies\",\"late_count\":2,\"avg_days_late\":18.0,\"max_days_late\":19,\"late_amount\":9120.0}]},\"route\":[\"sql\"],\"latency_ms\":0,\"mode\":\"cloud\",\"warnings\":[]}"
+ },
+ {
+  "name": "anomaly",
+  "status": 200,
+  "body": "{\"answer\":\"Highest stored anomaly scores in the synthetic ERP data. Transaction 90211 (TSLA, vendor Volt Parts, invoice 2023-11-02): amount 125000.00, anomaly score 0.981 (rank score, not a probability, model gnn-v1). Reasons: Amount is 14.2x the median of recent invoices from this vendor [1]. Transaction 90388 (TSLA, vendor Range Components, invoice 2023-11-06): amount 9950.00, anomaly score 0.912 (rank score, not a probability, model gnn-v1). Reasons: Paid on a weekend [2].\",\"outcome\":\"answered\",\"citations\":[{\"id\":\"90211\",\"source\":\"anomaly\",\"ticker\":\"TSLA\",\"text\":\"Transaction 90211 (TSLA, vendor Volt Parts, invoice 2023-11-02): amount 125000.00, anomaly score 0.981 (rank score, not a probability, model gnn-v1). Reasons: Amount is 14.2x the median of recent invoices from this vendor.\"},{\"id\":\"90388\",\"source\":\"anomaly\",\"ticker\":\"TSLA\",\"text\":\"Transaction 90388 (TSLA, vendor Range Components, invoice 2023-11-06): amount 9950.00, anomaly score 0.912 (rank score, not a probability, model gnn-v1). Reasons: Paid on a weekend.\"}],\"chart\":{\"chart_type\":\"table\",\"title\":\"Highest anomaly scores (synthetic ERP data)\",\"x_field\":null,\"y_fields\":[\"score\"],\"data\":[{\"transaction_id\":\"90211\",\"ticker\":\"TSLA\",\"vendor_id\":310,\"vendor_name\":\"Volt Parts\",\"amount\":125000.0,\"invoice_date\":\"2023-11-02\",\"score\":0.981,\"reasons\":\"Amount is 14.2x the median of recent invoices from this vendor\",\"model_version\":\"gnn-v1\",\"paid_on\":null},{\"transaction_id\":\"90388\",\"ticker\":\"TSLA\",\"vendor_id\":311,\"vendor_name\":\"Range Components\",\"amount\":9950.0,\"invoice_date\":\"2023-11-06\",\"score\":0.912,\"reasons\":\"Paid on a weekend\",\"model_version\":\"gnn-v1\",\"paid_on\":null}]},\"route\":[\"anomaly\"],\"latency_ms\":0,\"mode\":\"cloud\",\"warnings\":[]}"
+ },
+ {
+  "name": "kg_not_ready",
+  "status": 200,
+  "body": "{\"answer\":\"Apple's total net sales were $383.3 billion in 2023 [1].\",\"outcome\":\"answered\",\"citations\":[{\"id\":\"0f3a9c1d2e4b5a69\",\"source\":\"rag\",\"ticker\":\"AAPL\",\"text\":\"Total net sales were $383,285 million in 2023, compared to $394,328 million in 2022, a decrease of 3%.\"}],\"chart\":null,\"route\":[\"rag\",\"kg\"],\"latency_ms\":0,\"mode\":\"cloud\",\"warnings\":[\"KG_NOT_READY\"]}"
+ },
+ {
+  "name": "refused",
+  "status": 200,
+  "body": "{\"answer\":\"I can't help with that request. I answer questions about company filings and the synthetic ERP data.\",\"outcome\":\"refused\",\"citations\":[],\"chart\":null,\"route\":[],\"latency_ms\":0,\"mode\":\"cloud\",\"warnings\":[]}"
+ },
+ {
+  "name": "no_route",
+  "status": 200,
+  "body": "{\"answer\":\"I could not find a supported answer in the company filings or the synthetic ERP data.\",\"outcome\":\"not_found\",\"citations\":[],\"chart\":null,\"route\":[\"rag\"],\"latency_ms\":0,\"mode\":\"cloud\",\"warnings\":[]}"
+ }
+]

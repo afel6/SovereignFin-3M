@@ -15,7 +15,8 @@ jobs:
   lint-unit:
     name: lint-unit
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Core suite pytest locally: 337 s quiet, 1267 s on a loaded machine; 30 min keeps headroom.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +32,27 @@ jobs:
         run: bash .github/tests/test_path_guard.sh
       - name: Gate (uv sync --locked --all-groups, ruff check, ruff format --check, pytest --cov)
         run: python scripts/gate.py
+
+  verify:
+    # The grader check: verify.py uses the standard library only, so it runs on a plain
+    # interpreter with no uv and no install, the way a grader runs it.
+    name: verify (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Recompute the headline results from the committed per-row files
+        run: python verify.py
 
   integration:
     name: integration
@@ -74,4 +96,44 @@ jobs:
           uv run --no-sync python -m data_pipeline.synth --out-dir data
           uv run --no-sync python -m database.rebuild --database sovereignfin_test
       - name: Integration tests
-        run: uv run --no-sync pytest -m integration
+        run: uv run --no-sync pytest -m "integration and not needs_data"
+
+  web:
+    # The app UI: its tests, a build into an empty dist, a check that the committed single-file
+    # page and the recorded answers equal that build, and the checks on the built page.
+    # `npm run check:rebuild` deletes dist/index.html, builds, builds again on top and fails unless
+    # both pages have the same sha256; it leaves the from-empty page, so the git step proves the
+    # committed page equals a build into an empty dist that rebuilds to itself. No paths filter and
+    # no `if`: the build also reads README.md, evaluation/ and frontend/explorer/samples, and a
+    # skipped required check would let a stale page through.
+    name: web
+    runs-on: ubuntu-latest
+    # Locally npm ci 27-44 s, tests 64-67 s, check:rebuild (two builds) 32 s, test:dist 2-3 s; 15 min only catches a hang.
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: frontend/web/.nvmrc   # exact version the committed page was built with
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Install dependencies (exact lockfile)
+        run: npm ci
+      - name: Tests (vitest run, one shot)
+        run: npm test
+      - name: Build dist/index.html into an empty dist, then rebuild on top (same sha256)
+        run: npm run check:rebuild
+      - name: The committed dist/index.html and recorded.json equal the from-empty build
+        working-directory: .   # repository root: a git pathspec is relative to the current folder
+        run: |
+          stale="::error::frontend/web/dist/index.html or frontend/web/src/data/recorded.json is stale or not committed: merge main, then in frontend/web (Node from .nvmrc) run npm ci and npm run check:rebuild, and commit dist/index.html and src/data/recorded.json."
+          git ls-files --error-unmatch frontend/web/dist/index.html frontend/web/src/data/recorded.json > /dev/null || { echo "$stale"; exit 1; }
+          git diff --exit-code frontend/web/dist/index.html || { echo "$stale"; exit 1; }
+          git diff --exit-code --stat frontend/web/src/data/recorded.json || { echo "$stale"; exit 1; }
+      - name: Built-page checks (npm run test:dist)
+        run: npm run test:dist

@@ -43,6 +43,14 @@ ui = [
     "streamlit>=1.67.0",
     { include-group = "api" },
 ]
+# The orchestrator service: LangGraph graph, SQLite checkpointer, Postgres queries, retrieval.
+server = [
+    "langgraph>=1.2.24,<1.3",
+    "langgraph-checkpoint-sqlite>=3.1.3,<4",
+    "psycopg[binary]>=3.3.9",
+    { include-group = "api" },
+    { include-group = "rag" },
+]
 eval = [
     "pandas>=3.1.1",
     "matplotlib>=3.11.2",
@@ -95,8 +103,10 @@ markers = [
     "needs_data: needs downloaded data or models; run with `pytest -m needs_data`",
 ]
 
-# Coverage counts core packages only. The gate script runs `pytest --cov`, which applies
-# fail_under; a plain `pytest` run (for example on one contributor folder) measures nothing.
+# Coverage counts the core packages, the fallback UI, the chart (database/charts/) and
+# dashboard (frontend/) contributor folders and the root verify.py. The gate script runs
+# `pytest --cov`, which applies fail_under; a plain `pytest` run (for example on one
+# contributor folder) measures nothing.
 [tool.coverage.run]
 source = [
     "data_pipeline",
@@ -106,12 +116,14 @@ source = [
     "atlas_kv",
     "orchestrator",
     "evaluation",
+    "frontend",
+    "verify",
+    "verify_rules",
 ]
 omit = [
     "*/tests/*",
     "data_pipeline/clean/*",
     "database/tenk/*",
-    "database/charts/*",
     "rag_engine/contrib/*",
     "atlas_kv/contrib/*",
     "evaluation/safety/*",

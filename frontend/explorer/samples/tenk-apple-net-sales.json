@@ -1,0 +1,8 @@
+{
+ "q": "What were Apple's total net sales in 2023?",
+ "status": 200,
+ "elapsed_s": 2.94,
+ "body": "{\"answer\":\"Apple's total net sales in 2023 were $383.3 billion [1].\",\"outcome\":\"answered\",\"citations\":[{\"id\":\"4af136b4af357c12\",\"source\":\"rag\",\"ticker\":\"AAPL\",\"text\":\"Fiscal Year Highlights The Company's total net sales were $383.3 billion and net income was $97.0 billion during 2023. The Company's total net sales decreased 3% or $11.0 billion during 2023 compared to 2022. The weakness in foreign currencies relative to the U.S. dollar accounted for more than the entire year-over-year decrease in total net sales, which consisted primarily of lower net sales of Mac and iPhone, partially offset by higher net sales of Services.\"}],\"chart\":null,\"route\":[\"rag\"],\"latency_ms\":2924,\"mode\":\"cloud\",\"warnings\":[],\"trace\":[{\"step\":\"plan\",\"ms\":1539,\"status\":\"ok\"},{\"step\":\"rag\",\"ms\":37,\"status\":\"ok\"},{\"step\":\"sql\",\"ms\":0,\"status\":\"skipped\"},{\"step\":\"anomaly\",\"ms\":0,\"status\":\"skipped\"},{\"step\":\"kg\",\"ms\":0,\"status\":\"skipped\"},{\"step\":\"write\",\"ms\":1340,\"status\":\"ok\"},{\"step\":\"check\",\"ms\":1,\"status\":\"ok\"},{\"step\":\"chart\",\"ms\":0,\"status\":\"ok\"}]}",
+ "recorded_at": "2026-11-29T05:02:08Z",
+ "commit": "eeb921d"
+}

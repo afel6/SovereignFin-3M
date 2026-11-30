@@ -68,7 +68,9 @@ Body AskRequest:
   question: str          1..2000 characters after stripping leading and trailing whitespace
   mode: "local" | "cloud" = "cloud"
   thread_id: str | None  at most 64 characters from [A-Za-z0-9_-]
-An invalid body returns 422 (FastAPI default error body).
+A body over 32 KiB (32768 bytes) returns 413 {"detail": "Request body too large"}.
+An invalid body returns 422 {"detail": [...]}: FastAPI's error list, where each error has type,
+loc and msg and never the submitted input.
 ```
 
 ```contract ask-response
@@ -83,7 +85,7 @@ An invalid body returns 422 (FastAPI default error body).
   warnings: list[str]
 
 Citation:
-  id: str
+  id: str                opaque; clients must not parse it
   source: "rag" | "sql" | "anomaly" | "kg"
   ticker: str | null
   text: str              at most 500 characters
@@ -91,7 +93,19 @@ Citation:
 outcome meanings: answered = an answer backed by citations; not_found = the evidence does not
 contain the answer; refused = the request is declined; clarify = the answer asks the user to make
 the question more specific.
+answered has at least 1 citation; not_found, refused and clarify have citations [] and
+chart null.
+route lists the tools that ran, in the order rag, sql, anomaly, kg; it is [] when no tool ran.
 IDs are strings in JSON.
+Every string the server sends is untrusted plain text: answer, warnings, each Citation field, the
+chart title, field names and cells, and the detail of an error reply. Clients show them as text,
+never as HTML or Markdown, and never make a link in them clickable.
+answer may contain line breaks ("\n"), for example a blank line and a heading line before the
+stored anomaly hits; clients keep them.
+An answer may state the period its named-query rows cover; for a query with no dates
+(company_overview, anomaly_summary) that is "across all years", even when the question names a year.
+An answer that cites knowledge-graph facts may end with "These are only the closest matches the
+knowledge graph returned, so the list may be incomplete."
 ```
 
 ```contract modes-and-errors
@@ -107,9 +121,18 @@ Not configured -> 503 with exactly one of these bodies:
   local:                     {"detail": "Local mode is not configured on this machine."}
   cloud, nvidia:             {"detail": "Cloud mode is not configured: set NVIDIA_API_KEY."}
   cloud, openai_compatible:  {"detail": "Cloud mode is not configured: set SF_LLM_BASE_URL and SF_LLM_API_KEY."}
+  cloud, unknown provider:   {"detail": "Cloud mode is not configured: set SF_LLM_PROVIDER to nvidia, openai_compatible or stub."}
+LLM rate limit reached -> 503 {"detail": "LLM unavailable"} and the header Retry-After: 20
 Any other LLM error -> 503 {"detail": "LLM unavailable"}
-A dependency that is down -> 503 {"detail": "<component> unavailable"}
-Invalid body -> 422 (FastAPI default)
+Qdrant down, or the retrieval index or models missing -> 503 {"detail": "Qdrant unavailable"}
+PostgreSQL down, or a database query fails or times out -> 503 {"detail": "Postgres unavailable"}
+Any other server error -> 500 {"detail": "Internal error"}
+POST /ask body over 32 KiB (32768 bytes) -> 413 {"detail": "Request body too large"}, before the
+  body is parsed: a larger Content-Length is refused before any of the body is read, a body sent
+  without one as soon as more than 32 KiB has arrived. A body of exactly 32768 bytes is within
+  the limit.
+Invalid body -> 422 {"detail": [{"type": ..., "loc": [...], "msg": ...}, ...]}: FastAPI's error
+  list without its "input" and "ctx" fields, so it never echoes the submitted input.
 Responses never contain key values.
 ```
 
@@ -118,18 +141,22 @@ LLM: 20 s per attempt; at most 2 retries (3 attempts) on 429, 5xx or timeout, wi
      1 s, then 4 s.
 Qdrant: 5 s.  Postgres: statement timeout 5 s.
 /ask is capped at 90 s in total; past that the server returns 503 {"detail": "LLM unavailable"}.
-Worst case is about 3 LLM calls x 3 attempts x 20 s.
+At most 2 LLM calls per question (plan, then answer). A call may add one JSON repair request,
+and a request whose reply is empty is sent once more; the 90 s cap bounds the total.
 Target: /ask p95 at most 15 s on the reference laptop, excluding 429 backoff.
 ```
 
 ```contract server-and-mock
 The server binds 127.0.0.1:8000.
 CORS allows http://localhost:5173 and http://localhost:8501 only.
-Mock server: same models and status codes, canned answers chosen by keyword in the question:
+Mock server: same models, and the same 413 and 422 replies; canned answers chosen by keyword
+in the question:
   "revenue"     -> route rag, with citations
   "late"        -> route sql, with a bar chart
   "anomal"      -> route anomaly, with a table chart
   mode "local"  -> 503 {"detail": "Local mode is not configured on this machine."}
+The mock server has no Host check (a request whose Host is not 127.0.0.1 or localhost gets 400
+from the real server only) and sends no other 500 or 503 than the mode "local" one.
 Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 ```
 

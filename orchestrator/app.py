@@ -1,0 +1,290 @@
+"""HTTP API: POST /ask answers a question through the graph, POST /ask/stream sends the same
+answer as server-sent events with each step as it runs, GET /health reports the services.
+
+The read-only dashboard routes (/api/dashboard/*) and the app page (/app) come from
+orchestrator.dashboard.routes, behind the same Host check and request guards.
+
+Run it with `uv run --env-file .env python -m orchestrator` (binds 127.0.0.1:8000).
+"""
+
+import logging
+import os
+
+os.environ["HF_HUB_OFFLINE"] = "1"
+for _tracing_name in (
+    "LANGSMITH_TRACING_V2",
+    "LANGCHAIN_TRACING_V2",
+    "LANGSMITH_TRACING",
+    "LANGCHAIN_TRACING",
+):
+    os.environ[_tracing_name] = "false"
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+import asyncio  # noqa: E402
+import sys  # noqa: E402
+import time  # noqa: E402
+from collections.abc import AsyncIterator, Callable  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+from contextlib import ExitStack, asynccontextmanager  # noqa: E402
+from functools import partial  # noqa: E402
+from typing import NamedTuple  # noqa: E402
+
+import psycopg  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
+from langgraph.checkpoint.base import BaseCheckpointSaver  # noqa: E402
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
+from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
+from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
+
+from database.queries import QueryError  # noqa: E402
+from orchestrator import graph, llm, safety, startup, stream  # noqa: E402
+from orchestrator.api_contract import (  # noqa: E402
+    AskRequest,
+    AskResponse,
+    ErrorDetail,
+    HealthComponents,
+    HealthResponse,
+)
+from orchestrator.dashboard import routes as dashboard_routes  # noqa: E402
+from orchestrator.http_guards import ASK_PATH, ASK_STREAM_PATH, add_request_guards  # noqa: E402
+from orchestrator.mock_server import ALLOWED_ORIGINS  # noqa: E402
+from orchestrator.startup import CHECKPOINT_PATH  # noqa: E402
+from orchestrator.startup import StartupError as StartupError  # noqa: E402
+from rag_engine import api as rag_api  # noqa: E402
+from rag_engine.store import RetrievalError  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
+ASK_WORKERS = 4
+ASK_TIMEOUT_S = 90.0
+GRAPH_DEADLINE_S = 88.0
+RETRY_AFTER_S = "20"
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+POSTGRES_CONNECT_TIMEOUT_S = 2
+WARM_UP_QUERY = "warm up"
+HEALTH_QUERY = "health"
+MS_PER_SECOND = 1000
+REDACTED_LOGGERS = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+# Secrets the server never uses; it drops them from its environment once the log filter has them.
+UNUSED_SECRET_NAMES = (
+    "DATABASE_URL_OWNER",
+    "DATABASE_URL_ADMIN",
+    "POSTGRES_PASSWORD",
+    "SF_OWNER_PASSWORD",
+)
+
+ERROR_RESPONSES = {500: {"model": ErrorDetail}, 503: {"model": ErrorDetail}}
+LLM_UNAVAILABLE = "LLM unavailable"
+QDRANT_UNAVAILABLE = "Qdrant unavailable"
+POSTGRES_UNAVAILABLE = "Postgres unavailable"
+INTERNAL_ERROR = "Internal error"
+
+
+def check_startup() -> None:
+    """Run the checks that must pass before the server binds its port, on this module's
+    CHECKPOINT_PATH, the checkpoint database the lifespan opens."""
+    startup.check_startup(CHECKPOINT_PATH)
+
+
+def _install_redaction() -> Callable[[], None]:
+    """Hide secret values in every log handler; the result undoes it."""
+    secret_filter = safety.RedactSecretsFilter()
+    root = logging.getLogger()
+    added = None
+    if not root.handlers:
+        added = logging.StreamHandler(sys.stderr)
+        root.addHandler(added)
+    handlers = [h for name in REDACTED_LOGGERS for h in logging.getLogger(name).handlers]
+    for handler in handlers:
+        handler.addFilter(secret_filter)
+
+    def remove() -> None:
+        for handler in handlers:
+            handler.removeFilter(secret_filter)
+        if added is not None:
+            root.removeHandler(added)
+
+    return remove
+
+
+def _hide_unused_secrets() -> Callable[[], None]:
+    """Remove UNUSED_SECRET_NAMES from the environment; the result puts them back."""
+    hidden = {name: os.environ.pop(name) for name in UNUSED_SECRET_NAMES if name in os.environ}
+    return lambda: os.environ.update(hidden)
+
+
+@asynccontextmanager
+async def _run_lifespan(
+    app: FastAPI, checkpointer: BaseCheckpointSaver | None, warm_up: bool
+) -> AsyncIterator[None]:
+    with ExitStack() as stack:
+        stack.callback(_install_redaction())
+        stack.callback(_hide_unused_secrets())
+        startup.check_loopback()
+        saver = checkpointer
+        if saver is None:
+            conn = startup.open_checkpoint_db(CHECKPOINT_PATH)
+            stack.callback(conn.close)
+            # Only langgraph's own safe types are revived, never a class a checkpoint names.
+            saver = SqliteSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=None))
+        app.state.graphs = graph.build_graphs(saver)
+        pool = ThreadPoolExecutor(max_workers=ASK_WORKERS, thread_name_prefix="ask")
+        app.state.pool = pool
+        stack.callback(pool.shutdown, wait=False, cancel_futures=True)
+        if warm_up:
+            _warm_up()
+        yield
+
+
+def _warm_up() -> None:
+    try:
+        rag_api.search(WARM_UP_QUERY, k=1)
+    except Exception as exc:
+        logger.warning("Warm-up search failed: %s", type(exc).__name__)
+
+
+class _Failure(NamedTuple):
+    """A failed run as /ask answers it: the status, the one-line detail, a Retry-After or not."""
+
+    status: int
+    detail: str
+    retry_after: bool = False
+
+
+def _error_reply(failure: _Failure) -> JSONResponse:
+    headers = {"Retry-After": RETRY_AFTER_S} if failure.retry_after else None
+    content = {"detail": failure.detail}
+    return JSONResponse(status_code=failure.status, content=content, headers=headers)
+
+
+def _map_error(exc: Exception, path: str) -> _Failure:
+    if isinstance(exc, llm.LLMError):
+        if exc.kind == "not_configured":
+            return _Failure(503, str(exc))
+        return _Failure(503, LLM_UNAVAILABLE, retry_after=exc.kind == "rate_limited")
+    if isinstance(exc, RetrievalError):
+        return _Failure(503, QDRANT_UNAVAILABLE)
+    if isinstance(exc, QueryError):
+        return _Failure(503, POSTGRES_UNAVAILABLE)
+    logger.error("POST %s failed: %s", path, type(exc).__name__)
+    return _Failure(500, INTERNAL_ERROR)
+
+
+async def _run(
+    app: FastAPI, request: AskRequest, feed: stream.StepFeed | None = None
+) -> AskResponse | _Failure:
+    """The /ask reply, or how /ask words its failure; with `feed`, the run reports its steps to
+    it (POST /ask/stream)."""
+    path = ASK_PATH if feed is None else ASK_STREAM_PATH
+    started = time.perf_counter()
+    work: asyncio.Future[AskResponse] | None = None
+    try:
+        llm.ensure_configured(request.mode)
+        deadline = time.monotonic() + GRAPH_DEADLINE_S
+        run = (
+            graph.answer
+            if feed is None
+            else partial(graph.answer, on_step=feed.on_step, cancelled=feed.cancelled)
+        )
+        work = asyncio.get_running_loop().run_in_executor(
+            app.state.pool, run, app.state.graphs, request, deadline
+        )
+        response = await asyncio.wait_for(work, ASK_TIMEOUT_S)
+    except TimeoutError as exc:
+        if work is not None and work.cancelled():  # the cap, not a TimeoutError from the graph
+            return _Failure(503, LLM_UNAVAILABLE)
+        return _map_error(exc, path)
+    except Exception as exc:
+        return _map_error(exc, path)
+    latency_ms = max(0, round((time.perf_counter() - started) * MS_PER_SECOND))
+    return response.model_copy(update={"latency_ms": latency_ms, "mode": request.mode})
+
+
+async def _answer(app: FastAPI, request: AskRequest) -> AskResponse | JSONResponse:
+    """The reply of POST /ask."""
+    reply = await _run(app, request)
+    return reply if isinstance(reply, AskResponse) else _error_reply(reply)
+
+
+async def _stream_outcome(
+    app: FastAPI, request: AskRequest, feed: stream.StepFeed
+) -> stream.Outcome:
+    """The /ask reply for the stream, or the detail line of the /ask error reply."""
+    reply = await _run(app, request, feed)
+    return reply if isinstance(reply, AskResponse) else reply.detail
+
+
+def create_app(checkpointer: BaseCheckpointSaver | None = None, warm_up: bool = True) -> FastAPI:
+    """Build the API; the lifespan compiles the graphs and starts the worker pool."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with _run_lifespan(app, checkpointer, warm_up):
+            yield
+
+    app = FastAPI(title="SovereignFin-3M API", version="0.1.0", lifespan=lifespan)
+    add_request_guards(app)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=ALLOWED_ORIGINS,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+        allow_credentials=False,
+    )
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+    app.include_router(dashboard_routes.make_router())
+
+    @app.post(ASK_PATH, response_model=AskResponse, responses=ERROR_RESPONSES)
+    async def ask(request: AskRequest) -> Response | AskResponse:
+        return await _answer(app, request)
+
+    @app.post(ASK_STREAM_PATH, response_class=stream.EventStream, status_code=200)
+    async def ask_stream(request: AskRequest) -> stream.EventStream:
+        return stream.stream_run(partial(_stream_outcome, app, request))
+
+    @app.get("/health", response_model=HealthResponse)
+    def health() -> HealthResponse:
+        components = HealthComponents(
+            llm=_status(_llm_up()), qdrant=_status(_qdrant_up()), postgres=_status(_postgres_up())
+        )
+        up = components.llm == components.qdrant == components.postgres == "up"
+        return HealthResponse(status="ok" if up else "degraded", components=components)
+
+    return app
+
+
+def _status(up: bool) -> str:
+    return "up" if up else "down"
+
+
+def _llm_up() -> bool:
+    try:
+        llm.ensure_configured("cloud")
+    except Exception:
+        return False
+    return True
+
+
+def _qdrant_up() -> bool:
+    try:
+        rag_api.search(HEALTH_QUERY, k=1)
+    except Exception:
+        return False
+    return True
+
+
+def _postgres_up() -> bool:
+    url = os.environ.get("DATABASE_URL", "")
+    if not url:
+        return False
+    try:
+        with psycopg.connect(url, connect_timeout=POSTGRES_CONNECT_TIMEOUT_S):
+            pass
+    except Exception:
+        return False
+    return True
+
+
+app = create_app()

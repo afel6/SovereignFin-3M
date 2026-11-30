@@ -29,17 +29,20 @@ jobs:
           set -f                                   # no globbing of allowlist words
           LEAD="afel6"
           # GitHub logins are case-insensitive: keys below are lowercase and so is the author.
-          # One line per contributor. Prefixes MUST end with "/".
+          # One line per contributor. Prefixes MUST end with "/". `exclude` names
+          # maintainer-owned folders inside an allowed prefix; they stay blocked in any letter case.
+          # `allow` matches case-sensitively, so a case variant of an allowed prefix is blocked.
           author="${AUTHOR,,}"
+          exclude=""
           case "$author" in
             "$LEAD")              exit 0 ;;
             tsaeedsaifullah-blip) allow="data_pipeline/clean/ database/tenk/" ;;
             moathkhaled2k5)       allow="rag_engine/contrib/" ;;
             9yavi)                allow="database/charts/" ;;
             mohammeddf503-beep)   allow="atlas_kv/contrib/" ;;
-            tahaelsanfaz)         allow="frontend/" ;;
+            tahaelsanfaz)         allow="frontend/" exclude="frontend/fallback/ frontend/web/" ;;
             ahmedkarrar742-afk)   allow="evaluation/safety/" ;;
-            mdxflame23)           allow="evaluation/benchmark/ docs/presentation/" ;;
+            mdxflame23)           allow="evaluation/benchmark/ docs/presentation/" exclude="docs/presentation/core/" ;;
             *) echo "::error::No allowlist entry for this PR author; ask the lead."; exit 1 ;;
           esac
           if [ "${CHANGED:-0}" -ge 3000 ]; then    # files API returns at most 3000 files
@@ -50,11 +53,12 @@ jobs:
           bad=0
           while IFS= read -r f; do
             [ -n "$f" ] || continue
-            case "$f" in
+            lf="${f,,}"                            # deny checks fold case: Windows/macOS checkouts do
+            case "$lf" in
               .github/*|.claude/*|.cursor/*|.gemini/*) reason=protected ;;
               */.claude/*|*/.cursor/*|*/.gemini/*) reason=protected ;;   # nested agent config
-              *) case "${f##*/}" in
-                   CODEOWNERS|AGENTS.md|AGENTS.override.md|CLAUDE.md|CLAUDE.local.md|GEMINI.md|.cursorrules) reason=protected ;;
+              *) case "${lf##*/}" in
+                   codeowners|agents.md|agents.override.md|claude.md|claude.local.md|gemini.md|.cursorrules) reason=protected ;;
                    *) reason=outside ;;
                  esac ;;
             esac
@@ -62,12 +66,15 @@ jobs:
               for p in $allow; do
                 case "$f" in "$p"*) reason=ok ;; esac
               done
+              for p in ${exclude,,}; do
+                case "$lf" in "$p"*) reason=excluded ;; esac
+              done
             fi
             if [ "$reason" != ok ]; then
               printf 'BLOCKED (%s): %q\n' "$reason" "$f"   # %q + prefix: no workflow-command injection
               bad=1
             fi
           done <<< "$files"
-          [ "$bad" = 0 ] || echo "::error::PR changes files outside the author's allowlist (see BLOCKED lines)."
+          [ "$bad" = 0 ] || echo "::error::PR changes files outside the author's allowlist or in a maintainer-owned folder (see BLOCKED lines)."
           exit "$bad"
           # --- guard end

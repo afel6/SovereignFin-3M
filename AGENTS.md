@@ -1,13 +1,23 @@
 # AGENTS.md
 
-Repository rules for coding agents. Read this file before any change.
+A short section for graders, then the repository rules for coding agents. Read this file before any change.
+
+## For graders
+
+Run these from the repository root. The claims table and details are in [README.md](README.md#for-graders).
+
+- `python verify.py`: run it with plain `python` (any 3.11 or newer), not through `uv run`. Standard library only: no install, no network, no keys, about 1 s. It recomputes the 72 headline claims from committed per-row files, prints PASS/FAIL per claim and exits 0 only if all pass. `python verify.py --list` prints the claims table.
+- Offline test suite: `pip install uv`, then `uv sync --all-groups --locked`, then `uv run pytest`. It needs Python 3.13 (uv downloads it when it is missing) and installs PyTorch CPU wheels; the tests take about 6 minutes on a quiet machine after the install. The LLM is stubbed, so no key, Docker or database is needed.
+- Recorded answers: open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser (no server). It replays answers recorded from the live system and does not call the API.
+- App page: open [frontend/web/dist/index.html](frontend/web/dist/index.html) in a browser (no server). It shows the recorded snapshot.
+- The live system is optional and needs Docker and a free NVIDIA build API key: see [Run it from scratch](README.md#run-it-from-scratch).
 
 ## All agents
 
 ### Project
 
 SovereignFin-3M is a local-first financial question-answering engine (university project).
-A FastAPI endpoint (`/ask`) runs a LangGraph supervisor that routes a question to retrieval over SEC 10-K question/answer snippets (Qdrant), named read-only SQL over a synthetic ERP database (PostgreSQL), anomaly scores from a graph neural network, and knowledge-graph fact retrieval, then returns a cited answer with an optional chart.
+A FastAPI endpoint (`/ask`) runs a LangGraph supervisor that routes a question to retrieval over SEC 10-K question/answer snippets (Qdrant), named read-only SQL over a synthetic ERP database (PostgreSQL), stored anomaly scores from a gradient-boosted tree model (a graph neural network was evaluated and scored lower), and knowledge-graph fact retrieval, then returns a cited answer with an optional chart.
 The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default); everything else runs locally.
 
 ### Setup and commands
@@ -20,7 +30,7 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default); ev
 ### Tests
 
 - Write the failing pytest test first, then the code.
-- Mark tests that need PostgreSQL with `integration` and tests that need downloaded data or models with `needs_data`. Both are deselected by default; run them with `uv run pytest -m "integration or needs_data" <path>`.
+- Mark tests that need PostgreSQL with `integration` and tests that need downloaded data or models with `needs_data`. Both are deselected by default; run them with `uv run --env-file .env pytest -m "integration or needs_data" <path>`.
 - Express every condition through a marker or a fixture; the repository has no `skip`, `skipif`, `importorskip` or `xfail`.
 - Keep tests offline: set `SF_LLM_PROVIDER=stub` for the LLM, and use `httpx.MockTransport` or FastAPI's `TestClient` for HTTP.
 
@@ -40,6 +50,7 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default); ev
 - Write SQL with parameters only (psycopg `%s` or `%(name)s`). Pass values as parameters and keep them out of SQL text.
 - Use the read-only `DATABASE_URL` in query-time code.
 - Make CLIs print one friendly line and exit non-zero on an expected failure.
+- Keep functions under 50 lines, nesting at most 4 levels deep and files to about 400 lines; pull request reviews grade code against these limits.
 
 ### Commits
 

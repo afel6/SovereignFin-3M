@@ -1,9 +1,13 @@
 """Contract tests for the HTTP models (docs/contracts.md section 3)."""
 
+import json
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from orchestrator.api_contract import (
+    TRACE_ORDER,
     AskRequest,
     AskResponse,
     ChartSpec,
@@ -11,6 +15,7 @@ from orchestrator.api_contract import (
     ErrorDetail,
     HealthComponents,
     HealthResponse,
+    TraceStep,
 )
 
 
@@ -317,3 +322,38 @@ def test_health_component_unknown_refused():
 def test_error_detail():
     """Fails if the FastAPI-style detail body is refused."""
     assert ErrorDetail(detail="x").detail == "x"
+
+
+# ---- TraceStep ----
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"step": "plan", "ms": -1, "status": "ok"},
+        {"step": "guard", "ms": 0, "status": "ok"},
+        {"step": "plan", "ms": 0, "status": "done"},
+    ],
+)
+def test_trace_step_out_of_range_refused(fields):
+    """Fails if TraceStep accepts a negative ms, an unknown step or an unknown status."""
+    with pytest.raises(ValidationError):
+        TraceStep(**fields)
+
+
+def test_trace_is_the_last_optional_field_and_the_order_is_fixed():
+    """Fails if trace moves from last place, is required, or TRACE_ORDER changes."""
+    assert list(AskResponse.model_fields)[-1] == "trace"
+    assert response().trace is None
+    assert TRACE_ORDER == ("plan", "rag", "sql", "anomaly", "kg", "write", "check", "chart")
+
+
+def test_reply_without_trace_is_written_as_before():
+    """Fails if a reply with no trace gains a "trace" key, so old bodies no longer round-trip."""
+    recorded = Path(__file__).parent / "data" / "ask_replies_before_trace.json"
+    for record in json.loads(recorded.read_text(encoding="utf-8")):
+        assert AskResponse.model_validate_json(record["body"]).model_dump_json() == record["body"]
+    traced = response(trace=[TraceStep(step="plan", ms=3, status="ok")])
+    assert json.loads(traced.model_dump_json())["trace"] == [
+        {"step": "plan", "ms": 3, "status": "ok"}
+    ]
