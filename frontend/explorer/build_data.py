@@ -231,6 +231,10 @@ def _count_rows(path: Path) -> str:
     return str(len(_csv_rows(path)))
 
 
+def _question_arm_pairs(path: Path) -> str:
+    return str(len({(r["id"], r["arm"]) for r in _csv_rows(path)}))
+
+
 def _distinct_tickers(path: Path) -> str:
     return str(len({r["ticker"] for r in _csv_rows(path)}))
 
@@ -249,8 +253,8 @@ SIZES: tuple[tuple[str, str, Callable[[Path], str]], ...] = (
     ("10-K Q/A snippets after cleaning", CONTRACTS, _pattern_size(r"(\d+) rows are kept")),
     ("Synthetic ERP transactions", RDL_RESULTS, _pattern_size(r"\d+% of (\d+)\)")),
     ("Synthetic vendors", KG_RESULTS, _pattern_size(r"of the (\d+) vendor names")),
-    ("Benchmark questions", QUESTIONS, _count_rows),
-    ("Benchmark asks recorded (both arms)", RUNS, _count_rows),
+    ("Core benchmark questions", QUESTIONS, _count_rows),
+    ("Benchmark answers recorded (one per question and arm)", RUNS, _question_arm_pairs),
     ("Knowledge-graph questions (retrieval level)", OUTCOMES, _level_count(LEVEL_RETRIEVAL)),
     ("Knowledge-graph questions asked live", OUTCOMES, _level_count(items.LEVEL_LIVE)),
 )

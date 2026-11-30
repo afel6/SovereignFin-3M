@@ -174,13 +174,35 @@ def test_sizes_equal_their_sources(page_data: dict[str, Any]) -> None:
         build_data.RDL_RESULTS: [_first_group(build_data.RDL_RESULTS, r"\d+% of (\d+)\)")],
         build_data.KG_RESULTS: [_first_group(build_data.KG_RESULTS, r"of the (\d+) vendor names")],
         build_data.QUESTIONS: [str(len(read_csv(r, build_data.QUESTIONS)))],
-        build_data.RUNS: [str(len(read_csv(r, build_data.RUNS)))],
+        build_data.RUNS: [str(len({(x["id"], x["arm"]) for x in read_csv(r, build_data.RUNS)}))],
         build_data.OUTCOMES: [_levels("retrieval"), _levels("live")],
     }
     got: dict[str, list[str]] = defaultdict(list)
     for size in page_data["sizes"]:
         got[size["source"]].append(size["value"])
     assert dict(got) == expected
+
+
+QUESTIONS_LABEL = "Core benchmark questions"
+ANSWERS_LABEL = "Benchmark answers recorded (one per question and arm)"
+
+
+def test_answer_size_counts_question_arm_pairs(root: Path, run_main: RunMain) -> None:
+    # catches a size that counts run rows (a re-asked pair twice) or labels that name other units
+    runs = read_csv(root, build_data.RUNS)
+    with (root / build_data.RUNS).open("a", encoding="utf-8", newline="") as handle:
+        csv.DictWriter(handle, fieldnames=list(runs[0])).writerow(runs[0])
+    assert run_main()[0] == 0
+    sizes = {s["source"]: s for s in read_data(_page(root))["sizes"]}
+    pairs = {(r["id"], r["arm"]) for r in runs}
+    assert sizes[build_data.RUNS] == {
+        "label": ANSWERS_LABEL,
+        "value": str(len(pairs)),
+        "source": build_data.RUNS,
+    }
+    questions = read_csv(root, build_data.QUESTIONS)
+    assert sizes[build_data.QUESTIONS]["label"] == QUESTIONS_LABEL
+    assert sizes[build_data.QUESTIONS]["value"] == str(len(questions))
 
 
 def test_recorded_commit_and_dates(page_data: dict[str, Any]) -> None:
@@ -353,8 +375,9 @@ def test_benchmark_verdicts_equal_scorer_results(page_data: dict[str, Any]) -> N
         for i in _items(page_data, "benchmark")
         for a in i["answers"]
     ]
-    assert dict(got) == _results_verdicts()
-    assert len(got) == len(_results_verdicts())
+    expected = _results_verdicts()
+    assert dict(got) == expected
+    assert len(got) == len(expected)
 
 
 def test_reply_and_kg_answers_have_no_verdicts(page_data: dict[str, Any]) -> None:
