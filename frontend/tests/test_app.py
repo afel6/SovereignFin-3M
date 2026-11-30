@@ -10,7 +10,9 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
-UNTRUSTED = "<img src=https://example.invalid/track> **text**"
+UNTRUSTED = (
+    "<img src=https://example.invalid/track> **text** <b>bold</b> [link](https://example.com)"
+)
 # Only catches a hang: a cold interpreter start usually takes a few seconds.
 PROCESS_TIMEOUT_SECONDS = 120
 # Only catches a hang: one app run usually takes well under a second.
@@ -236,8 +238,60 @@ def test_connection_loss_and_recovery(monkeypatch):
 def test_citation_reference_is_visible_as_plain_text(dashboard):
     at, _, reply = dashboard
     reply["citations"][0]["id"] = UNTRUSTED
-    reply["answer"] = "First line\nSecond line"
+    reply["answer"] = "Line one.\n\nLine two."
     submit(at.run())
     assert f"Reference: {UNTRUSTED}" in [item.value for item in at.text]
-    assert reply["answer"] in [item.value for item in at.text]
+    assert "Line one.\n\nLine two." in [item.value for item in at.text]
     assert all(UNTRUSTED not in item.value for item in at.markdown)
+
+
+def sidebar_text(at):
+    return [item.value for item in at.sidebar.text]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "words"),
+    [
+        ("answered", "Answered"),
+        ("not_found", "Not found"),
+        ("refused", "Refused"),
+        ("clarify", "Needs clarification"),
+    ],
+)
+def test_outcome_words(dashboard, outcome, words):
+    at, _, reply = dashboard
+    reply["outcome"] = outcome
+    if outcome != "answered":
+        reply["citations"] = []
+    assert words in [item.value for item in submit(at.run()).text]
+
+
+def test_unavailable_detail_is_plain_text(dashboard, api):
+    at, _, _ = dashboard
+    api.detail = UNTRUSTED
+    submit(at.run())
+    assert not at.exception
+    assert UNTRUSTED in [item.value for item in at.text]
+    assert all(UNTRUSTED not in item.value for item in [*at.markdown, *at.error])
+
+
+def test_history_keeps_the_latest_50_questions(dashboard):
+    at, requests, _ = dashboard
+    at.run()
+    for number in range(51):
+        submit(at, f"Question {number}")
+    questions = [message.text[0].value for message in at.chat_message if message.name == "user"]
+    assert questions == [f"Question {number}" for number in range(1, 51)]
+    assert len(requests) == 51
+    assert "Showing the latest 50 questions in this session." in [item.value for item in at.caption]
+
+
+def test_refresh_connection_reads_health_again(dashboard, api):
+    at, _, _ = dashboard
+    at.run()
+    api.health = {"status": "ok", "components": dict.fromkeys(("llm", "qdrant", "postgres"), "up")}
+    at.run()
+    assert "Status: degraded" in sidebar_text(at) and api.health_checks == 1
+    next(button for button in at.button if button.label == "Refresh connection").click().run()
+    assert {"Status: ok", "llm: up", "qdrant: up", "postgres: up"} <= set(sidebar_text(at))
+    assert api.health_checks == 2
