@@ -32,7 +32,7 @@ Run these from the repository root of a fresh clone. Steps 1 to 4 need no API ke
    uv run pytest
    ```
 
-3. **Browse recorded answers.** Open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser; it needs no server. It replays answers recorded from the live system: the benchmark and knowledge-graph answers at commit a009cad and a few full replies at an earlier commit (commits of the development history, which are not on GitHub). It does not call the API.
+3. **Browse recorded answers.** Open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser; it needs no server. It replays answers recorded from the live system: the benchmark and knowledge-graph answers at commit a009cad and a few full replies at an earlier commit (commits of the development history). It does not call the API.
 
 4. **Browse the app page.** Open [frontend/web/dist/index.html](frontend/web/dist/index.html) in a browser; it needs no server and shows the recorded snapshot.
 
@@ -178,7 +178,7 @@ This step is run by hand by the maintainer on Google Colab (T4 GPU); neither the
 
 ## Results
 
-Measured on the real data with the free hosted LLM. The benchmark and knowledge-graph rows come from runs on one commit (a009cad, a commit of the development history, which is not on GitHub), from 2026-11-29 to 2026-11-30. The linked files hold the full tables and their caveats; [docs/presentation/core/slides.md](docs/presentation/core/slides.md) presents them.
+Measured on the real data with the free hosted LLM. The benchmark and knowledge-graph rows come from runs on one commit (a009cad, a commit of the development history), from 2026-11-29 to 2026-11-30. The linked files hold the full tables and their caveats; [docs/presentation/core/slides.md](docs/presentation/core/slides.md) presents them.
 
 | Area | Result | Source |
 |---|---|---|
@@ -211,7 +211,7 @@ Four contributors each built one module from a task brief in [docs/tasks/](docs/
 | Brief | Module | Files | Pull request | Contributor | Result |
 |---|---|---|---|---|---|
 | M3 | Baseline vector search: dense-only retrieval with FastEmbed and Qdrant | `rag_engine/contrib/` | [#6](https://github.com/afel6/SovereignFin-3M/pull/6), merge commit 1186c67 | [moathkhaled2k5](https://github.com/moathkhaled2k5) | Recall@5 on 100 sampled questions: 93/100 with the ticker filter, 86/100 without it |
-| M4 | SQL guard and chart conversion | `database/charts/` | [#4](https://github.com/afel6/SovereignFin-3M/pull/4), merge commit 2053e4e | [9yavi](https://github.com/9yavi) | 176 tests pass; the known limits are listed in [the pull request](https://github.com/afel6/SovereignFin-3M/pull/4) |
+| M4 | SQL guard and chart conversion | `database/charts/` | [#4](https://github.com/afel6/SovereignFin-3M/pull/4), merge commit 2053e4e, and the maintainer's follow-up [#12](https://github.com/afel6/SovereignFin-3M/pull/12), merge commit e174bfd | [9yavi](https://github.com/9yavi) | 234 tests pass after #12; the known limits are listed in [#4](https://github.com/afel6/SovereignFin-3M/pull/4) and [#12](https://github.com/afel6/SovereignFin-3M/pull/12) |
 | M5 | Knowledge triple extractor for 10-K text | `atlas_kv/contrib/` | [#11](https://github.com/afel6/SovereignFin-3M/pull/11), merge commit 6f16549 | [mohammeddf503-beep](https://github.com/mohammeddf503-beep) | 56 offline tests pass; the live run and the precision on 20 hand-checked sample rows are not measured yet |
 | M6 | Dashboard API client | `frontend/api_client.py`, `frontend/connection.py` | [#5](https://github.com/afel6/SovereignFin-3M/pull/5), merge commit aa24b9e | [tahaelsanfaz](https://github.com/tahaelsanfaz) | 33 tests pass; statement and branch coverage of both files 100% |
 

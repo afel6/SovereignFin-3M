@@ -172,7 +172,7 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 
 ![bg right:38% fit](../../../evaluation/core/accuracy.png)
 
-<!-- source: evaluation/core/results.md (run at a009cad; "10-K questions" table: lenient match for numeric match (n=80), cite correct, not found, wrong, p50/p95; Method: the baseline makes one model call with no answer check; "Paired comparisons on 10-K questions", system minus baseline: numeric_match +0.053, CI -0.013 to +0.133, p 0.289; citation_correct +0.075, CI +0.008 to +0.142, 14 / 5, McNemar p 0.064, verdict "significant at the 95% level" from the CI; Method: "Latency excludes the harness's own pacing waits"). evaluation/core/arms.py (BASELINE_K = 5: dense top 5). evaluation/core/runs.csv (backoff_429_ms is 0 on the latest row of every 10-K system and baseline ask). Previous run: evaluation/core/results.md at be55c15 (results of 688a60a; commits of the development history, which are not on GitHub), "10-K questions" table p50; the rise is this run's p50 over that one, rounded. -->
+<!-- source: evaluation/core/results.md (run at a009cad; "10-K questions" table: lenient match for numeric match (n=80), cite correct, not found, wrong, p50/p95; Method: the baseline makes one model call with no answer check; "Paired comparisons on 10-K questions", system minus baseline: numeric_match +0.053, CI -0.013 to +0.133, p 0.289; citation_correct +0.075, CI +0.008 to +0.142, 14 / 5, McNemar p 0.064, verdict "significant at the 95% level" from the CI; Method: "Latency excludes the harness's own pacing waits"). evaluation/core/arms.py (BASELINE_K = 5: dense top 5). evaluation/core/runs.csv (backoff_429_ms is 0 on the latest row of every 10-K system and baseline ask). Previous run: evaluation/core/results.md at be55c15 (results of 688a60a; commits of the development history), "10-K questions" table p50; the rise is this run's p50 over that one, rounded. -->
 
 ---
 
@@ -213,7 +213,7 @@ System only (the baseline has no database access):
   - path-guard (pull requests to main): a contributor's changes must stay inside their task's allowed paths
 - **Security by design**: keys only in a local `.env`; read-only database role at query time; named, parameterised SQL; request body cap; loopback-only server; plain-text rendering of every server string; CI rejects committed key patterns
 
-<!-- source: not in a committed file: the gate's steps after its dependency sync (scripts/gate.py: `uv run --no-sync ruff check`, `ruff format --check`, `pytest --cov`), run on 2026-11-30 on commit ea5d586 (a commit of the development history, which is not on GitHub), printed "All checks passed!", "5348 passed, 154 deselected" and "Total coverage: 97.55%". -->
+<!-- source: not in a committed file: the gate's steps after its dependency sync (scripts/gate.py: `uv run --no-sync ruff check`, `ruff format --check`, `pytest --cov`), run on 2026-11-30 on commit ea5d586 (a commit of the development history), printed "All checks passed!", "5348 passed, 154 deselected" and "Total coverage: 97.55%". -->
 <!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, verify, integration; on pull_request and push to main; verify runs `python verify.py` on ubuntu-latest and windows-latest with Python 3.11 and 3.13); .github/workflows/path-guard.yml (on pull_request to main) -->
 
 ---
