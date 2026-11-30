@@ -69,6 +69,21 @@ def test_mock_contract(api, monkeypatch):
     assert health.components.model_dump() == dict(llm="up", qdrant="up", postgres="up")
 
 
+def test_health_has_its_own_short_timeout(api):
+    # A hung API must not hold the health panel for the whole /ask timeout.
+    timeouts = {}
+
+    def respond(request):
+        timeouts[request.url.path] = request.extensions["timeout"]["read"]
+        return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, json={"detail": "LLM unavailable"})
+
+    with connection.create_client(transport=httpx.MockTransport(respond)) as client:
+        api.health(client)
+        api.ask(client, "q", "cloud")
+    assert timeouts["/health"] < timeouts["/ask"] == connection.TIMEOUT_SECONDS
+    assert timeouts["/health"] == api.HEALTH_TIMEOUT_SECONDS
+
+
 @pytest.mark.parametrize("thread_id", ["t-1", None])
 def test_request_body(api, thread_id):
     def respond(request):

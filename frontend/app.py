@@ -29,6 +29,7 @@ MAX_HISTORY_TURNS = 50
 MODES: dict[str, Mode] = {"Cloud": "cloud", "Local": "local"}
 INVALID_QUESTION = api_client.ApiError(api_client.INVALID_QUESTION)
 INTERRUPTED = api_client.ApiError("This question was interrupted. Ask it again.")
+HEALTH_MAY_HAVE_CHANGED = "Status may have changed; use Refresh connection"
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ def render_turn(turn: Turn) -> None:
                     st.text(f"Reference: {citation.id}")
 
 
-def render_health(result: HealthResponse | api_client.ApiError) -> None:
+def render_health(result: HealthResponse | api_client.ApiError, may_have_changed: bool) -> None:
     st.subheader("API connection")
     if isinstance(result, api_client.ApiError):
         st.text("Status: disconnected" if result.transport_error else "Status: unavailable")
@@ -72,6 +73,8 @@ def render_health(result: HealthResponse | api_client.ApiError) -> None:
         components = result.components.model_dump()
     for component, status in components.items():
         st.text(f"{component}: {status}")
+    if may_have_changed:
+        st.text(HEALTH_MAY_HAVE_CHANGED)
 
 
 def check_connection() -> HealthResponse | api_client.ApiError:
@@ -85,14 +88,28 @@ def check_connection() -> HealthResponse | api_client.ApiError:
 def ask_question(question: str, mode: Mode) -> AskResponse | api_client.ApiError:
     try:
         with connection.create_client() as client:
-            result = api_client.ask(client, question, mode, st.session_state.thread_id)
-            if isinstance(result, api_client.ApiError) and result.transport_error:
-                st.session_state.api_health = result
-            elif isinstance(st.session_state.api_health, api_client.ApiError):
-                st.session_state.api_health = api_client.health(client)
-            return result
+            return api_client.ask(client, question, mode, st.session_state.thread_id)
     except connection.ApiConfigurationError as error:
         return api_client.ApiError(str(error))
+
+
+def set_health(result: HealthResponse | api_client.ApiError) -> None:
+    st.session_state.api_health = result
+    st.session_state.health_may_have_changed = False
+
+
+def note_reply(reply: AskResponse | api_client.ApiError) -> None:
+    """Keep the health panel in step with what /ask just answered."""
+    health = st.session_state.get("api_health")
+    failed = isinstance(reply, api_client.ApiError)
+    if failed and reply.transport_error:
+        set_health(reply)
+    elif isinstance(health, api_client.ApiError):
+        set_health(check_connection())
+    elif (failed and reply.status_code == 503) or (
+        not failed and isinstance(health, HealthResponse) and health.status == "degraded"
+    ):
+        st.session_state.health_may_have_changed = True
 
 
 def settle_interrupted_turn() -> None:
@@ -130,6 +147,7 @@ def submit_question(question: str, mode: Mode, transcript: DeltaGenerator) -> No
         st.error(INVALID_QUESTION.message)
     elif finish_turn(waiting, (*turns[:-1], replace(waiting, response=reply))):
         st.session_state.clear_question = True
+        note_reply(reply)
         st.rerun()
 
 
@@ -143,11 +161,8 @@ def render_sidebar():
             st.session_state.thread_id = uuid4().hex
         st.divider()
         refresh = st.button("Refresh connection", width="stretch")
-        if refresh or "api_health" not in st.session_state:
-            with st.spinner("Checking API connection…"):
-                st.session_state.api_health = check_connection()
         health_panel = st.container(key="api_status")
-    return mode, health_panel
+    return mode, refresh, health_panel
 
 
 def main() -> None:
@@ -164,7 +179,7 @@ def main() -> None:
     if st.session_state.pop("clear_question", False):
         st.session_state.question = ""
 
-    mode, health_panel = render_sidebar()
+    mode, refresh, health_panel = render_sidebar()
 
     st.title("Financial intelligence")
     st.subheader("Conversation")
@@ -187,8 +202,12 @@ def main() -> None:
     if submitted:
         submit_question(question, mode, transcript)
 
+    # Checked last, so a slow API never hides the conversation or the question input.
+    if refresh or "api_health" not in st.session_state:
+        with health_panel, st.spinner("Checking API connection…"):
+            set_health(check_connection())
     with health_panel:
-        render_health(st.session_state.api_health)
+        render_health(st.session_state.api_health, st.session_state.health_may_have_changed)
 
 
 if __name__ == "__main__":

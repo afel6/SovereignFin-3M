@@ -51,6 +51,12 @@ def test_app_starts_outside_the_repository_root(tmp_path):
 
 
 DARK_SCHEME = "@media (prefers-color-scheme: dark)"
+OK_HEALTH = {"status": "ok", "components": dict.fromkeys(("llm", "qdrant", "postgres"), "up")}
+DEGRADED_HEALTH = {
+    "status": "degraded",
+    "components": dict(llm="down", qdrant="up", postgres="up"),
+}
+MAY_HAVE_CHANGED = "Status may have changed; use Refresh connection"
 
 
 def test_colours_apply_only_in_the_dark_colour_scheme():
@@ -76,7 +82,7 @@ def api(monkeypatch):
     api = SimpleNamespace(
         requests=[],
         health_checks=0,
-        health={"status": "degraded", "components": dict(llm="down", qdrant="up", postgres="up")},
+        health=DEGRADED_HEALTH,
         reply=dict(
             answer=UNTRUSTED,
             outcome="answered",
@@ -295,7 +301,7 @@ def test_history_keeps_the_latest_50_questions(dashboard):
 def test_refresh_connection_reads_health_again(dashboard, api):
     at, _, _ = dashboard
     at.run()
-    api.health = {"status": "ok", "components": dict.fromkeys(("llm", "qdrant", "postgres"), "up")}
+    api.health = OK_HEALTH
     at.run()
     assert "Status: degraded" in sidebar_text(at) and api.health_checks == 1
     next(button for button in at.button if button.label == "Refresh connection").click().run()
@@ -345,3 +351,33 @@ def test_error_reply_is_one_plain_line(dashboard, api):
     assistant = at.chat_message[1]
     assert [item.value for item in assistant.text] == ["LLM unavailable"]
     assert not assistant.markdown
+
+
+def test_page_is_drawn_before_the_health_check(dashboard, api):
+    # A run stopped while /health waits shows what was drawn before the check.
+    at, _, _ = dashboard
+    api.in_flight["/health"] = stop_this_run
+    at.run()
+    assert [item.value for item in at.title] == ["Financial intelligence"]
+    assert at.text_input(key="question").label == "Financial question"
+
+
+@pytest.mark.parametrize(
+    ("health", "detail", "may_have_changed"),
+    [
+        (OK_HEALTH, "Qdrant unavailable", True),
+        (DEGRADED_HEALTH, None, True),
+        (OK_HEALTH, None, False),
+    ],
+)
+def test_health_panel_notes_a_status_that_may_have_changed(
+    dashboard, api, health, detail, may_have_changed
+):
+    at, _, _ = dashboard
+    api.health = health
+    api.detail = detail
+    submit(at.run())
+    assert (MAY_HAVE_CHANGED in sidebar_text(at)) is may_have_changed
+    next(button for button in at.button if button.label == "Refresh connection").click().run()
+    assert MAY_HAVE_CHANGED not in sidebar_text(at)
+    assert api.health_checks == 2
