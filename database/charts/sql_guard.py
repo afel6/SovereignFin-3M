@@ -217,7 +217,8 @@ def _check_tables(reads: exp.Expression, allowed_tables: frozenset[str]) -> None
 
 
 def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
-    if not isinstance(tree, (exp.Select, exp.Union)):
+    # UNION, INTERSECT and EXCEPT combine SELECT queries into one.
+    if not isinstance(tree, (exp.Select, exp.SetOperation)):
         raise UnsafeSQLError("Only one SELECT query is allowed.")
     forbidden = (exp.DML, exp.DDL, exp.Command, exp.Into, exp.Lock)
     if any(isinstance(node, forbidden) for node in tree.walk()):

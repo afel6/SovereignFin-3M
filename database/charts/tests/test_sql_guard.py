@@ -227,6 +227,11 @@ def test_parse_failure_keeps_no_parse_error(allowed):
             "This table is not allowed.",
         ),
         ("SELECT * FROM secrets FETCH FIRST 1 ROWS WITH TIES", "This table is not allowed."),
+        ("SELECT id FROM vendors EXCEPT SELECT id FROM secrets", "This table is not allowed."),
+        (
+            "SELECT id FROM vendors INTERSECT SELECT pg_sleep(1) FROM payments",
+            "This function is not allowed.",
+        ),
         (
             "SELECT pg_sleep(1) FROM vendors FETCH FIRST 1 ROWS WITH TIES",
             "This function is not allowed.",
@@ -258,13 +263,20 @@ def test_returned_sql_is_checked_again(allowed, monkeypatch, generated):
         ("SELECT id FROM vendors UNION SELECT id FROM payments", 100),
         ("SELECT id FROM vendors UNION SELECT id FROM payments LIMIT 10", 10),
         ("SELECT id FROM vendors UNION SELECT id FROM payments LIMIT 1000", 100),
+        ("SELECT id FROM vendors INTERSECT SELECT id FROM payments", 100),
+        ("SELECT id FROM vendors INTERSECT ALL SELECT id FROM payments LIMIT 10", 10),
+        ("SELECT id FROM vendors EXCEPT SELECT id FROM payments LIMIT 1000", 100),
+        (
+            "WITH t AS (SELECT id FROM vendors) SELECT id FROM t EXCEPT SELECT id FROM payments",
+            100,
+        ),
     ],
 )
-def test_union_limit_is_on_the_root(sql, limit, allowed):
+def test_set_operation_limit_is_on_the_root(sql, limit, allowed):
     out = ensure_read_only(sql, allowed, 100)
     assert ensure_read_only(out, allowed, 100) == out
     tree = sqlglot.parse_one(out, read="postgres")
-    assert isinstance(tree, exp.Union)
+    assert type(tree) is type(sqlglot.parse_one(sql, read="postgres"))
     assert int(tree.args["limit"].expression.this) == limit
     assert not list(tree.this.find_all(exp.Limit))
     assert not list(tree.expression.find_all(exp.Limit))
