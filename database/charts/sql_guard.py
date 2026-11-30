@@ -64,6 +64,10 @@ _ASCII_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 _PAREN_DEPTH = {TokenType.L_PAREN: 1, TokenType.R_PAREN: -1}
 
+# Where a call's opening parenthesis sits among its tokens: `name (` and `prefix . name (`.
+_CALL_PAREN = 1
+_PREFIXED_CALL_PAREN = 3
+
 
 class UnsafeSQLError(Exception):
     def __init__(self, reason: str):
@@ -105,9 +109,10 @@ def _call_name(node: exp.Func) -> Token | None:
     None unless the node is written as one call, `name(...)` or `prefix.name(...)`,
     so an operator such as `lower(x) ~ 'a'` is never read as its left operand.
     """
-    written = node.parent if _prefixed(node) else node
+    prefixed = _prefixed(node)
+    written = node.parent if prefixed else node
     tokens = sqlglot.tokenize(_sql(written), read="postgres")
-    call = 3 if _prefixed(node) else 1
+    call = _PREFIXED_CALL_PAREN if prefixed else _CALL_PAREN
     if len(tokens) <= call or tokens[call].token_type != TokenType.L_PAREN:
         return None
     if not _closes_at_end(tokens, call):
