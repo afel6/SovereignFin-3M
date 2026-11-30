@@ -567,9 +567,9 @@ def test_unreadable_source_gives_unreadable_for_its_claims(tmp_path, capsys, rel
     ids=["word-latency", "infinite-latency", "nan-backoff"],
 )
 def test_bad_latency_gives_unreadable_for_every_runs_claim(tmp_path, capsys, field, value) -> None:
-    """A latency_ms or backoff_429_ms that is no finite number, in any one row, damages
-    runs.csv: every claim read from it, base and rule claims alike, gives got=unreadable; the
-    other claims pass.
+    """A latency_ms or backoff_429_ms that is no finite number (empty counts as 0), in any
+    one row, damages runs.csv: every claim read from it, base and rule claims alike, gives
+    got=unreadable; the other claims pass.
 
     Fails if a claim that reads no latency, or reads only other rows, still yields a number.
     """

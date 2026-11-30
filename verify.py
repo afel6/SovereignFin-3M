@@ -279,7 +279,10 @@ def _int(text: str | None) -> int:
 
 
 def _run_rows(path: Path) -> list[dict[str, str]]:
-    """The runs.csv rows, refused when a row's latency or backoff is no finite number."""
+    """The runs.csv rows, refused when a row's latency or backoff is no finite number.
+
+    An empty latency or backoff counts as 0.
+    """
     rows = _csv_rows(path)
     for row in rows:
         for field in RUN_TIMES:
