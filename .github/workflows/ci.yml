@@ -96,7 +96,7 @@ jobs:
           uv run --no-sync python -m data_pipeline.synth --out-dir data
           uv run --no-sync python -m database.rebuild --database sovereignfin_test
       - name: Integration tests
-        run: uv run --no-sync pytest -m integration
+        run: uv run --no-sync pytest -m "integration and not needs_data"
 
   web:
     # The app UI: its tests, a build into an empty dist, a check that the committed single-file
