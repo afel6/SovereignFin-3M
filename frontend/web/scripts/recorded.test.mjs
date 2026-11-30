@@ -4,15 +4,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asAskResponse } from '../src/lib/askShape.ts';
-import { buildRecorded, main } from './recorded.mjs';
+import { buildRecorded, main, parseCsv } from './recorded.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..', '..', '..');
 const RECORDED_JSON = path.resolve(here, '..', 'src', 'data', 'recorded.json');
 const SAMPLE_COUNT = 4;
-const BENCHMARK_COUNT = 150;
+// One per system-arm question of the core (150), two-source (20) and held-out (90) sets.
+const BENCHMARK_COUNT = 260;
 const KG_COUNT = 20;
-const BENCHMARK_COMMIT = '688a60a';
+const BENCHMARK_COMMIT = 'a009cad';
+const RUNS = 'evaluation/core/runs.csv';
+const REPLIES = 'evaluation/core/replies.jsonl';
+const QUESTION_FILES = ['questions.csv', 'questions_two_source.csv', 'questions_heldout.csv']
+  .map((f) => `evaluation/core/${f}`);
+const NOT_IN_CSV = ['citations', 'chart', 'trace'];
 const COPIED_INPUTS = ['evaluation', 'data_pipeline/reference', 'frontend/explorer', 'README.md'];
 
 const tempDirs = [];
@@ -33,9 +39,12 @@ function copyInputs() {
 
 function read(rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf-8'); }
 
+function jsonl(rel, root = ROOT) {
+  return fs.readFileSync(path.join(root, rel), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
 function liveKgRows() {
-  return read('evaluation/kg/outcomes.jsonl').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    .filter((r) => r.level === 'live' && r.arm === 'kg_on');
+  return jsonl('evaluation/kg/outcomes.jsonl').filter((r) => r.level === 'live' && r.arm === 'kg_on');
 }
 
 function expectedKgQuestion(row) {
@@ -51,7 +60,7 @@ const built = buildRecorded(ROOT);
 const byGroup = (g) => built.answers.filter((a) => a.group === g);
 
 describe('buildRecorded on the repository', () => {
-  it('holds 4 samples, 150 benchmark rows and 20 kg rows with unique ids', () => {
+  it('holds 4 samples, 260 benchmark rows and 20 kg rows with unique ids', () => {
     expect(byGroup('sample')).toHaveLength(SAMPLE_COUNT);
     expect(byGroup('benchmark')).toHaveLength(BENCHMARK_COUNT);
     expect(byGroup('kg')).toHaveLength(KG_COUNT);
@@ -79,20 +88,44 @@ describe('buildRecorded on the repository', () => {
     }
   });
 
-  it('benchmark answers say what the CSV lacks and name their commit', () => {
-    for (const a of byGroup('benchmark')) {
-      expect(a.id.startsWith('core:')).toBe(true);
-      expect(a.not_recorded).toEqual(expect.arrayContaining(['citations', 'chart', 'trace']));
-      expect(a.commit).toBe(BENCHMARK_COMMIT);
-    }
+  it('benchmark replies, recorded beside each run row, pass the answer shape check the live page applies', () => {
+    const lines = jsonl(REPLIES).filter((l) => l.arm === 'system');
+    expect(lines).toHaveLength(BENCHMARK_COUNT);
+    for (const l of lines) expect(asAskResponse(l.reply), l.id).toBe(l.reply);
   });
 
-  it('a kg answer has the formatted question and the results.md commit', () => {
+  it('benchmark answers carry the full reply of their pair in replies.jsonl and name their commit', () => {
+    const replies = new Map(jsonl(REPLIES).filter((l) => l.arm === 'system').map((l) => [`core:${l.id}`, l.reply]));
+    for (const a of byGroup('benchmark')) {
+      const reply = replies.get(a.id);
+      expect(reply, a.id).toBeDefined();
+      expect(a.source).toBe(REPLIES);
+      expect([a.answer, a.outcome, a.route, a.warnings, a.latency_ms])
+        .toEqual([reply.answer, reply.outcome, reply.route, reply.warnings, reply.latency_ms]);
+      expect([a.citations, a.chart, a.trace]).toEqual([reply.citations, reply.chart, reply.trace]);
+      expect(a.cited_ids).toEqual(reply.citations.map((c) => c.id));
+      expect(a.not_recorded).toEqual([]);
+      expect(a.commit).toBe(BENCHMARK_COMMIT);
+    }
+    expect(byGroup('benchmark').some((a) => a.chart !== null)).toBe(true);
+  });
+
+  it('benchmark questions come from whichever set file holds the id', () => {
+    const questions = new Map(QUESTION_FILES.flatMap((f) => parseCsv(read(f)).map((q) => [`core:${q.id}`, q])));
+    for (const a of byGroup('benchmark')) {
+      expect(a.question, a.id).toBe(questions.get(a.id).question);
+      expect(a.ticker, a.id).toBe(questions.get(a.id).ticker || null);
+    }
+    const kinds = new Set(byGroup('benchmark').map((a) => a.kind));
+    expect(kinds).toEqual(new Set(['tenk', 'sql', 'anomaly', 'two_source', 'heldout_sql', 'heldout_anomaly']));
+  });
+
+  it('a kg answer has the formatted question and the commit of the live run', () => {
     const row = liveKgRows()[0];
     const answer = built.answers.find((a) => a.id === `kg:${row.question_id}`);
     expect(answer).toBeDefined();
     expect(answer.question).toBe(expectedKgQuestion(row));
-    const sha = /^- Code: ([0-9a-f]+)/m.exec(read('evaluation/kg/results.md'))[1];
+    const sha = JSON.parse(read('evaluation/kg/outcomes.run.json')).live.code_version;
     for (const a of byGroup('kg')) expect(a.commit).toBe(sha);
   });
 
@@ -213,10 +246,16 @@ describe('main on damaged inputs', () => {
     expectOneLine(dir, 'recorded: frontend/explorer/samples/tenk-apple-net-sales.json has an unexpected shape');
   });
 
-  it('names the outcomes file when a line is JSON null', () => {
+  it.each(['evaluation/kg/outcomes.jsonl', REPLIES])('names %s when a line is JSON null', (rel) => {
     const dir = copyInputs();
-    rewrite(dir, 'evaluation/kg/outcomes.jsonl', (t) => `null\n${t}`);
-    expectOneLine(dir, 'recorded: evaluation/kg/outcomes.jsonl has an unexpected shape');
+    rewrite(dir, rel, (t) => `null\n${t}`);
+    expectOneLine(dir, `recorded: ${rel} has an unexpected shape`);
+  });
+
+  it('says replies.jsonl is not valid JSON', () => {
+    const dir = copyInputs();
+    rewrite(dir, REPLIES, (t) => `${t}{"id": cut off\n`);
+    expectOneLine(dir, `recorded: ${REPLIES} is not valid JSON`);
   });
 
   it.each([
@@ -236,7 +275,9 @@ describe('main on damaged inputs', () => {
     const { code, lines } = runMain(dir);
     expect(code).toBe(1);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^recorded: evaluation\/core\/runs\.csv: \S+ has no question in evaluation\/core\/questions\.csv\n$/);
+    expect(lines[0]).toMatch(
+      /^recorded: evaluation\/core\/runs\.csv: \S+ has no question in evaluation\/core\/questions\.csv, questions_two_source\.csv or questions_heldout\.csv\n$/,
+    );
   });
 
   it('names the tickers file when a knowledge-graph ticker is not listed', () => {
@@ -248,5 +289,45 @@ describe('main on damaged inputs', () => {
     const { code, lines } = runMain(dir);
     expect(code).toBe(1);
     expect(lines).toEqual([`recorded: evaluation/kg/outcomes.jsonl: ${ticker} is not in data_pipeline/reference/tickers.csv\n`]);
+  });
+});
+
+describe('a benchmark answer whose pair has no reply line of its last run row', () => {
+  const firstSystemRow = (dir) => parseCsv(fs.readFileSync(path.join(dir, RUNS), 'utf-8')).find((r) => r.arm === 'system');
+  const isPair = (l, row) => l.id === row.id && l.arm === 'system';
+  const writeLines = (dir, lines) => fs.writeFileSync(path.join(dir, REPLIES), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  const csvLine = (row) => `${Object.values(row).map((v) => `"${v.replaceAll('"', '""')}"`).join(',')}\n`;
+  const list = (s) => (s === '' ? [] : s.split(';'));
+
+  function expectCsvOnly(answer, row) {
+    expect(answer).toMatchObject({
+      source: RUNS, answer: row.answer, outcome: row.outcome, route: list(row.route), warnings: list(row.warnings),
+      latency_ms: Number(row.latency_ms), citations: [], cited_ids: list(row.cited_ids), chart: null,
+      not_recorded: NOT_IN_CSV,
+    });
+    expect(answer).not.toHaveProperty('trace');
+  }
+
+  it.each([
+    ['no line', (lines, row) => lines.filter((l) => !isPair(l, row))],
+    ['the line of an older ask', (lines, row) => lines.map((l) => (isPair(l, row) ? { ...l, started_at: '2026-01-01T00:00:00Z' } : l))],
+    ['the line of other code', (lines, row) => lines.map((l) => (isPair(l, row) ? { ...l, code_version: 'abcdef0' } : l))],
+    ['the line of an errored ask', (lines, row) => lines.map((l) => (isPair(l, row) ? { ...l, error: 'timeout', reply: null } : l))],
+  ])('takes what runs.csv holds when replies.jsonl has %s', (_, change) => {
+    const dir = copyInputs();
+    const row = firstSystemRow(dir);
+    writeLines(dir, change(jsonl(REPLIES, dir), row));
+    expectCsvOnly(buildRecorded(dir).answers.find((a) => a.id === `core:${row.id}`), row);
+  });
+
+  it('answers a re-asked pair once, with its last row', () => {
+    const dir = copyInputs();
+    const row = firstSystemRow(dir);
+    const later = { ...row, answer: 'LATER ANSWER TEXT', started_at: '2026-12-01T00:00:00Z' };
+    fs.appendFileSync(path.join(dir, RUNS), csvLine(later));
+    const answers = buildRecorded(dir).answers.filter((a) => a.id === `core:${row.id}`);
+    expect(answers).toHaveLength(1);
+    expectCsvOnly(answers[0], later);
+    expect(answers[0].recorded_at).toBe('2026-12-01');
   });
 });

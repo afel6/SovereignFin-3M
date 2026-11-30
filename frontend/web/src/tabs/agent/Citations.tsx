@@ -7,7 +7,7 @@ const MS_PER_S = 1000;
 
 export interface CitationsProps {
   citations: Citation[];
-  /** Benchmark answers: only the cited ids are known. */
+  /** The cited ids, shown alone when the source file holds no citation texts (a runs.csv row without its reply line). */
   citedIds: string[];
   /** The source file holds no citations at all. */
   missing: boolean;

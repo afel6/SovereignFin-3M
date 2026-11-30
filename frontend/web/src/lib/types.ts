@@ -215,7 +215,7 @@ export interface RecordedAnswer {
   route: string[];
   warnings: string[];
   latency_ms: number | null;
-  /** Citations with their text; for benchmark rows only the cited ids are known (text not recorded). */
+  /** Citations with their text; empty when the source file holds only the cited ids (a runs.csv row without its reply line). */
   citations: Citation[];
   cited_ids: string[];
   chart: ChartSpec | null;

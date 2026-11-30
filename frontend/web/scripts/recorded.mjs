@@ -9,7 +9,11 @@ const BYTES_PER_KB = 1024;
 const OUT_PATH = 'frontend/web/src/data/recorded.json';
 const SAMPLES_DIR = 'frontend/explorer/samples';
 const RUNS_PATH = 'evaluation/core/runs.csv';
-const QUESTIONS_PATH = 'evaluation/core/questions.csv';
+const REPLIES_PATH = 'evaluation/core/replies.jsonl';
+const QUESTION_PATHS = ['questions.csv', 'questions_two_source.csv', 'questions_heldout.csv']
+  .map((file) => `evaluation/core/${file}`);
+const QUESTION_FILES_NAMED = 'evaluation/core/questions.csv, questions_two_source.csv or questions_heldout.csv';
+const BENCHMARK_ARM = 'system';
 const OUTCOMES_PATH = 'evaluation/kg/outcomes.jsonl';
 const TEMPLATES_PATH = 'evaluation/kg/questions.py';
 const RESULTS_PATH = 'evaluation/kg/results.md';
@@ -78,9 +82,39 @@ function readCsv(root, rel) {
   return parseCsv(readText(root, rel));
 }
 
+/** One JSON object per non-blank line. */
+function readJsonl(root, rel) {
+  return readText(root, rel)
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => {
+      const row = parseJson(line, rel);
+      if (!isObject(row)) throw badShape(rel);
+      return row;
+    });
+}
+
 const SAMPLE_FIELDS = ['q', 'body', 'commit', 'recorded_at'];
 const list = (value) => (value === '' ? [] : value.split(';'));
 const shortCommit = (sha) => sha.slice(0, SHORT_COMMIT);
+
+/** The parts of a full /ask reply a card shows; the trace only when the reply holds one. */
+function replyParts(body) {
+  const citations = body.citations ?? [];
+  const trace = Array.isArray(body.trace) ? { trace: body.trace } : {};
+  return {
+    answer: body.answer,
+    outcome: body.outcome,
+    route: body.route,
+    warnings: body.warnings,
+    latency_ms: body.latency_ms,
+    citations,
+    cited_ids: citations.map((c) => c.id),
+    chart: body.chart ?? null,
+    ...trace,
+    not_recorded: trace.trace ? [] : ['trace'],
+  };
+}
 
 function sampleAnswers(root) {
   let files;
@@ -98,60 +132,73 @@ function sampleAnswers(root) {
     const body = parseJson(sample.body, rel);
     if (!isObject(body)) throw badShape(rel);
     const stem = file.slice(0, -'.json'.length);
-    const citations = body.citations ?? [];
-    const trace = Array.isArray(body.trace) ? { trace: body.trace } : {};
     return {
       id: `sample:${stem}`,
       group: 'sample',
       kind: stem.split('-')[0],
       question: sample.q,
-      ticker: citations[0]?.ticker ?? null,
+      ticker: body.citations?.[0]?.ticker ?? null,
       commit: shortCommit(sample.commit),
       recorded_at: sample.recorded_at.slice(0, DATE_CHARS),
       source: rel,
-      answer: body.answer,
-      outcome: body.outcome,
-      route: body.route,
-      warnings: body.warnings,
-      latency_ms: body.latency_ms,
-      citations,
-      cited_ids: citations.map((c) => c.id),
-      chart: body.chart ?? null,
-      ...trace,
-      not_recorded: trace.trace ? [] : ['trace'],
+      ...replyParts(body),
     };
   });
 }
 
+/** The saved reply of each system-arm pair, by question id, with the run row it was written beside. */
+function systemReplies(root) {
+  const lines = readJsonl(root, REPLIES_PATH).filter((l) => l.arm === BENCHMARK_ARM);
+  return new Map(lines.map((l) => [l.id, l]));
+}
+
+/** The reply of this very ask (same start time and code), or null: an older ask's or an errored ask's is not it. */
+function replyOf(replies, run) {
+  const line = replies.get(run.id);
+  const same = line?.started_at === run.started_at && line?.code_version === run.code_version;
+  return same && isObject(line.reply) ? line.reply : null;
+}
+
+/** What runs.csv alone holds of an ask: no citation texts, chart or trace. */
+const csvParts = (run) => ({
+  answer: run.answer,
+  outcome: run.outcome,
+  route: list(run.route),
+  warnings: list(run.warnings),
+  latency_ms: Number(run.latency_ms),
+  citations: [],
+  cited_ids: list(run.cited_ids),
+  chart: null,
+  not_recorded: ['citations', 'chart', 'trace'],
+});
+
+/** The last runs.csv row of each question asked in the system arm, in first-ask order. */
+function lastSystemRows(root) {
+  const rows = readCsv(root, RUNS_PATH).filter((r) => r.arm === BENCHMARK_ARM);
+  return [...new Map(rows.map((r) => [r.id, r])).values()];
+}
+
 function benchmarkAnswers(root) {
-  const questions = new Map(readCsv(root, QUESTIONS_PATH).map((q) => [q.id, q]));
-  return readCsv(root, RUNS_PATH)
-    .filter((r) => r.arm === 'system')
-    .map((run) => {
-      const q = questions.get(run.id);
-      if (!q) {
-        throw new RecordedError(`recorded: ${RUNS_PATH}: ${run.id} has no question in ${QUESTIONS_PATH}`);
-      }
-      return {
-        id: `core:${run.id}`,
-        group: 'benchmark',
-        kind: run.kind,
-        question: q.question,
-        ticker: q.ticker === '' ? null : q.ticker,
-        commit: shortCommit(run.code_version),
-        recorded_at: run.started_at.slice(0, DATE_CHARS),
-        source: RUNS_PATH,
-        answer: run.answer,
-        outcome: run.outcome,
-        route: list(run.route),
-        warnings: list(run.warnings),
-        latency_ms: Number(run.latency_ms),
-        citations: [],
-        cited_ids: list(run.cited_ids),
-        chart: null,
-        not_recorded: ['citations', 'chart', 'trace'],
-      };
-    });
+  const questions = new Map(QUESTION_PATHS.flatMap((rel) => readCsv(root, rel)).map((q) => [q.id, q]));
+  const replies = systemReplies(root);
+  return lastSystemRows(root).map((run) => {
+    const q = questions.get(run.id);
+    if (!q) {
+      throw new RecordedError(`recorded: ${RUNS_PATH}: ${run.id} has no question in ${QUESTION_FILES_NAMED}`);
+    }
+    const reply = replyOf(replies, run);
+    return {
+      id: `core:${run.id}`,
+      group: 'benchmark',
+      kind: run.kind,
+      question: q.question,
+      ticker: q.ticker === '' ? null : q.ticker,
+      commit: shortCommit(run.code_version),
+      recorded_at: run.started_at.slice(0, DATE_CHARS),
+      source: reply ? REPLIES_PATH : RUNS_PATH,
+      ...(reply ? replyParts(reply) : csvParts(run)),
+    };
+  });
 }
 
 /** Question templates per relation from the TEMPLATES block of questions.py. */
@@ -168,8 +215,9 @@ function parseTemplates(root) {
   return out;
 }
 
+/** The commit of the live level: "- Code: <sha>" or "- Code: retrieval level <sha>; live level <sha>". */
 function kgCommit(root) {
-  const m = /^- Code: ([0-9a-f]{7,40})/m.exec(readText(root, RESULTS_PATH));
+  const m = /^- Code: (?:.*?\blive level )?([0-9a-f]{7,40})\b/m.exec(readText(root, RESULTS_PATH));
   if (!m) throw missing(RESULTS_PATH, '"- Code:" line');
   return shortCommit(m[1]);
 }
@@ -185,15 +233,7 @@ function kgAnswers(root) {
   const templates = parseTemplates(root);
   const names = new Map(readCsv(root, TICKERS_PATH).map((t) => [t.ticker, t.company_name]));
   const commit = kgCommit(root);
-  const rows = readText(root, OUTCOMES_PATH)
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => {
-      const row = parseJson(line, OUTCOMES_PATH);
-      if (!isObject(row)) throw badShape(OUTCOMES_PATH);
-      return row;
-    })
-    .filter((r) => r.level === 'live' && r.arm === 'kg_on');
+  const rows = readJsonl(root, OUTCOMES_PATH).filter((r) => r.level === 'live' && r.arm === 'kg_on');
   return rows.map((row) => {
     const [relation, ticker, index] = String(row.question_id).split(':');
     const template = templates[relation]?.[Number(index)];
