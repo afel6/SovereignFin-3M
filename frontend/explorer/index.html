@@ -653,7 +653,7 @@ uv run streamlit run frontend/fallback/app.py</pre>
       ['Live, no late pays', ['kg.live_without_pays_late_to.kg_on.answer_hit', 'kg.live_without_pays_late_to.kg_off.answer_hit']],
     ], ['KG on', 'KG off']);
     document.getElementById('charts').replaceChildren(
-      panel('10-K accuracy by arm', ['System', 'Plain dense RAG'], accuracy, `Numeric match on the ${numeric} 10-K questions with a numeric gold value, citation correct on all ${tenk.length}. The differences are within noise on this sample.`),
+      panel('10-K accuracy by arm', ['System', 'Plain dense RAG'], accuracy, `Numeric match on the ${numeric} 10-K questions with a numeric gold value, citation correct on all ${tenk.length}. Numeric match is the same within noise; on citation the two paired tests disagree: the bootstrap 95% CI excludes zero, while the exact McNemar p is above 0.05.`),
       panel('Latency, p50 to p95', null, latency, 'Each bar runs from the median (its marked left end) to p95. Latency depends on the free model service.'),
       panel('Knowledge graph on vs off', ['KG on', 'KG off'], kg, 'Gold value found. The facts come from the ERP data, so KG off can hardly reach them: this shows reachability, not better retrieval. The last row leaves out pays_late_to, which is never routed to the graph.'),
     );

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from frontend.explorer import build_data
 from frontend.explorer.tests.conftest import without_data
 
 # fmt: off
@@ -177,3 +178,33 @@ CHART_CLAIMS = (
 def test_chart_claims_exist(page_data: dict[str, Any], name: str) -> None:
     # catches a results chart reading a claim that is not in the data
     assert name in {c["name"] for c in page_data["claims"]}
+
+
+CORE_RESULTS = "evaluation/core/results.md"
+PAIRED_ROW = re.compile(
+    r"^\| system minus baseline \| (\w+) \|(?: [^|]* \|){4} ([\d.]+) \| ([^|]+?) \|$", re.MULTILINE
+)
+ACCURACY_NOTE = re.compile(r"panel\('10-K accuracy by arm', [^`]*`([^`]*)`\)")
+MCNEMAR_ALPHA = 0.05
+NOTE_PHRASES = {
+    ("numeric_match", "noise"): "Numeric match is the same within noise",
+    ("citation_correct", "disagree"): "on citation the two paired tests disagree",
+}
+
+
+def _paired_reading(mcnemar_p: float, verdict: str) -> str:
+    bootstrap_significant = verdict != "not significant"
+    if bootstrap_significant != (mcnemar_p < MCNEMAR_ALPHA):
+        return "disagree"
+    return "significant" if bootstrap_significant else "noise"
+
+
+def test_accuracy_note_follows_paired_verdicts(page_text: str) -> None:
+    # catches the 10-K chart note reading a paired comparison differently from core/results.md
+    results = (build_data.ROOT / CORE_RESULTS).read_text(encoding="utf-8")
+    rows = PAIRED_ROW.findall(results)
+    note = ACCURACY_NOTE.search(page_text)
+    assert note is not None
+    assert {metric for metric, _, _ in rows} == {"numeric_match", "citation_correct"}
+    for metric, p_value, verdict in rows:
+        assert NOTE_PHRASES[(metric, _paired_reading(float(p_value), verdict))] in note[1]
