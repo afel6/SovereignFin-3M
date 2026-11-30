@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,6 +12,8 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 UNTRUSTED = "<img src=https://example.invalid/track> **text**"
 # Only catches a hang: a cold interpreter start usually takes a few seconds.
 PROCESS_TIMEOUT_SECONDS = 120
+# Only catches a hang: one app run usually takes well under a second.
+RUN_TIMEOUT_SECONDS = 60
 # Loads app.py as a module, as `streamlit run` does, without running main().
 LOAD_APP = (
     "import importlib.util, sys; "
@@ -20,9 +23,11 @@ LOAD_APP = (
 
 
 @pytest.fixture(autouse=True)
-def isolate_uvicorn_logging(monkeypatch):
+def isolate_app(monkeypatch):
     # AppTest runs no server, so leave Uvicorn logging to the tests that own it.
     monkeypatch.setattr("streamlit.logger.init_uvicorn_logs", lambda: None)
+    # The app reads SF_API_BASE; the shell's value must not reach these tests.
+    monkeypatch.delenv("SF_API_BASE", raising=False)
 
 
 def test_app_starts_outside_the_repository_root(tmp_path):
@@ -42,43 +47,58 @@ def test_app_starts_outside_the_repository_root(tmp_path):
 
 
 @pytest.fixture
-def dashboard(monkeypatch):
+def api(monkeypatch):
+    """The API the app talks to; a test changes its replies through these fields."""
     from frontend import connection
 
-    requests = []
-    health = {"status": "degraded", "components": dict(llm="down", qdrant="up", postgres="up")}
-    reply = dict(
-        answer=UNTRUSTED,
-        outcome="answered",
-        warnings=[UNTRUSTED],
-        route=["rag"],
-        latency_ms=12,
-        chart=None,
-        citations=[
-            dict(id="1", source="rag", ticker="ACME", text="Revenue passage."),
-            dict(id="2", source="sql", ticker=None, text=UNTRUSTED),
-        ],
+    api = SimpleNamespace(
+        requests=[],
+        health_checks=0,
+        health={"status": "degraded", "components": dict(llm="down", qdrant="up", postgres="up")},
+        reply=dict(
+            answer=UNTRUSTED,
+            outcome="answered",
+            warnings=[UNTRUSTED],
+            route=["rag"],
+            latency_ms=12,
+            chart=None,
+            citations=[
+                dict(id="1", source="rag", ticker="ACME", text="Revenue passage."),
+                dict(id="2", source="sql", ticker=None, text=UNTRUSTED),
+            ],
+        ),
+        detail=None,  # when set, a Cloud /ask gets a 503 with this detail
+        in_flight={},  # path -> function called while that request waits for its reply
     )
     create_client = connection.create_client
-    monkeypatch.delenv("SF_UI_MOCK", raising=False)
 
     def respond(request):
+        if in_flight := api.in_flight.get(request.url.path):
+            in_flight()
         if request.url.path == "/health":
-            return httpx.Response(200, json=health)
+            api.health_checks += 1
+            return httpx.Response(200, json=api.health)
         body = json.loads(request.content)
-        requests.append(body)
+        api.requests.append(body)
         if body["mode"] == "local":
             return httpx.Response(
                 503, json={"detail": "Local mode is not configured on this machine."}
             )
-        return httpx.Response(200, json={**reply, "mode": body["mode"]})
+        if api.detail is not None:
+            return httpx.Response(503, json={"detail": api.detail})
+        return httpx.Response(200, json={**api.reply, "mode": body["mode"]})
 
     monkeypatch.setattr(
         connection,
         "create_client",
         lambda: create_client(transport=httpx.MockTransport(respond)),
     )
-    return AppTest.from_file(str(APP), default_timeout=15), requests, reply
+    return api
+
+
+@pytest.fixture
+def dashboard(api):
+    return AppTest.from_file(str(APP), default_timeout=RUN_TIMEOUT_SECONDS), api.requests, api.reply
 
 
 def submit(at, question="Revenue?"):
@@ -135,7 +155,7 @@ def test_invalid_input(dashboard, question):
 
 def test_invalid_api_configuration_is_safe(monkeypatch):
     monkeypatch.setenv("SF_API_BASE", "http://localhost:not-a-port")
-    at = submit(AppTest.from_file(str(APP), default_timeout=15).run())
+    at = submit(AppTest.from_file(str(APP), default_timeout=RUN_TIMEOUT_SECONDS).run())
     assert not at.exception
     values = [item.value for item in at.text]
     assert "Status: unavailable" in values
@@ -181,7 +201,7 @@ def test_connection_loss_and_recovery(monkeypatch):
     monkeypatch.setattr(
         connection, "create_client", lambda: create_client(transport=httpx.MockTransport(respond))
     )
-    at = AppTest.from_file(str(APP), default_timeout=15).run()
+    at = AppTest.from_file(str(APP), default_timeout=RUN_TIMEOUT_SECONDS).run()
     connected = False
     submit(at)
     assert "Status: disconnected" in [item.value for item in at.text]
