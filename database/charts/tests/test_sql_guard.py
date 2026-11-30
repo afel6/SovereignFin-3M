@@ -170,6 +170,8 @@ def test_rejects_attacks(sql, allowed):
         ("SELECT * FROM vendors FETCH FIRST 1000 ROWS ONLY", 100),
         ("SELECT * FROM vendors FETCH FIRST (1 + 1) ROWS ONLY", 100),
         ("SELECT * FROM vendors OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY", 3),
+        ("SELECT * FROM vendors FETCH FIRST 5 PERCENT ROWS ONLY", 100),
+        ("SELECT * FROM vendors FETCH FIRST 1000 PERCENT ROWS ONLY", 100),
         (
             "SELECT name ~ 'a', name ~* 'a', name -> 'k', name ->> 'k', name #> '{a}', "
             "name #>> '{a}' FROM vendors",
@@ -191,6 +193,33 @@ def test_rejects_attacks(sql, allowed):
         ('SELECT (name).lower, (name)."lower", (v).* FROM vendors v', 100),
         ('SELECT "user", v.user, v.current_role FROM vendors v', 100),
         ("SELECT t.x FROM vendors, LATERAL (SELECT lower(name) AS x) AS t", 100),
+        # A word before an opening parenthesis that calls no function.
+        (
+            "SELECT id FROM vendors WHERE id IN (1, 2) "
+            "AND id NOT IN (SELECT vendor_id FROM payments)",
+            100,
+        ),
+        ("SELECT t.a FROM (VALUES (1, 'a'), (2, 'b')) AS t(a, b)", 100),
+        ("SELECT ARRAY(SELECT id FROM payments) FROM vendors", 100),
+        (
+            "SELECT CAST(amount AS numeric(10, 2)), name::varchar(10), "
+            "CAST(name AS varbit(3)) FROM payments",
+            100,
+        ),
+        ("SELECT CASE (id) WHEN 1 THEN 'a' END FROM vendors", 100),
+        (
+            "SELECT sum(amount) OVER (PARTITION BY vendor_id ORDER BY paid_on), "
+            "count(*) FILTER (WHERE amount > 0) FROM payments",
+            100,
+        ),
+        ("WITH t(a) AS (SELECT id FROM vendors), u(b) AS (SELECT a FROM t) SELECT b FROM u", 100),
+        (
+            "SELECT t.a FROM vendors t(a, b) "
+            "JOIN (SELECT vendor_id FROM payments) AS p(v) ON p.v = t.a",
+            100,
+        ),
+        ("SELECT * FROM vendors JOIN (payments JOIN vendors AS v2 USING (id)) ON true", 100),
+        ("SELECT count(DISTINCT vendor_id), count(DISTINCT (vendor_id)) FROM payments", 100),
     ],
 )
 def test_valid_queries(sql, limit, allowed):
