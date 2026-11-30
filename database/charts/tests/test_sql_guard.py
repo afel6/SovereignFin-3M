@@ -84,6 +84,7 @@ from database.charts import UnsafeSQLError, ensure_read_only
         "SELECT (0.2).pg_sleep FROM vendors",
         "SELECT (ARRAY[0.2])[1].pg_sleep FROM vendors",
         "SELECT CAST(name AS varchar((0.2).pg_sleep)) FROM vendors",
+        "SELECT CAST(name AS pg_catalog.varchar((0.2).pg_sleep)) FROM vendors",
         'SELECT (name)."LOWER" FROM vendors',
         "SELECT s.current_setting FROM vendors, LATERAL LOWER('server_version') AS s",
         "SELECT s.current_setting FROM vendors "
