@@ -582,6 +582,45 @@ def test_bad_latency_gives_unreadable_for_every_runs_claim(tmp_path, capsys, fie
     assert_only_these_fail(lines, SOURCE_NAMES[RUNS], "unreadable")
 
 
+def slowest_core_system_row(rows: list[dict[str, str]]) -> int:
+    """Index of the slowest latest 10-K system row of questions.csv (above every median)."""
+    core_ids = {q["id"] for q in read_csv(REPO / QUESTIONS)}
+    latest = {(r["id"], r["arm"]): i for i, r in enumerate(rows)}
+    picks = [
+        i
+        for (qid, arm), i in latest.items()
+        if qid in core_ids and arm == "system" and rows[i]["kind"] == "tenk"
+    ]
+    return max(picks, key=lambda i: float(rows[i]["latency_ms"]))
+
+
+@pytest.mark.parametrize("field", ["latency_ms", "backoff_429_ms"])
+def test_empty_latency_or_backoff_counts_as_zero(tmp_path, field) -> None:
+    """An empty latency_ms or backoff_429_ms reads as 0: every claim equals the claim
+    measured with "0" in that cell, and none is unreadable.
+
+    Fails if an empty cell damages runs.csv, or if its row is left out instead of timed at 0.
+    """
+    rows = read_csv(REPO / RUNS)
+    pick = slowest_core_system_row(rows)
+
+    def measure_with(name: str, changed: list[dict[str, str]]) -> dict[str, str]:
+        root = copy_inputs(tmp_path / name)
+        write_csv(root / RUNS, changed)
+        return verify.measure(root)
+
+    def with_cell(value: str) -> list[dict[str, str]]:
+        return [{**r, field: value} if i == pick else r for i, r in enumerate(rows)]
+
+    empty = measure_with("empty", with_cell(""))
+    zero = measure_with("zero", with_cell("0"))
+    dropped = measure_with("dropped", [r for i, r in enumerate(rows) if i != pick])
+    assert empty == zero
+    assert verify.UNREADABLE not in empty.values()
+    assert verify.MISSING not in empty.values()
+    assert dropped != zero
+
+
 def test_short_runs_row_gives_unreadable_for_core_claims(tmp_path, capsys) -> None:
     """A runs.csv row with missing trailing fields is unreadable, no traceback."""
     root = copy_inputs(tmp_path)
