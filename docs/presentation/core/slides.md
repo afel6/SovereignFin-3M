@@ -204,7 +204,7 @@ System only (the baseline has no database access):
 
 <style scoped>section { font-size: 21px; }</style>
 
-- **Tests**: 3816 tests pass, coverage 97.36% (gate: lock check, ruff, pytest with coverage; it fails under 80%)
+- **Tests**: at commit ea5d586 (2026-11-30), 5348 tests passed with 97.55% coverage (gate: lock check, ruff, pytest with coverage; it fails under 80%)
 - Tests run offline: a stub LLM, fake engines and mocked HTTP; PostgreSQL and real-data tests carry their own markers
 - **CI** (GitHub Actions):
   - lint-unit (every pull request and push to main): secret scan, path-guard self-test, the gate
@@ -213,7 +213,7 @@ System only (the baseline has no database access):
   - path-guard (pull requests to main): a contributor's changes must stay inside their task's allowed paths
 - **Security by design**: keys only in a local `.env`; read-only database role at query time; named, parameterised SQL; request body cap; loopback-only server; plain-text rendering of every server string; CI rejects committed key patterns
 
-<!-- source: not in a committed file: `uv run --no-sync python scripts/gate.py` on 2026-11-26 at commit 688a60a (a commit of the development history, which is not on GitHub) printed "3816 passed" and "Total coverage: 97.36%". -->
+<!-- source: not in a committed file: the gate's steps after its dependency sync (scripts/gate.py: `uv run --no-sync ruff check`, `ruff format --check`, `pytest --cov`), run on 2026-11-30 on commit ea5d586 (a commit of the development history, which is not on GitHub), printed "All checks passed!", "5348 passed, 154 deselected" and "Total coverage: 97.55%". -->
 <!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, verify, integration; on pull_request and push to main; verify runs `python verify.py` on ubuntu-latest and windows-latest with Python 3.11 and 3.13); .github/workflows/path-guard.yml (on pull_request to main) -->
 
 ---
