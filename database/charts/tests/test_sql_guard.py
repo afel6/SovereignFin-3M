@@ -257,6 +257,7 @@ def test_returned_sql_is_checked_again(allowed, monkeypatch, generated):
     [
         ("SELECT id FROM vendors UNION SELECT id FROM payments", 100),
         ("SELECT id FROM vendors UNION SELECT id FROM payments LIMIT 10", 10),
+        ("SELECT id FROM vendors UNION SELECT id FROM payments LIMIT 1000", 100),
     ],
 )
 def test_union_limit_is_on_the_root(sql, limit, allowed):
