@@ -127,7 +127,7 @@ L_KW = "same, without pays_late_to"
 # Recomputed by the rules in this file; a readme or slide label names the README results-table
 # row or the slides row that states the claim's value.
 BASE_CLAIMS: tuple[Claim, ...] = (
-    Claim("core.code_version", "a009cad", RUNS, None, None),
+    Claim("core.code_version", "a009cad", RUNS),
     Claim("core.10k.system.numeric_match", "0.925", RUNS, NM, L_NM),
     Claim("core.10k.baseline.numeric_match", "0.875", RUNS, NM, L_NM),
     Claim("core.10k.system.citation_correct", "0.900", RUNS, CC, L_CC),
@@ -138,8 +138,8 @@ BASE_CLAIMS: tuple[Claim, ...] = (
     Claim("core.10k.system.p95_ms", "7388", RUNS, LT, L_LT),
     Claim("core.10k.baseline.p50_ms", "2427", RUNS, LT, L_LT),
     Claim("core.10k.baseline.p95_ms", "6017", RUNS, LT, L_LT),
-    Claim("core.system.questions", "150", RUNS, LT, None),
-    Claim("core.system.p95_excl_429_s", "7.1", RUNS, LT, None),
+    Claim("core.system.questions", "150", RUNS, LT),
+    Claim("core.system.p95_excl_429_s", "7.1", RUNS, LT),
     Claim("core.sql.system.p50_ms", "1443", RUNS, None, "SQL"),
     Claim("core.sql.system.p95_ms", "1798", RUNS, None, "SQL"),
     Claim("core.anomaly.system.p50_ms", "1364", RUNS, None, "anomaly"),
