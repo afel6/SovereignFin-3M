@@ -150,6 +150,11 @@ def _written_as_operator(node: exp.Func) -> bool:
     )
 
 
+def _typed_as_call(node: exp.Func) -> bool:
+    """True when the query wrote the node as `name(...)`: the parser keeps the name's position."""
+    return "start" in node.meta
+
+
 def _function_allowed(node: exp.Func) -> bool:
     if isinstance(node, _SYNTAX) or (
         isinstance(node, exp.If) and isinstance(node.parent, exp.Case)
@@ -157,7 +162,7 @@ def _function_allowed(node: exp.Func) -> bool:
         return True
     name = _call_name(node)
     if name is None:
-        return _written_as_operator(node)
+        return not _typed_as_call(node) and _written_as_operator(node)
     if name.token_type in _SYNTAX_WORDS and not _prefixed(node):
         return True
     return _read_name(name) in ALLOWED_FUNCTIONS and _schema_allowed(node)
