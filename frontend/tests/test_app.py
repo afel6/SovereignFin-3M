@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,24 @@ def test_app_starts_outside_the_repository_root(tmp_path):
     )
     assert "ModuleNotFoundError" not in result.stderr
     assert result.returncode == 0
+
+
+DARK_SCHEME = "@media (prefers-color-scheme: dark)"
+
+
+def test_colours_apply_only_in_the_dark_colour_scheme():
+    # Streamlit's theme follows the browser's colour scheme. Dark surfaces under its light
+    # theme would sit behind its dark text, so every colour rule lives in the dark block.
+    css = APP.with_name("dashboard.css").read_text(encoding="utf-8")
+    outside = css
+    if (start := css.find(DARK_SCHEME)) >= 0:
+        depth = 0
+        for end in range(css.index("{", start), len(css)):
+            depth += {"{": 1, "}": -1}.get(css[end], 0)
+            if depth == 0:
+                break
+        outside = css[:start] + css[end + 1 :]
+    assert not re.search(r"#|rgb|hsl|color|background|border|outline", outside)
 
 
 @pytest.fixture
