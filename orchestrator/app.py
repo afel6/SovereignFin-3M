@@ -21,16 +21,13 @@ for _tracing_name in (
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 import asyncio  # noqa: E402
-import sqlite3  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
 from collections.abc import AsyncIterator, Callable  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from contextlib import ExitStack, asynccontextmanager  # noqa: E402
 from functools import partial  # noqa: E402
-from pathlib import Path  # noqa: E402
 from typing import NamedTuple  # noqa: E402
-from urllib.parse import urlsplit  # noqa: E402
 
 import psycopg  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
@@ -39,11 +36,10 @@ from fastapi.responses import JSONResponse, Response  # noqa: E402
 from langgraph.checkpoint.base import BaseCheckpointSaver  # noqa: E402
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
 from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
-from psycopg.conninfo import conninfo_to_dict  # noqa: E402
 from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
 
 from database.queries import QueryError  # noqa: E402
-from orchestrator import graph, llm, safety, stream  # noqa: E402
+from orchestrator import graph, llm, safety, startup, stream  # noqa: E402
 from orchestrator.api_contract import (  # noqa: E402
     AskRequest,
     AskResponse,
@@ -54,6 +50,8 @@ from orchestrator.api_contract import (  # noqa: E402
 from orchestrator.dashboard import routes as dashboard_routes  # noqa: E402
 from orchestrator.http_guards import ASK_PATH, ASK_STREAM_PATH, add_request_guards  # noqa: E402
 from orchestrator.mock_server import ALLOWED_ORIGINS  # noqa: E402
+from orchestrator.startup import CHECKPOINT_PATH  # noqa: E402
+from orchestrator.startup import StartupError as StartupError  # noqa: E402
 from rag_engine import api as rag_api  # noqa: E402
 from rag_engine.store import RetrievalError  # noqa: E402
 
@@ -64,11 +62,6 @@ ASK_TIMEOUT_S = 90.0
 GRAPH_DEADLINE_S = 88.0
 RETRY_AFTER_S = "20"
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-LIBPQ_OVERRIDES = ("PGHOSTADDR", "PGSERVICE")
-CHECKPOINT_PATH = (
-    Path(__file__).resolve().parents[1] / "data" / "checkpoints" / "orchestrator.sqlite"
-)
 POSTGRES_CONNECT_TIMEOUT_S = 2
 WARM_UP_QUERY = "warm up"
 HEALTH_QUERY = "health"
@@ -87,82 +80,12 @@ LLM_UNAVAILABLE = "LLM unavailable"
 QDRANT_UNAVAILABLE = "Qdrant unavailable"
 POSTGRES_UNAVAILABLE = "Postgres unavailable"
 INTERNAL_ERROR = "Internal error"
-NOT_LOOPBACK = "{key} must point to 127.0.0.1"
-CHECKPOINT_FOLDER_FAILED = "The checkpoint folder data/checkpoints cannot be created ({error})."
-CHECKPOINT_FILE_FAILED = (
-    "The checkpoint database data/checkpoints/orchestrator.sqlite "
-    "cannot be opened for writing ({error})."
-)
-
-
-class StartupError(RuntimeError):
-    """The server cannot start safely; the message is one friendly line."""
-
-
-def _not_loopback(key: str) -> StartupError:
-    return StartupError(NOT_LOOPBACK.format(key=key))
-
-
-def _entries_are_loopback(value: str) -> bool:
-    return all(entry in LOOPBACK_HOSTS for entry in value.split(","))
-
-
-def _check_database_url(url: str) -> None:
-    for name in LIBPQ_OVERRIDES:
-        if name in os.environ:
-            raise _not_loopback(name)
-    try:
-        parts = conninfo_to_dict(url)
-    except Exception:
-        raise _not_loopback("DATABASE_URL") from None
-    if "service" in parts or "host" not in parts:
-        raise _not_loopback("DATABASE_URL")
-    if not _entries_are_loopback(str(parts["host"])):
-        raise _not_loopback("DATABASE_URL")
-    if "hostaddr" in parts and not _entries_are_loopback(str(parts["hostaddr"])):
-        raise _not_loopback("DATABASE_URL")
-
-
-def _check_qdrant_url(url: str) -> None:
-    try:
-        host = urlsplit(url).hostname
-    except ValueError:
-        raise _not_loopback("QDRANT_URL") from None
-    if host not in LOOPBACK_HOSTS:
-        raise _not_loopback("QDRANT_URL")
-
-
-def _check_loopback() -> None:
-    """Refuse to start when the database or vector store is not on this machine."""
-    if url := os.environ.get("DATABASE_URL", ""):
-        _check_database_url(url)
-    if qdrant := os.environ.get("QDRANT_URL", ""):
-        _check_qdrant_url(qdrant)
-
-
-def _open_checkpoint_db() -> sqlite3.Connection:
-    """Open the checkpoint database and prove it can be written."""
-    try:
-        CHECKPOINT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise StartupError(CHECKPOINT_FOLDER_FAILED.format(error=type(exc).__name__)) from None
-    conn: sqlite3.Connection | None = None
-    try:
-        conn = sqlite3.connect(CHECKPOINT_PATH, check_same_thread=False)
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute("CREATE TABLE sf_write_probe (x)")
-        conn.rollback()
-    except (sqlite3.Error, OSError) as exc:
-        if conn is not None:
-            conn.close()
-        raise StartupError(CHECKPOINT_FILE_FAILED.format(error=type(exc).__name__)) from None
-    return conn
 
 
 def check_startup() -> None:
-    """Run the checks that must pass before the server binds its port."""
-    _check_loopback()
-    _open_checkpoint_db().close()
+    """Run the checks that must pass before the server binds its port, on this module's
+    CHECKPOINT_PATH, the checkpoint database the lifespan opens."""
+    startup.check_startup(CHECKPOINT_PATH)
 
 
 def _install_redaction() -> Callable[[], None]:
@@ -199,10 +122,10 @@ async def _run_lifespan(
     with ExitStack() as stack:
         stack.callback(_install_redaction())
         stack.callback(_hide_unused_secrets())
-        _check_loopback()
+        startup.check_loopback()
         saver = checkpointer
         if saver is None:
-            conn = _open_checkpoint_db()
+            conn = startup.open_checkpoint_db(CHECKPOINT_PATH)
             stack.callback(conn.close)
             # Only langgraph's own safe types are revived, never a class a checkpoint names.
             saver = SqliteSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=None))
