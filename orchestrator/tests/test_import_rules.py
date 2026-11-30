@@ -4,6 +4,7 @@ and a start the launcher refuses loads neither the app nor the vector store."""
 import ast
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -167,23 +168,15 @@ def test_mock_server_import_pulls_in_no_real_app_or_engine():
     assert json.loads(done.stdout.strip().splitlines()[-1]) == []
 
 
-def run_launcher(
-    port: int, env: dict[str, str], checkpoint: Path | None
-) -> subprocess.CompletedProcess:
-    """Run the launcher's main([]) on `port` in a fresh interpreter; the last stdout line lists
-    the LAUNCHER_HEAVY modules loaded by then. `checkpoint` replaces the checkpoint file."""
+def run_launcher(port: int, env: dict[str, str], checkpoint: Path) -> subprocess.CompletedProcess:
+    """Run the launcher's main([]) on `port` with `checkpoint` as the checkpoint file, in a fresh
+    interpreter; the last stdout line lists the LAUNCHER_HEAVY modules loaded by then."""
     lines = [
         "import json, sys",
-        "from orchestrator import __main__ as entry",
+        "from pathlib import Path",
+        "from orchestrator import __main__ as entry, startup",
         f"entry.PORT = {port}",
-    ]
-    if checkpoint is not None:
-        lines += [
-            "from pathlib import Path",
-            "from orchestrator import startup",
-            f"startup.CHECKPOINT_PATH = Path({str(checkpoint)!r})",
-        ]
-    lines += [
+        f"startup.CHECKPOINT_PATH = Path({str(checkpoint)!r})",
         "status = entry.main([])",
         f"print(json.dumps([n for n in {LAUNCHER_HEAVY!r} if n in sys.modules]))",
         "sys.exit(status)",
@@ -199,31 +192,44 @@ def run_launcher(
 
 
 @pytest.mark.parametrize(
-    ("name", "value", "line"),
+    ("name", "value", "checkpoint", "pattern"),
     [
         (
             "DATABASE_URL",
             "postgresql://u@db.example:5432/x",
-            "DATABASE_URL must point to 127.0.0.1",
+            "c.sqlite",
+            r"DATABASE_URL must point to 127\.0\.0\.1\n",
         ),
-        ("QDRANT_URL", "http://qdrant.example:6333", "QDRANT_URL must point to 127.0.0.1"),
-        (None, None, "Port {port} on 127.0.0.1 is already in use."),
+        (
+            "QDRANT_URL",
+            "http://qdrant.example:6333",
+            "c.sqlite",
+            r"QDRANT_URL must point to 127\.0\.0\.1\n",
+        ),
+        (None, None, "c.sqlite", r"Port {port} on 127\.0\.0\.1 is already in use\.\n"),
+        (
+            None,
+            None,
+            "blocker/sub/c.sqlite",
+            r"The checkpoint folder data/checkpoints cannot be created \(\w+\)\.\n",
+        ),
     ],
-    ids=["foreign-database", "foreign-qdrant", "busy-port"],
+    ids=["foreign-database", "foreign-qdrant", "busy-port", "checkpoint-folder"],
 )
 def test_refused_launch_loads_no_app_or_vector_store(
-    name: str | None, value: str | None, line: str, tmp_path: Path
+    name: str | None, value: str | None, checkpoint: str, pattern: str, tmp_path: Path
 ) -> None:
     """Fails a launcher that loads the app, the graph or the vector store (whose native libraries
-    can print as they load) before its checks pass, so a refused start is not one stderr line."""
+    can print as they load) before its checks pass, so a refused start is not one stderr line,
+    or that leaves the checkpoint probe to the app. `checkpoint` is under tmp_path, where
+    "blocker" is a plain file, so no row writes into the checkout."""
     env = {key: val for key, val in os.environ.items() if key not in SERVER_ENV_VARS}
     if name is not None:
         env[name] = value
-    # Only the busy-port run passes the checks and so reaches the checkpoint probe.
-    checkpoint = tmp_path / "c.sqlite" if name is None else None
+    (tmp_path / "blocker").write_text("x", encoding="utf-8")
     with socket.create_server(("127.0.0.1", 0)) as holder:
         port = holder.getsockname()[1]
-        done = run_launcher(port, env, checkpoint)
+        done = run_launcher(port, env, tmp_path / checkpoint)
     assert done.returncode == 1, done.stderr[-500:]
     assert json.loads(done.stdout.strip().splitlines()[-1]) == [], done.stderr[-500:]
-    assert done.stderr == line.format(port=port) + "\n"
+    assert re.fullmatch(pattern.format(port=port), done.stderr), done.stderr[-500:]

@@ -8,7 +8,6 @@ import uvicorn
 
 from orchestrator import startup
 
-APP_MODULE = "orchestrator.app"
 HOST = "127.0.0.1"
 PORT = 8000
 PORT_IN_USE = "Port {port} on {host} is already in use."
@@ -39,16 +38,6 @@ def _port_problem() -> str | None:
     return None
 
 
-def _check_startup() -> None:
-    """Run the startup checks without loading the app. When the app module is already loaded in
-    this process, its own check runs instead, on the checkpoint database its lifespan opens."""
-    server = sys.modules.get(APP_MODULE)
-    if server is None:
-        startup.check_startup(startup.CHECKPOINT_PATH)
-    else:
-        server.check_startup()
-
-
 def _first_unknown(args: list[str]) -> str:
     """The first argument that is not a help flag (the first one when all are)."""
     return next((arg for arg in args if arg not in HELP_FLAGS), args[0])
@@ -63,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(UNKNOWN_ARGUMENT.format(argument=_first_unknown(args)) + "\n")
         return 2
     try:
-        _check_startup()
+        startup.check_startup(startup.CHECKPOINT_PATH)
     except startup.StartupError as error:
         sys.stderr.write(f"{error}\n")
         return 1

@@ -22,6 +22,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 import orchestrator.app
 import orchestrator.graph
+import orchestrator.startup
 from orchestrator import __main__ as entry
 from orchestrator.app import StartupError, create_app
 from orchestrator.llm import StubLLM
@@ -64,6 +65,7 @@ def built(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 def checkpoint_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     path = tmp_path / "data" / "c.sqlite"
     monkeypatch.setattr(orchestrator.app, "CHECKPOINT_PATH", path)
+    monkeypatch.setattr(orchestrator.startup, "CHECKPOINT_PATH", path)
     return path
 
 
@@ -301,7 +303,7 @@ def test_main_runs_the_server_on_loopback_port_8000(
 ) -> None:
     """Fails a launcher that binds another address or runs another app."""
     assert (entry.HOST, entry.PORT) == ("127.0.0.1", 8000)
-    monkeypatch.setattr(orchestrator.app, "check_startup", lambda: None)
+    monkeypatch.setattr(orchestrator.startup, "check_startup", lambda path: None)
     with socket.create_server(("127.0.0.1", 0)) as probe:
         free_port = probe.getsockname()[1]
     monkeypatch.setattr(entry, "PORT", free_port)
@@ -313,7 +315,7 @@ def test_main_reports_a_busy_port_in_one_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], run_calls: list[Any]
 ) -> None:
     """Fails a launcher that lets uvicorn die with a traceback on a taken port."""
-    monkeypatch.setattr(orchestrator.app, "check_startup", lambda: None)
+    monkeypatch.setattr(orchestrator.startup, "check_startup", lambda path: None)
     with socket.create_server(("127.0.0.1", 0)) as holder:
         port = holder.getsockname()[1]
         monkeypatch.setattr(entry, "PORT", port)
@@ -351,7 +353,7 @@ def nothing_starts(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("main must start nothing")
 
-    monkeypatch.setattr(orchestrator.app, "check_startup", refuse)
+    monkeypatch.setattr(orchestrator.startup, "check_startup", refuse)
     monkeypatch.setattr(entry, "_port_problem", refuse)
     monkeypatch.setattr(uvicorn, "run", refuse)
 
