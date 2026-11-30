@@ -75,6 +75,11 @@ class UnsafeSQLError(Exception):
         super().__init__(reason)
 
 
+def _fold(name: str) -> str:
+    """An unquoted name as PostgreSQL reads it: ASCII letters fold to lower case, nothing else."""
+    return name.translate(_ASCII_FOLD)
+
+
 def _prefixed(node: exp.Func) -> bool:
     parent = node.parent
     return isinstance(parent, exp.Dot) and parent.expression is node
@@ -86,7 +91,7 @@ def _schema_allowed(node: exp.Func) -> bool:
     prefix = node.parent.this
     if not isinstance(prefix, exp.Identifier):
         return False
-    name = prefix.name if prefix.quoted else prefix.name.lower()
+    name = prefix.name if prefix.quoted else _fold(prefix.name)
     return name == _FUNCTION_SCHEMA
 
 
@@ -120,11 +125,9 @@ def _call_name(node: exp.Func) -> Token | None:
     return tokens[call - 1]
 
 
-def _read_name(token: Token) -> str | None:
+def _read_name(token: Token) -> str:
     """The name as PostgreSQL reads it: quoted keeps its case, unquoted folds ASCII letters only."""
-    if token.token_type == TokenType.IDENTIFIER:
-        return token.text
-    return token.text.lower() if token.text.isascii() else None
+    return token.text if token.token_type == TokenType.IDENTIFIER else _fold(token.text)
 
 
 def _operands(node: exp.Func) -> tuple[object, object]:
@@ -170,11 +173,11 @@ def _function_allowed(node: exp.Func) -> bool:
 
 def _as_postgres_reads(tree: exp.Expression) -> exp.Expression:
     """A copy whose unquoted names are folded the way PostgreSQL folds them (ASCII letters only)."""
-    reads = tree.copy()
-    for ident in reads.find_all(exp.Identifier):
+    folded = tree.copy()
+    for ident in folded.find_all(exp.Identifier):
         if not ident.quoted:
-            ident.set("this", ident.name.translate(_ASCII_FOLD))
-    return reads
+            ident.set("this", _fold(ident.name))
+    return folded
 
 
 def _field_allowed(dot: exp.Dot) -> bool:
@@ -191,7 +194,7 @@ def _field_allowed(dot: exp.Dot) -> bool:
     return isinstance(field, exp.Identifier) and field.name in ALLOWED_FUNCTIONS
 
 
-def _value_function(column: exp.Column) -> bool:
+def _is_value_function(column: exp.Column) -> bool:
     """A bare unquoted `user` or `current_role` calls a function, whatever the tables hold."""
     ident = column.this
     return (
@@ -202,8 +205,8 @@ def _value_function(column: exp.Column) -> bool:
     )
 
 
-def _check_tables(reads: exp.Expression, allowed_tables: frozenset[str]) -> None:
-    for scope in traverse_scope(reads):
+def _check_tables(folded: exp.Expression, allowed_tables: frozenset[str]) -> None:
+    for scope in traverse_scope(folded):
         for source in scope.sources.values():
             if isinstance(source, exp.Table) and (
                 source.catalog
@@ -212,8 +215,17 @@ def _check_tables(reads: exp.Expression, allowed_tables: frozenset[str]) -> None
             ):
                 raise UnsafeSQLError("This table is not allowed.")
     # A function in FROM is no table, and `alias.name` over it runs name(alias).
-    if any(not isinstance(item.this, exp.Subquery) for item in reads.find_all(exp.Lateral)):
+    if any(not isinstance(item.this, exp.Subquery) for item in folded.find_all(exp.Lateral)):
         raise UnsafeSQLError("This table is not allowed.")
+
+
+def _check_functions(tree: exp.Expression, folded: exp.Expression) -> None:
+    if (
+        any(not _field_allowed(dot) for dot in folded.find_all(exp.Dot))
+        or any(_is_value_function(column) for column in folded.find_all(exp.Column))
+        or any(not _function_allowed(node) for node in tree.find_all(exp.Func))
+    ):
+        raise UnsafeSQLError("This function is not allowed.")
 
 
 def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
@@ -223,14 +235,9 @@ def _check_tree(tree: exp.Expression, allowed_tables: frozenset[str]) -> None:
     forbidden = (exp.DML, exp.DDL, exp.Command, exp.Into, exp.Lock)
     if any(isinstance(node, forbidden) for node in tree.walk()):
         raise UnsafeSQLError("Only read-only queries are allowed.")
-    reads = _as_postgres_reads(tree)
-    _check_tables(reads, allowed_tables)
-    if (
-        any(not _field_allowed(dot) for dot in reads.find_all(exp.Dot))
-        or any(_value_function(column) for column in reads.find_all(exp.Column))
-        or any(not _function_allowed(node) for node in tree.find_all(exp.Func))
-    ):
-        raise UnsafeSQLError("This function is not allowed.")
+    folded = _as_postgres_reads(tree)
+    _check_tables(folded, allowed_tables)
+    _check_functions(tree, folded)
     if any(options.args.get("with_ties") for options in tree.find_all(exp.LimitOptions)):
         raise UnsafeSQLError("Row limits with ties are not allowed.")
 
