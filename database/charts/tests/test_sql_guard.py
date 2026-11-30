@@ -200,6 +200,7 @@ def test_rejects_attacks(sql, allowed):
             100,
         ),
         ("SELECT t.a FROM (VALUES (1, 'a'), (2, 'b')) AS t(a, b)", 100),
+        ("SELECT s.x FROM (SELECT id AS x FROM vendors) AS s", 100),
         ("SELECT ARRAY(SELECT id FROM payments) FROM vendors", 100),
         (
             "SELECT CAST(amount AS numeric(10, 2)), name::varchar(10), "
@@ -232,6 +233,11 @@ def _row_limit(tree):
     node = tree.args["limit"]
     count = node.args.get("count") if isinstance(node, exp.Fetch) else node.expression
     return 1 if count is None else int(count.this)
+
+
+def test_derived_table_comes_back_as_written(allowed):
+    sql = "SELECT s.x FROM (SELECT id AS x FROM vendors) AS s"
+    assert ensure_read_only(sql, allowed, 100) == f"{sql} LIMIT 100"
 
 
 def test_reason_never_names_the_input(allowed):
@@ -269,6 +275,9 @@ def test_reason_never_names_the_input(allowed):
         "U&\"!006Ason_value\" UESCAPE '!'(name, 'a')",
         '"array"(1)',
         '"exists"(1)',
+        # A quoted name keeps its case, so these name no listed function.
+        '"LOWER"(name)',
+        '"COUNT"(*)',
         "pg_catalog.json_value(name, 'a')",
         "pg_catalog.scope_resolution(name)",
         "pg_catalog.mod(id, 2)",
