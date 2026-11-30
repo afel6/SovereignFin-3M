@@ -201,6 +201,14 @@ def test_reason_never_names_the_input(allowed):
         assert "x7q" not in error.value.reason
 
 
+def test_parse_failure_keeps_no_parse_error(allowed):
+    with pytest.raises(UnsafeSQLError) as error:
+        ensure_read_only("SELEC * FROM vendors", allowed)
+    assert error.value.reason == "The query could not be safely parsed."
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__ is True
+
+
 @pytest.mark.parametrize(
     ("sql", "reason"),
     [

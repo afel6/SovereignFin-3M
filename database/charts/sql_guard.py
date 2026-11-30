@@ -265,5 +265,6 @@ def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 5
         return out
     except UnsafeSQLError:
         raise
-    except Exception as exc:
-        raise UnsafeSQLError("The query could not be safely parsed.") from exc
+    except Exception:
+        # The parser's message quotes the query, so it is not chained.
+        raise UnsafeSQLError("The query could not be safely parsed.") from None
