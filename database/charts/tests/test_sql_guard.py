@@ -209,7 +209,7 @@ def test_rejects_attacks(sql, allowed):
         ("SELECT CASE (id) WHEN 1 THEN 'a' END FROM vendors", 100),
         (
             "SELECT sum(amount) OVER (PARTITION BY vendor_id ORDER BY paid_on), "
-            "count(*) FILTER (WHERE amount > 0) FROM payments",
+            "count(*) FILTER (WHERE amount > 0) OVER () FROM payments",
             100,
         ),
         ("WITH t(a) AS (SELECT id FROM vendors), u(b) AS (SELECT a FROM t) SELECT b FROM u", 100),
