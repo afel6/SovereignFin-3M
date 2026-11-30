@@ -3,9 +3,10 @@
 Run `python verify.py` from a fresh clone: it needs no install, no network and no keys, only
 Python 3.11 or newer and the standard library. It reads the per-row files listed in INPUTS
 (benchmark runs, knowledge-graph outcomes, retrieval rows and anomaly-model scores), recomputes
-the headline point estimates and counts listed in CLAIMS (the README results table and the slides
-state them) and prints one PASS or FAIL line per claim. Differences, confidence intervals,
-standard deviations, p-values and targets stay with the report code.
+the headline point estimates and counts listed in CLAIMS and prints one PASS or FAIL line per
+claim. A claim's readme and slide labels, where it has them, name the README results-table row
+and the slides row that state its value; only BASE_CLAIMS carry them. Differences, confidence
+intervals, standard deviations, p-values and targets stay with the report code.
 The exit code is 0 only when every claim passes. `python verify.py --list` prints the claims
 without reading any file, verify_rules.py included. BASE_CLAIMS are recomputed by the rules in
 this file; RULE_CLAIMS (strict numeric match, hedges, citation precision, the ablation arms, the
@@ -82,6 +83,7 @@ QUESTIONS_TWO = "evaluation/core/questions_two_source.csv"
 QUESTIONS_HELDOUT = "evaluation/core/questions_heldout.csv"
 
 MISMATCHES = "kg_recomputed.stored_flag_mismatches"
+RUN_TIMES = ("latency_ms", "backoff_429_ms")
 
 MS_PER_S = 1000.0
 RECALL_K = 5
@@ -122,7 +124,8 @@ L_KL = "live LLM, gold value in the answer (20 questions)"
 L_KW = "same, without pays_late_to"
 
 # fmt: off
-# Recomputed by the rules in this file; the README results table and the slides state them.
+# Recomputed by the rules in this file; a readme or slide label names the README results-table
+# row or the slides row that states the claim's value.
 BASE_CLAIMS: tuple[Claim, ...] = (
     Claim("core.code_version", "a009cad", RUNS, None, None),
     Claim("core.10k.system.numeric_match", "0.925", RUNS, NM, L_NM),
@@ -275,6 +278,15 @@ def _int(text: str | None) -> int:
     return int(float(text or 0))
 
 
+def _run_rows(path: Path) -> list[dict[str, str]]:
+    """The runs.csv rows, refused when a row's latency or backoff is no finite number."""
+    rows = _csv_rows(path)
+    for row in rows:
+        for field in RUN_TIMES:
+            _int(row[field])
+    return rows
+
+
 def _kg_count(rows: Iterable[dict], level: str, arm: str, key: str, skip: str | None) -> str:
     group = [
         r
@@ -388,7 +400,7 @@ def _core_value(parts: list[str], rows: list[CoreRow]) -> str:
 
 def core_values(root: Path) -> dict[str, str]:
     questions = {q["id"]: q for q in _csv_rows(root / QUESTIONS)}
-    runs = _csv_rows(root / RUNS)
+    runs = _run_rows(root / RUNS)
     latest = {(r["id"], r["arm"]): r for r in runs if r["id"] in questions}
     rows = [_core_row(questions[qid], run) for (qid, _arm), run in latest.items()]
     system = [r for r in rows if r.arm == "system"]

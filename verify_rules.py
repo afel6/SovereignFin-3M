@@ -33,6 +33,7 @@ from verify import (
     _json_rows,
     _kg_count,
     _mean,
+    _run_rows,
 )
 
 IDENTIFIER_RE = re.compile(r"[A-Za-z]\d|[A-Za-z0-9]-\d")
@@ -417,7 +418,7 @@ def _select(name: str) -> tuple[str, str, str, str]:
 
 def _cached_rows(root: Path, path: str, cache: dict[str, list[dict[str, str]]]):
     if path not in cache:
-        cache[path] = _csv_rows(root / path)
+        cache[path] = (_run_rows if path == RUNS else _csv_rows)(root / path)
     return cache[path]
 
 

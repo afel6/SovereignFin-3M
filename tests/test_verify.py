@@ -626,16 +626,6 @@ def keep_only_header(path: Path) -> None:
     path.write_bytes(gzip.compress(header + b"\n"))
 
 
-def break_infinity(path: Path) -> None:
-    rows = read_csv(path)
-    write_csv(path, [{**r, "latency_ms": "inf"} for r in rows])
-
-
-def break_latency(path: Path) -> None:
-    rows = read_csv(path)
-    write_csv(path, [{**r, "latency_ms": "slow"} for r in rows])
-
-
 @pytest.mark.parametrize(
     ("rel", "damage"),
     [
@@ -644,9 +634,8 @@ def break_latency(path: Path) -> None:
         (OUTCOMES, break_json),
         (OUTCOMES, break_nesting),
         (QROWS, break_utf8),
-        (RUNS, break_infinity),
     ],
-    ids=["truncated-gz", "header-only-gz", "bad-json", "deep-json", "bad-utf8", "infinite-latency"],
+    ids=["truncated-gz", "header-only-gz", "bad-json", "deep-json", "bad-utf8"],
 )
 def test_unreadable_source_gives_unreadable_for_its_claims(tmp_path, capsys, rel, damage) -> None:
     """A damaged source file gives got=unreadable on each of its claims, no traceback."""
@@ -654,19 +643,28 @@ def test_unreadable_source_gives_unreadable_for_its_claims(tmp_path, capsys, rel
     damage(root / rel)
     code, lines, _ = run_main(root, capsys)
     assert code == 1
-    # the rule claims read no latency, so an infinite one leaves them passing
-    names = (BASE_NAMES if damage is break_infinity else SOURCE_NAMES)[rel]
-    assert_only_these_fail(lines, names, "unreadable")
+    assert_only_these_fail(lines, SOURCE_NAMES[rel], "unreadable")
 
 
-def test_non_number_latency_gives_unreadable_for_latency_claims(tmp_path, capsys) -> None:
-    """A non-number in latency_ms makes the latency claims unreadable."""
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("latency_ms", "slow"), ("latency_ms", "inf"), ("backoff_429_ms", "nan")],
+    ids=["word-latency", "infinite-latency", "nan-backoff"],
+)
+def test_bad_latency_gives_unreadable_for_every_runs_claim(tmp_path, capsys, field, value) -> None:
+    """A latency_ms or backoff_429_ms that is no finite number, in any one row, damages
+    runs.csv: every claim read from it, base and rule claims alike, gives got=unreadable; the
+    other claims pass.
+
+    Fails if a claim that reads no latency, or reads only other rows, still yields a number.
+    """
     root = copy_inputs(tmp_path)
-    break_latency(root / RUNS)
+    rows = read_csv(root / RUNS)
+    write_csv(root / RUNS, [*rows[:-1], {**rows[-1], field: value}])
     code, lines, _ = run_main(root, capsys)
     assert code == 1
-    for name in LATENCY_NAMES:
-        assert " got=unreadable " in lines[name], lines[name]
+    assert set(LATENCY_NAMES) < set(SOURCE_NAMES[RUNS])
+    assert_only_these_fail(lines, SOURCE_NAMES[RUNS], "unreadable")
 
 
 def test_short_runs_row_gives_unreadable_for_core_claims(tmp_path, capsys) -> None:
