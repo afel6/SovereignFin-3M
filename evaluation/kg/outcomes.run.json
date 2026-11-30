@@ -1,9 +1,9 @@
 {
  "retrieval": {
-  "date": "2026-11-28",
-  "started": "19:18",
-  "ended": "19:18",
-  "code_version": "ad7cb72-dirty",
+  "date": "2026-11-30",
+  "started": "00:51",
+  "ended": "00:52",
+  "code_version": "a009cad",
   "split": "test",
   "questions": 93,
   "control": {
@@ -27,13 +27,13 @@
   "all_evidence": true
  },
  "live": {
-  "date": "2026-11-26",
-  "started": "01:57",
-  "ended": "02:03",
-  "code_version": "688a60a",
+  "date": "2026-11-30",
+  "started": "00:52",
+  "ended": "00:57",
+  "code_version": "a009cad",
   "calls_used": 68,
   "max_calls": 80,
   "pace_s": 3.0,
-  "all_evidence": false
+  "all_evidence": true
  }
 }

@@ -18,7 +18,7 @@ Run these from the repository root of a fresh clone. Steps 1 to 4 need no API ke
 1. **Check the headline numbers.** Any Python 3.11 or newer; standard library only, so no install, no network and no keys; about 1 s:
 
    ```bash
-   python verify.py          # recomputes the 31 headline claims from committed per-row files, PASS/FAIL per claim, exit 0 only if all pass
+   python verify.py          # recomputes the 72 headline claims from committed per-row files, PASS/FAIL per claim, exit 0 only if all pass
    python verify.py --list   # the claims table: claim, expected value, source file
    ```
 
@@ -184,11 +184,11 @@ Measured on the real data with the free hosted LLM. The benchmark and knowledge-
 |---|---|---|
 | Retrieval, 10-K test split | Recall@5 on the 1782 questions that name the company: 0.911 with the ticker filter, 0.868 without it. 0.934 on all 5564 questions uses the dataset's own ticker, which the system cannot know when a question does not name the company: an upper bound | [results_test.md](evaluation/retrieval/results_test.md) |
 | Anomaly detection, test AUPRC | GBDT 0.999 ± 0.001, GNN 0.974 ± 0.004, rules 0.168. GNN minus GBDT -0.025, 95% CI [-0.038, -0.013]: the GNN is worse, so the stored scores come from the GBDT. 68% of the stored scores are in-sample | [rdl/results.md](evaluation/rdl/results.md) |
-| Knowledge graph on vs off | Gold value in the evidence 57/93 vs 9/93. In live answers 15/20 vs 4/20, and 11/14 vs 0/14 without pays_late_to, which is never routed to the KG. The facts come from the ERP data, so KG off can hardly reach them: this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
-| Benchmark, 10-K numeric match (n=80) | System 0.925, plain dense RAG 0.887: +0.038, 95% CI -0.038 to +0.125, the same within noise | [core/results.md](evaluation/core/results.md) |
-| Benchmark, 10-K citation correct (n=120) | System 0.900, plain dense RAG 0.825: +0.075, 95% CI 0.000 to +0.150, exact McNemar p = 0.09: higher on this sample, not significant | [core/results.md](evaluation/core/results.md) |
+| Knowledge graph on vs off | Gold value in the evidence 77/93 vs 8/93. In live answers 17/20 vs 3/20, and 14/14 vs 0/14 without pays_late_to, which is never routed to the KG. The facts come from the ERP data, so KG off can hardly reach them: this shows that the KG route makes them reachable, not better retrieval. AtlasKV has not been run yet | [kg/results.md](evaluation/kg/results.md) |
+| Benchmark, 10-K numeric match (n=80) | System 0.925, plain dense RAG 0.875: +0.050, the same within noise (strict rule, n=75: +0.053, 95% CI -0.013 to +0.133) | [core/results.md](evaluation/core/results.md) |
+| Benchmark, 10-K citation correct (n=120) | System 0.900, plain dense RAG 0.825: +0.075, 95% CI +0.008 to +0.142, exact McNemar p = 0.064: higher on this sample, not significant by McNemar | [core/results.md](evaluation/core/results.md) |
 | Benchmark, database questions (system) | SQL citation correct 15/15. Anomaly 15/15, measured on the same 15 questions whose 5 misses in an earlier run led to the routing change: in-sample, not a held-out score | [core/results.md](evaluation/core/results.md) |
-| Benchmark, latency | 10-K p50 / p95: system 3586 / 6377 ms (two model calls), plain dense RAG 1823 / 3879 ms (one call). p95 over all 150 system questions 6.3 s, target 15 s. Latency depends on the free model service: between two runs it fell about 40% in both arms, the baseline included, whose code had not changed | [core/results.md](evaluation/core/results.md) |
+| Benchmark, latency | 10-K p50 / p95: system 4172 / 7388 ms (two model calls), plain dense RAG 2427 / 6017 ms (one call). p95 over all 150 system questions 7.1 s, target 15 s. Latency depends on the free model service: between two runs it fell about 40% in both arms, the baseline included, whose code had not changed | [core/results.md](evaluation/core/results.md) |
 
 ### Known limitations
 

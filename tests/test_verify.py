@@ -31,7 +31,6 @@ from rdl_engine import metrics as rdl_metrics
 REPO = Path(__file__).resolve().parent.parent
 RUNS = "evaluation/core/runs.csv"
 OUTCOMES = "evaluation/kg/outcomes.jsonl"
-OUTCOMES_NEXT = "evaluation/kg/outcomes_next.jsonl"
 QROWS = "evaluation/retrieval/rows_test.csv"
 DROWS = "evaluation/rdl/rows_test.csv.gz"
 QUESTIONS = "evaluation/core/questions.csv"
@@ -54,29 +53,29 @@ L_KR = "retrieval, gold value in evidence (all 93)"
 L_KL = "live LLM, gold value in the answer (20 questions)"
 L_KW = "same, without pays_late_to"
 
-EXPECTED_CLAIMS = [
-    ("core.code_version", "688a60a", RUNS, None, None),
+BASE_EXPECTED = [
+    ("core.code_version", "a009cad", RUNS, None, None),
     ("core.10k.system.numeric_match", "0.925", RUNS, NM, L_NM),
-    ("core.10k.baseline.numeric_match", "0.887", RUNS, NM, L_NM),
+    ("core.10k.baseline.numeric_match", "0.875", RUNS, NM, L_NM),
     ("core.10k.system.citation_correct", "0.900", RUNS, CC, L_CC),
     ("core.10k.baseline.citation_correct", "0.825", RUNS, CC, L_CC),
     ("core.sql.system.citation_correct", "15/15", RUNS, DB, "SQL"),
     ("core.anomaly.system.citation_correct", "15/15", RUNS, DB, "anomaly"),
-    ("core.10k.system.p50_ms", "3586", RUNS, LT, L_LT),
-    ("core.10k.system.p95_ms", "6377", RUNS, LT, L_LT),
-    ("core.10k.baseline.p50_ms", "1823", RUNS, LT, L_LT),
-    ("core.10k.baseline.p95_ms", "3879", RUNS, LT, L_LT),
+    ("core.10k.system.p50_ms", "4172", RUNS, LT, L_LT),
+    ("core.10k.system.p95_ms", "7388", RUNS, LT, L_LT),
+    ("core.10k.baseline.p50_ms", "2427", RUNS, LT, L_LT),
+    ("core.10k.baseline.p95_ms", "6017", RUNS, LT, L_LT),
     ("core.system.questions", "150", RUNS, LT, None),
-    ("core.system.p95_excl_429_s", "6.3", RUNS, LT, None),
-    ("core.sql.system.p50_ms", "1508", RUNS, None, "SQL"),
-    ("core.sql.system.p95_ms", "1831", RUNS, None, "SQL"),
-    ("core.anomaly.system.p50_ms", "1331", RUNS, None, "anomaly"),
-    ("core.anomaly.system.p95_ms", "1555", RUNS, None, "anomaly"),
-    ("kg.retrieval.kg_on.evidence_hit", "57/93", OUTCOMES, KG, L_KR),
-    ("kg.retrieval.kg_off.evidence_hit", "9/93", OUTCOMES, KG, L_KR),
-    ("kg.live.kg_on.answer_hit", "15/20", OUTCOMES, KG, L_KL),
-    ("kg.live.kg_off.answer_hit", "4/20", OUTCOMES, KG, L_KL),
-    ("kg.live_without_pays_late_to.kg_on.answer_hit", "11/14", OUTCOMES, KG, L_KW),
+    ("core.system.p95_excl_429_s", "7.1", RUNS, LT, None),
+    ("core.sql.system.p50_ms", "1443", RUNS, None, "SQL"),
+    ("core.sql.system.p95_ms", "1798", RUNS, None, "SQL"),
+    ("core.anomaly.system.p50_ms", "1364", RUNS, None, "anomaly"),
+    ("core.anomaly.system.p95_ms", "3344", RUNS, None, "anomaly"),
+    ("kg.retrieval.kg_on.evidence_hit", "77/93", OUTCOMES, KG, L_KR),
+    ("kg.retrieval.kg_off.evidence_hit", "8/93", OUTCOMES, KG, L_KR),
+    ("kg.live.kg_on.answer_hit", "17/20", OUTCOMES, KG, L_KL),
+    ("kg.live.kg_off.answer_hit", "3/20", OUTCOMES, KG, L_KL),
+    ("kg.live_without_pays_late_to.kg_on.answer_hit", "14/14", OUTCOMES, KG, L_KW),
     ("kg.live_without_pays_late_to.kg_off.answer_hit", "0/14", OUTCOMES, KG, L_KW),
     ("retrieval.test.same_rows.queries", "1782", QROWS, RA, L_ON),
     ("retrieval.test.filter_on.recall_at_5", "0.911", QROWS, RA, L_ON),
@@ -88,15 +87,10 @@ EXPECTED_CLAIMS = [
     ("rdl.test.rules.auprc", "0.168", DROWS, AD, "B0 rules"),
 ]
 INPUT_FILES = (RUNS, OUTCOMES, QROWS, DROWS, QUESTIONS, QUESTIONS_TWO, QUESTIONS_HELDOUT)
-TOTAL = len(EXPECTED_CLAIMS)
-PENDING_NOTE_TEXT = (
-    "Pending claims are recomputed and printed but not counted; their expected values are "
-    "filled in after the next live run, when they join the claims above."
-)
 ARM4 = ("system", "baseline", "system_guard_off", "system_dense")
 TWO_PARTS = ("tenk_part_right", "tenk_part_cited", "erp_part_right", "erp_part_cited")
-# Every pending claim name with its source, in table order.
-PENDING_EXPECTED = [
+# Every claim recomputed by verify_rules.py, with its source, in table order.
+RULE_SOURCES = [
     ("core.10k.numeric_questions_strict", QUESTIONS),
     *[
         (f"core.10k.{arm}.{m}", RUNS)
@@ -125,7 +119,7 @@ PENDING_EXPECTED = [
         )
     ],
     *[
-        (f"kg_recomputed.{g}.{a}.{k}", OUTCOMES_NEXT)
+        (f"kg_recomputed.{g}.{a}.{k}", OUTCOMES)
         for g, k in (
             ("retrieval", "evidence_hit"),
             ("live", "answer_hit"),
@@ -133,14 +127,61 @@ PENDING_EXPECTED = [
         )
         for a in ("kg_on", "kg_off")
     ],
-    ("kg_recomputed.stored_flag_mismatches", OUTCOMES_NEXT),
+    ("kg_recomputed.stored_flag_mismatches", OUTCOMES),
 ]
-PENDING_NAMES = [n for n, _ in PENDING_EXPECTED]
+RULE_VALUES = {
+    "core.10k.numeric_questions_strict": "75",
+    "core.10k.system.numeric_match_strict": "0.920",
+    "core.10k.system.hedged": "0/75",
+    "core.10k.system.citation_precision": "0.720",
+    "core.10k.baseline.numeric_match_strict": "0.867",
+    "core.10k.baseline.hedged": "0/75",
+    "core.10k.baseline.citation_precision": "0.773",
+    "core.10k.system_guard_off.numeric_match_strict": "0.947",
+    "core.10k.system_guard_off.hedged": "0/75",
+    "core.10k.system_guard_off.citation_precision": "0.721",
+    "core.10k.system_dense.numeric_match_strict": "0.920",
+    "core.10k.system_dense.hedged": "0/75",
+    "core.10k.system_dense.citation_precision": "0.707",
+    "core.10k.system_guard_off.citation_correct": "0.925",
+    "core.10k.system_dense.citation_correct": "0.867",
+    "core.sql_list.system.total_correct": "3/3",
+    "two_source.questions": "20",
+    "two_source.system.tenk_part_right": "18/20",
+    "two_source.system.tenk_part_cited": "18/20",
+    "two_source.system.erp_part_right": "19/20",
+    "two_source.system.erp_part_cited": "19/20",
+    "two_source.system.both_right_and_cited": "16/20",
+    "two_source.baseline.tenk_part_right": "16/20",
+    "two_source.baseline.tenk_part_cited": "16/20",
+    "two_source.baseline.erp_part_right": "0/20",
+    "two_source.baseline.erp_part_cited": "0/20",
+    "two_source.baseline.both_right_and_cited": "0/20",
+    "heldout.companies": "15",
+    "heldout.sql.system.numeric_match": "53/60",
+    "heldout.sql.system.citation_correct": "61/75",
+    "heldout.sql_list.system.precision": "1.000",
+    "heldout.sql_list.system.recall": "0.490",
+    "heldout.sql_list.system.total_correct": "5/15",
+    "heldout.anomaly.system.citation_correct": "15/15",
+    "kg_recomputed.retrieval.kg_on.evidence_hit": "77/93",
+    "kg_recomputed.retrieval.kg_off.evidence_hit": "8/93",
+    "kg_recomputed.live.kg_on.answer_hit": "17/20",
+    "kg_recomputed.live.kg_off.answer_hit": "3/20",
+    "kg_recomputed.live_without_pays_late_to.kg_on.answer_hit": "14/14",
+    "kg_recomputed.live_without_pays_late_to.kg_off.answer_hit": "0/14",
+    "kg_recomputed.stored_flag_mismatches": "0",
+}
+RULE_EXPECTED = [(n, RULE_VALUES[n], s, None, None) for n, s in RULE_SOURCES]
+EXPECTED_CLAIMS = BASE_EXPECTED + RULE_EXPECTED
+TOTAL = len(EXPECTED_CLAIMS)
+RULE_NAMES = [n for n, _ in RULE_SOURCES]
 LATENCY_NAMES = [
     c[0] for c in EXPECTED_CLAIMS if c[0].endswith(("p50_ms", "p95_ms", "p95_excl_429_s"))
 ]
 SOURCE_NAMES = {rel: [c[0] for c in EXPECTED_CLAIMS if c[2] == rel] for rel in INPUT_FILES}
-CORE_NAMES = [n for n in SOURCE_NAMES[RUNS] if n != "core.code_version"]
+BASE_NAMES = {rel: [c[0] for c in BASE_EXPECTED if c[2] == rel] for rel in INPUT_FILES}
+CORE_NAMES = [n for n in BASE_NAMES[RUNS] if n != "core.code_version"]
 
 
 # ---------------------------------------------------------------- helpers
@@ -179,11 +220,11 @@ def run_main(root: Path, capsys) -> tuple[int, dict[str, str], str]:
     return code, lines, captured.out
 
 
-def pending_got(out: str) -> dict[str, str]:
-    """PENDING output lines -> claim name -> printed got value."""
+def claim_got(out: str) -> dict[str, str]:
+    """PASS and FAIL output lines -> claim name -> printed got value."""
     found = {}
     for line in out.splitlines():
-        match = re.fullmatch(r"PENDING (\S+) expected=TODO got=(\S+) source=\S+", line)
+        match = re.fullmatch(r"(?:PASS|FAIL) (\S+) expected=\S+ got=(\S+) source=\S+", line)
         if match:
             found[match.group(1)] = match.group(2)
     return found
@@ -288,11 +329,13 @@ def test_verify_imports_only_the_standard_library() -> None:
 
 
 def test_claims_table_equals_expected_rows_in_order() -> None:
-    """CLAIMS: 31 rows exactly, unique names; INPUTS = the 4 sources + the 3 question files."""
+    """CLAIMS: the 31 base rows, then the 41 rule rows, unique names; INPUTS = the 4 sources
+    + the 3 question files."""
     assert [dataclasses.astuple(c) for c in verify.CLAIMS] == EXPECTED_CLAIMS
-    assert len({c.name for c in verify.CLAIMS}) == TOTAL == 31
-    assert set(verify.INPUTS) == {*INPUT_FILES, OUTCOMES_NEXT}
-    assert len(verify.INPUTS) == len(INPUT_FILES) + 1
+    assert [dataclasses.astuple(c) for c in verify.BASE_CLAIMS] == BASE_EXPECTED
+    assert len({c.name for c in verify.CLAIMS}) == TOTAL == 72
+    assert set(verify.INPUTS) == set(INPUT_FILES)
+    assert len(verify.INPUTS) == len(INPUT_FILES)
 
 
 NUMERIC_STRINGS = [
@@ -395,8 +438,8 @@ def test_core_claim_equals_project_report_number(measured, core, name: str) -> N
 
 
 def test_core_code_version_is_the_single_committed_version(measured) -> None:
-    """code_version: every runs.csv row carries 688a60a."""
-    assert measured["core.code_version"] == "688a60a"
+    """code_version: every runs.csv row carries a009cad."""
+    assert measured["core.code_version"] == "a009cad"
 
 
 def test_rdl_claims_equal_main_results_table(measured) -> None:
@@ -429,10 +472,11 @@ def test_kg_claims_equal_results_md_counts(measured) -> None:
 
 
 def test_main_prints_one_pass_line_per_claim_then_summary(capsys) -> None:
-    """Output: 31 PASS lines, one PENDING line per pending claim in table order, then
-    the unchanged summary line last, exit 0, ASCII.
+    """Output: one PASS line per claim in table order, then the summary line last, exit 0,
+    ASCII.
 
-    Fails if pending lines are missing, reordered, counted as claims, or printed after the summary.
+    Fails if a claim line is missing, reordered or not counted, or a line is printed after the
+    summary.
     """
     code = verify.main([], root=verify.ROOT)
     out = capsys.readouterr().out
@@ -441,14 +485,9 @@ def test_main_prints_one_pass_line_per_claim_then_summary(capsys) -> None:
     lines = out.splitlines()
     want = [f"PASS {c[0]} expected={c[1]} got={c[1]} source={c[2]}" for c in EXPECTED_CLAIMS]
     assert lines[:TOTAL] == want
-    assert sum(1 for line in lines if line.startswith("PASS ")) == 31
-    assert lines[-1] == "verify: all 31 claims pass"
-    middle = lines[TOTAL:-1]
-    assert len(middle) == len(PENDING_EXPECTED)
-    for line, (name, source) in zip(middle, PENDING_EXPECTED, strict=True):
-        assert re.fullmatch(
-            rf"PENDING {re.escape(name)} expected=TODO got=\S+ source={source}", line
-        )
+    assert sum(1 for line in lines if line.startswith("PASS ")) == TOTAL
+    assert lines[-1] == f"verify: all {TOTAL} claims pass"
+    assert len(lines) == TOTAL + 1
 
 
 def readme_results() -> list[list[str]]:
@@ -504,21 +543,16 @@ def test_slide_rows_state_every_claim_value_of_their_label() -> None:
 
 
 def test_list_prints_claims_and_the_scope_note_without_reading_files(tmp_path, capsys) -> None:
-    """--list: the 31 claim lines, one "pending" line per pending claim, SCOPE_NOTE, then
-    PENDING_NOTE; exit 0, no file read.
+    """--list: one line per claim in table order, then SCOPE_NOTE; exit 0, no file read.
 
-    Fails if the pending lines come after the notes, lack the "pending" suffix, or a note is
-    missing or reworded.
+    Fails if a claim line is missing or reordered, or the note is missing or reworded.
     """
     code = verify.main(["--list"], root=tmp_path)
     lines = capsys.readouterr().out.splitlines()
     assert code == 0
     assert lines[:TOTAL] == [f"{c[0]}  expected={c[1]}  source={c[2]}" for c in EXPECTED_CLAIMS]
-    pending = [f"{n}  expected=TODO  source={s}  pending" for n, s in PENDING_EXPECTED]
-    assert lines[TOTAL : TOTAL + len(pending)] == pending
-    assert len(lines) == TOTAL + len(pending) + 2
-    assert "confidence intervals" in lines[-2]
-    assert lines[-1] == PENDING_NOTE_TEXT
+    assert len(lines) == TOTAL + 1
+    assert "confidence intervals" in lines[-1]
 
 
 def test_corrupted_off_ranks_fail_only_the_filter_off_claim(tmp_path, capsys) -> None:
@@ -532,21 +566,21 @@ def test_corrupted_off_ranks_fail_only_the_filter_off_claim(tmp_path, capsys) ->
     assert lines[target].startswith("FAIL ")
     assert " got=0.000 " in lines[target]
     assert [n for n, line in lines.items() if line.startswith("FAIL")] == [target]
-    assert out.splitlines()[-1] == "verify: 1 of 31 claims fail"
-    assert len(pending_got(out)) == len(PENDING_EXPECTED)  # pending lines still printed on a FAIL
+    assert out.splitlines()[-1] == f"verify: 1 of {TOTAL} claims fail"
 
 
 def test_mixed_code_versions_fail_code_version_claim(tmp_path, capsys) -> None:
     """code_version: any row with another version fails; got lists sorted distinct values."""
     root = copy_inputs(tmp_path)
     rows = read_csv(root / RUNS)
-    rows[-1]["code_version"] = "688a60a-dirty"
+    version = rows[-1]["code_version"]
+    rows[-1]["code_version"] = f"{version}-dirty"
     write_csv(root / RUNS, rows)
     code, lines, out = run_main(root, capsys)
     assert code == 1
     assert lines["core.code_version"].startswith("FAIL ")
-    assert " got=688a60a,688a60a-dirty " in lines["core.code_version"]
-    assert out.splitlines()[-1] == "verify: 1 of 31 claims fail"
+    assert f" got={version},{version}-dirty " in lines["core.code_version"]
+    assert out.splitlines()[-1] == f"verify: 1 of {TOTAL} claims fail"
 
 
 def assert_only_these_fail(lines: dict[str, str], names: list[str], word: str) -> None:
@@ -563,7 +597,7 @@ def test_missing_outcomes_file_gives_missing_for_kg_claims_only(tmp_path, capsys
     root = copy_inputs(tmp_path)
     (root / OUTCOMES).unlink()
     code, lines, _ = run_main(root, capsys)
-    assert len(SOURCE_NAMES[OUTCOMES]) == 6
+    assert len(SOURCE_NAMES[OUTCOMES]) == 13
     assert code == 1
     assert_only_these_fail(lines, SOURCE_NAMES[OUTCOMES], "missing")
 
@@ -620,7 +654,9 @@ def test_unreadable_source_gives_unreadable_for_its_claims(tmp_path, capsys, rel
     damage(root / rel)
     code, lines, _ = run_main(root, capsys)
     assert code == 1
-    assert_only_these_fail(lines, SOURCE_NAMES[rel], "unreadable")
+    # the rule claims read no latency, so an infinite one leaves them passing
+    names = (BASE_NAMES if damage is break_infinity else SOURCE_NAMES)[rel]
+    assert_only_these_fail(lines, names, "unreadable")
 
 
 def test_non_number_latency_gives_unreadable_for_latency_claims(tmp_path, capsys) -> None:
@@ -670,8 +706,7 @@ def test_stranger_run_in_a_folder_with_only_verify_and_inputs(tmp_path) -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr[-500:]
-    assert done.stdout.splitlines()[-1] == "verify: all 31 claims pass"
-    assert len(pending_got(done.stdout)) == len(PENDING_EXPECTED)
+    assert done.stdout.splitlines()[-1] == f"verify: all {TOTAL} claims pass"
 
 
 def test_missing_rules_file_gives_one_friendly_line_and_exit_2(tmp_path) -> None:
@@ -742,6 +777,6 @@ def test_verify_imports_alone_from_a_folder_with_only_verify(tmp_path) -> None:
         spec.loader.exec_module(lone)
     finally:
         del sys.modules["lone_verify"]
-    assert len(lone.CLAIMS) == 31
+    assert len(lone.CLAIMS) == TOTAL
     assert lone.numeric_match("It was $1.2 billion", 1.2e9)
-    assert lone.PENDING_CLAIMS
+    assert lone.RULE_CLAIMS

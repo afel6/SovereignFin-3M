@@ -1,4 +1,4 @@
-"""The pending-claim rules behind verify.py.
+"""The rules behind RULE_CLAIMS of verify.py.
 
 verify.py loads this file by its path, on first use; this file takes its constants and readers
 from verify.py. Standard library only.
@@ -19,11 +19,12 @@ from verify import (
     MISSING,
     NUMBER_RE,
     NUMERIC_TOLERANCE,
-    OUTCOMES_NEXT,
+    OUTCOMES,
     QUESTIONS,
     QUESTIONS_HELDOUT,
     QUESTIONS_TWO,
     READ_ERRORS,
+    RULE_CLAIMS,
     RUNS,
     SCALES,
     UNREADABLE,
@@ -32,7 +33,6 @@ from verify import (
     _json_rows,
     _kg_count,
     _mean,
-    pending_names,
 )
 
 IDENTIFIER_RE = re.compile(r"[A-Za-z]\d|[A-Za-z0-9]-\d")
@@ -171,7 +171,7 @@ def recompute_flags(row: dict) -> dict[str, bool]:
 def _kg_recomputed(root: Path) -> tuple[list[dict], int]:
     """The outcome lines with recomputed flags, and how many lines had a stored flag differ."""
     rows, mismatches = [], 0
-    for row in _json_rows(root / OUTCOMES_NEXT):
+    for row in _json_rows(root / OUTCOMES):
         if not all(isinstance(row, dict) and k in row for k in ("level", "arm", "relation")):
             raise ValueError("a line lacks level, arm or relation")
         try:
@@ -184,9 +184,9 @@ def _kg_recomputed(root: Path) -> tuple[list[dict], int]:
 
 
 def _kg_recomputed_value(name: str, root: Path, cache: dict) -> str:
-    if OUTCOMES_NEXT not in cache:
-        cache[OUTCOMES_NEXT] = _kg_recomputed(root)
-    rows, mismatches = cache[OUTCOMES_NEXT]
+    if OUTCOMES not in cache:
+        cache[OUTCOMES] = _kg_recomputed(root)
+    rows, mismatches = cache[OUTCOMES]
     if name == MISMATCHES:
         return str(mismatches)
     _, group, arm, key = name.split(".")
@@ -197,11 +197,11 @@ def _kg_recomputed_value(name: str, root: Path, cache: dict) -> str:
         raise NoRows from exc
 
 
-# ---------------------------------------------------------------- pending claims
+# ---------------------------------------------------------------- rule claims
 
 
 class NoRows(Exception):
-    """No row exists yet for the arm and kind a pending claim asks about."""
+    """No row exists yet for the arm and kind a claim asks about."""
 
 
 class Num(NamedTuple):
@@ -385,7 +385,7 @@ FLAG_METRICS: dict[str, tuple[str, str]] = {
 
 
 def group_metric(group: list[Scored], metric: str, kind: str) -> str:
-    """The value of one pending metric over the scored rows of one (kind, arm)."""
+    """The value of one metric over the scored rows of one (kind, arm)."""
     if metric == "citation_precision":
         total = sum(s.cited_n for s in group)
         return f"{sum(s.cited_gold for s in group) / total:.3f}" if total else "nan"
@@ -405,7 +405,7 @@ def group_metric(group: list[Scored], metric: str, kind: str) -> str:
 
 
 def _select(name: str) -> tuple[str, str, str, str]:
-    """The questions file, kind, arm and metric a pending claim name stands for."""
+    """The questions file, kind, arm and metric a claim name stands for."""
     p = name.split(".")
     if p[0] == "core":
         return QUESTIONS, {"10k": "tenk", "sql_list": "sql"}[p[1]], p[2], p[3]
@@ -421,7 +421,7 @@ def _cached_rows(root: Path, path: str, cache: dict[str, list[dict[str, str]]]):
     return cache[path]
 
 
-def _pending_value(name: str, root: Path, cache: dict) -> str:
+def _rule_value(name: str, root: Path, cache: dict) -> str:
     if name.startswith("kg_recomputed."):
         return _kg_recomputed_value(name, root, cache)
     if name == "two_source.questions":
@@ -441,13 +441,13 @@ def _pending_value(name: str, root: Path, cache: dict) -> str:
     return group_metric(group, metric, kind)
 
 
-def pending_values(root: Path) -> dict[str, str]:
-    """Map each pending claim name to its recomputed value, missing or unreadable."""
+def rule_values(root: Path) -> dict[str, str]:
+    """Map each RULE_CLAIMS name to its recomputed value, missing or unreadable."""
     got: dict[str, str] = {}
     cache: dict[str, list[dict[str, str]]] = {}
-    for name, _source in pending_names():
+    for name in (c.name for c in RULE_CLAIMS):
         try:
-            got[name] = _pending_value(name, root, cache)
+            got[name] = _rule_value(name, root, cache)
         except (FileNotFoundError, NoRows):
             got[name] = MISSING
         except READ_ERRORS:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import dataclasses
 import json
 import re
 import shutil
@@ -15,7 +16,9 @@ from typing import Any
 import pytest
 
 import verify
+from evaluation.kg import harness, outcome_io
 from frontend.explorer import build_data
+from frontend.explorer import items as explorer_items
 from frontend.explorer.tests.conftest import data_line, read_csv, read_data
 
 PAGE = build_data.PAGE
@@ -331,9 +334,14 @@ RESULTS = "evaluation/core/results.csv"
 
 def _results_verdicts() -> dict[tuple[str, str], tuple[bool | None, bool]]:
     flags = {"true": True, "false": False, "": None}
-    rows = read_csv(build_data.ROOT, RESULTS)
+    core_ids = {r["id"] for r in read_csv(build_data.ROOT, build_data.QUESTIONS)}
+    rows = [
+        r
+        for r in read_csv(build_data.ROOT, RESULTS)
+        if r["id"] in core_ids and r["arm"] in explorer_items.BENCH_ARMS
+    ]
     return {
-        (r["id"], r["arm"]): (flags[r["numeric_match"]], r["citation_correct"] == "true")
+        (r["id"], r["arm"]): (flags[r["lenient_match"]], r["citation_correct"] == "true")
         for r in rows
     }
 
@@ -346,7 +354,7 @@ def test_benchmark_verdicts_equal_scorer_results(page_data: dict[str, Any]) -> N
         for a in i["answers"]
     ]
     assert dict(got) == _results_verdicts()
-    assert len(got) == len(read_csv(build_data.ROOT, RESULTS))
+    assert len(got) == len(_results_verdicts())
 
 
 def test_reply_and_kg_answers_have_no_verdicts(page_data: dict[str, Any]) -> None:
@@ -395,10 +403,12 @@ def test_snapshot_reproduces_stored_hit_flags() -> None:
     rows = [r for r in _jsonl(build_data.ROOT, build_data.OUTCOMES) if r["level"] == "live"]
     assert len(rows) == 40
     for row in rows:
-        found = row["outcome"] == "answered" and any(
-            g.casefold() in row["answer"].casefold() for g in gold[row["question_id"]] if g
+        _, outcome = outcome_io.outcome_from_line(row)
+        with_gold = dataclasses.replace(outcome, gold=tuple(gold[row["question_id"]]))
+        assert harness.rescored(with_gold).answer_hit == row["answer_hit"], (
+            row["question_id"],
+            row["arm"],
         )
-        assert found == row["answer_hit"], (row["question_id"], row["arm"])
 
 
 def test_live_question_without_gold_names_first_sorted_id(root: Path, run_main: RunMain) -> None:

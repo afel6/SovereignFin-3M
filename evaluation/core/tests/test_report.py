@@ -500,22 +500,22 @@ def test_committed_tenk_lenient_match_reproduces_the_published_rates(committed):
     """Fails if the lenient rule changes (identifier golds dropped, hedges rejected)."""
     _, tenk = committed
     assert f"{tenk['system'].lenient_match_rate:.3f}" == "0.925"
-    assert f"{tenk['baseline'].lenient_match_rate:.3f}" == "0.887"
+    assert f"{tenk['baseline'].lenient_match_rate:.3f}" == "0.875"
 
 
 def test_committed_tenk_citation_precision_is_the_pooled_ratio(committed):
     """Fails if precision is a mean of per-row ratios instead of sum(cited_gold)/sum(cited_n)."""
     scored, tenk = committed
-    for arm, hits, cited in (("system", 108, 151), ("baseline", 99, 130)):
+    for arm, hits, cited in (("system", 108, 150), ("baseline", 99, 128)):
         rows = [s for s in scored if s.kind == "tenk" and s.arm == arm]
         assert (sum(r.cited_gold for r in rows), sum(r.cited_n for r in rows)) == (hits, cited)
         assert tenk[arm].citation_precision == pytest.approx(hits / cited)
 
 
-def test_committed_strict_numeric_n_and_the_only_hedged_row(committed):
-    """Fails if the identifier golds keep a strict gold (n above 75) or another row is hedged."""
+def test_committed_strict_numeric_n_and_no_hedged_row(committed):
+    """Fails if the identifier golds keep a strict gold (n above 75) or any row is hedged."""
     scored, tenk = committed
     assert tenk["system"].numeric_n == 75
     assert tenk["baseline"].numeric_n == 75
     hedged = {(s.arm, s.id) for s in scored if s.hedged}
-    assert hedged == {("system", "tenk-3187-036ca17011e0")}
+    assert hedged == set()

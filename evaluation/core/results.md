@@ -1,23 +1,94 @@
-# Core benchmark: system vs dense baseline
+# Core benchmark: system, ablations and dense baseline
 
 ## Method
 
-- The system arm calls the answering graph in-process (`graph.answer`).
-- The baseline is dense-only top-5 retrieval plus one strong-model call, with no guard.
-- Question seed 20261125; questions: 150 (tenk 120, sql 15, anomaly 15).
-- Models: nvidia/nemotron-3.5-bolt-e4b|nvidia/nemotron-3-ultra-550b-a55b. Code versions: 688a60a.
+- system: full system: hybrid search, company filter, planner, knowledge graph, answer check.
+- baseline: dense search with no company filter, no planner, no knowledge graph, no answer check, one model call.
+- system_guard_off: full system with the answer check off.
+- system_dense: full system with dense search instead of hybrid search.
+- Question seed 20261125; questions: 260 (tenk 120, sql 15, anomaly 15, two_source 20, heldout_sql 75, heldout_anomaly 15).
+- Models: nvidia/nemotron-3-ultra-550b-a55b, nvidia/nemotron-3.5-bolt-e4b. Code versions: a009cad.
+- Runs started 2026-11-29T15:21:40Z to 2026-11-30T00:51:19Z.
+- Model attempts: 1246, of which rate limited: 191.
+- Asks that ended in an error (latest row per ask): none.
+- Progress, done/planned per arm: system 260/260; baseline 140/140; system_guard_off 120/120; system_dense 120/120.
 - Latency excludes the harness's own pacing waits.
-- Progress: 270 of 270 planned asks have a result.
-- Rows in runs.csv that ended rate_limited (asked again later): 0.
 
 ## 10-K questions
 
-| arm | n | numeric n | numeric match | scale-blind | cite present | cite correct | not found | wrong | wrong/numeric | wrong/answered | F1 text | F1 all | p50 ms | p95 ms |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| system | 120 | 80 | 0.925 | 0.925 | 0.925 | 0.900 | 0.075 | 1 | 0.013 | 0.013 | 0.595 | 0.392 | 3586 | 6377 |
-| baseline | 120 | 80 | 0.887 | 0.900 | 0.908 | 0.825 | 0.092 | 2 | 0.025 | 0.027 | 0.579 | 0.377 | 1823 | 3879 |
+| arm | n | numeric n | numeric match | lenient match | scale-blind | hedged | cite present | cite correct | cite precision | not found | wrong | F1 text | F1 all | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| system | 120 | 75 | 0.920 | 0.925 | 0.933 | 0/75 | 0.925 | 0.900 | 0.720 | 0.075 | 2 | 0.568 | 0.397 | 4172 | 7388 |
+| baseline | 120 | 75 | 0.867 | 0.875 | 0.880 | 0/75 | 0.908 | 0.825 | 0.773 | 0.092 | 3 | 0.556 | 0.370 | 2427 | 6017 |
+| system_guard_off | 120 | 75 | 0.947 | 0.950 | 0.960 | 0/75 | 0.950 | 0.925 | 0.721 | 0.050 | 2 | 0.572 | 0.405 | 4973 | 10638 |
+| system_dense | 120 | 75 | 0.920 | 0.925 | 0.933 | 0/75 | 0.908 | 0.867 | 0.707 | 0.092 | 1 | 0.523 | 0.376 | 4707 | 10393 |
 
-Paired bootstrap of numeric match, system minus baseline: +0.038 (95% CI -0.038 to +0.125, n=80).
+## Factors
+
+Cells show numeric match / cite correct on 10-K questions.
+
+| retrieval | answer check on | answer check off |
+|---|---|---|
+| hybrid search + company filter | 0.920 / 0.900 | 0.947 / 0.925 |
+| dense search + company filter | 0.920 / 0.867 | not run |
+| dense RAG baseline (dense search with no company filter, no planner, no knowledge graph, no answer check, one model call) | - | 0.867 / 0.825 |
+
+## Paired comparisons on 10-K questions
+
+| comparison | metric | diff | 95% CI | n | only first right / only second right | McNemar p | verdict |
+|---|---|---|---|---|---|---|---|
+| system minus baseline | numeric_match | +0.053 | -0.013 to +0.133 | 75 | 6 / 2 | 0.289 | not significant |
+| system minus baseline | citation_correct | +0.075 | +0.008 to +0.142 | 120 | 14 / 5 | 0.064 | significant at the 95% level |
+| system minus system_guard_off | numeric_match | -0.027 | -0.067 to +0.000 | 75 | 0 / 2 | 0.500 | not significant |
+| system minus system_guard_off | citation_correct | -0.025 | -0.058 to +0.000 | 120 | 0 / 3 | 0.250 | not significant |
+| system minus system_dense | numeric_match | +0.000 | -0.040 to +0.040 | 75 | 1 / 1 | 1.000 | not significant |
+| system minus system_dense | citation_correct | +0.033 | -0.008 to +0.075 | 120 | 5 / 1 | 0.219 | not significant |
+
+## Scoring rules and changed rows
+
+Strict match: the 10-K gold number must appear in the answer within 1% and the answer must not hedge; a number inside a date or a code (an invoice number, a form name) does not count. Citation correct: the answer cites at least one gold id; cite precision is cited gold ids over all cited ids.
+
+Lenient match accepts any number within the same tolerance of the stored gold, keeps identifier golds and allows hedges: system 0.925; baseline 0.875; system_guard_off 0.950; system_dense 0.925.
+
+5 10-K gold answers name an identifier (a page, a season) rather than a quantity, so they are scored as text and have no strict numeric gold. Their gold answer and the number the earlier scoring took from it:
+
+| id | gold answer | earlier number |
+|---|---|---|
+| tenk-3910-b2084a81fe34 | 2033-34 season | 34 |
+| tenk-6285-3128e1deb584 | On page S-1 | 1 |
+| tenk-6287-dd666be3f7ca | On page S-1 | 1 |
+| tenk-6279-272f29e4eb86 | On page S-1. | 1 |
+| tenk-6289-206a14ceae21 | Page S-1 | 1 |
+
+No answer was scored as hedged.
+
+## Two-source questions
+
+| arm | n | 10-K part right | 10-K part cited | ERP part right | ERP part cited | both right | both right and cited | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|
+| system | 20 | 18/20 | 18/20 | 19/20 | 19/20 | 17/20 | 16/20 (95% CI 0.584 to 0.919) | 4203 | 6360 |
+| baseline | 20 | 16/20 | 16/20 | 0/20 | 0/20 | 0/20 | 0/20 (95% CI 0.000 to 0.161) | 2288 | 4571 |
+
+The dense baseline searches 10-K passages only and has no route to the ERP database: its ERP part can be right only by chance, so its two-source score is a floor for single-source retrieval, not a competitor.
+
+The 10-K part alone against the 10-K part inside the two-source question:
+
+- system: the 10-K part alone (core question) 19/20; the same part inside the two-source question 18/20.
+- baseline: the 10-K part alone (core question) 17/20; the same part inside the two-source question 16/20.
+
+## Database questions (system)
+
+| kind | n | numeric n | numeric match | cite correct | list n | list precision | list recall | total correct | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sql | 15 | 12 | 1.000 | 15/15 (95% CI 0.796 to 1.000) | 3 | 1.000 | 0.708 | 3/3 | 1443 | 1798 |
+| anomaly | 15 | 0 | n/a | 15/15 (95% CI 0.796 to 1.000) | 0 | n/a | n/a | 0/0 | 1364 | 3344 |
+| heldout_sql | 75 | 60 | 0.883 | 61/75 (95% CI 0.711 to 0.885) | 15 | 1.000 | 0.490 | 5/15 | 1477 | 2614 |
+| heldout_anomaly | 15 | 0 | n/a | 15/15 (95% CI 0.796 to 1.000) | 0 | n/a | n/a | 0/0 | 1425 | 1616 |
+
+- The 15 SQL and 15 anomaly questions of questions.csv are the questions the routing rules were written on; the anomaly routing and answer change was made after the first run missed 5 of these 15: their scores are in-sample.
+- Held-out questions cover 15 companies: CAT, CB, COST, CVS, CVX, DVA, ENPH, GRMN, HSY, IRM, KO, PLTR, PTON, SBUX, SCHW. Companies left out because they are named in the answering code, its tests, the knowledge-graph evaluation, the recorded replies or the first database questions: AAPL, ABBV, ABNB, AMD, AMZN, AVGO, AZO, BAC, BRK-A, CMCSA, CMG, CRM, DAL, EA, EBAY, EFX, ETSY, F, GILD, GIS, GM, GME, GOOGL, HAS, HD, HLT, HPE, HPQ, IBM, ICE, INTU, JNJ, JPM, KR, LLY, LVS, META, MSFT, NFLX, NKE, NVDA, PG, T, TSLA, UNH, V, WMT. The held-out wordings were written without access to the routing rules or prompts.
+- The answer quotes at most 5 rows of a list and the rest are in the chart, so the list recall cannot exceed the mean of min(5, total) / total over the 18 list rows: 0.926.
+- Anomaly gold is every transaction tied at the company's top anomaly score; ties hold 4-20 transactions per question, and citing any one counts.
 
 ## Outcome mix
 
@@ -25,98 +96,33 @@ Paired bootstrap of numeric match, system minus baseline: +0.038 (95% CI -0.038 
 |---|---|---|---|---|---|---|---|
 | tenk | system | 120 | 111 | 9 | 0 | 0 | 0 |
 | tenk | baseline | 120 | 109 | 11 | 0 | 0 | 0 |
+| tenk | system_guard_off | 120 | 114 | 6 | 0 | 0 | 0 |
+| tenk | system_dense | 120 | 109 | 11 | 0 | 0 | 0 |
 | sql | system | 15 | 15 | 0 | 0 | 0 | 0 |
 | anomaly | system | 15 | 15 | 0 | 0 | 0 | 0 |
-
-## System on database questions
-
-| kind | n | numeric n | numeric match | cite correct | not found | p50 ms | p95 ms |
-|---|---|---|---|---|---|---|---|
-| sql | 15 | 12 | 1.000 | 1.000 | 0.000 | 1508 | 1831 |
-| anomaly | 15 | 0 | n/a | 1.000 | 0.000 | 1331 | 1555 |
+| two_source | system | 20 | 20 | 0 | 0 | 0 | 0 |
+| two_source | baseline | 20 | 17 | 3 | 0 | 0 | 0 |
+| heldout_sql | system | 75 | 75 | 0 | 0 | 0 | 0 |
+| heldout_anomaly | system | 15 | 15 | 0 | 0 | 0 | 0 |
 
 ## Targets
 
 | target | value | result |
 |---|---|---|
-| System numeric match on 10-K numeric rows >= 0.6 | 0.925 | PASS |
-| System p95 latency (s, without 429 backoff) <= 15.0 | 6.3 | PASS |
+| System strict numeric match on 10-K rows >= 0.6 | 0.920 | PASS |
+| System p95 latency (s, without 429 backoff) <= 15.0 | 6.5 | PASS |
 
 ## Notes
 
-- System numeric match is 0.038 higher than the baseline; the 95% interval includes 0.
-- Answered wrong: system 1, baseline 2. Not found rate: system 0.075, baseline 0.092.
-- The baseline does not run on sql and anomaly questions.
+- The answer check acted on 3 system 10-K rows (PRUNED or UNVERIFIED warning); 3/3 ended not found. On the same questions the baseline answered 3/3 and matched the gold number in 1/2 of those with a numeric gold.
+- Answered wrong, system: tenk-5699-ca115ca278b2, tenk-3371-80db4918c98f, two-largest-CMG, two-spend-WMT, held-unpaid-CVS, held-unpaid-DVA, held-unpaid-HSY, held-unpaid-CVX, held-unpaid-COST, held-unpaid-KO, held-unpaid-SBUX.
+- Answered wrong, baseline: tenk-3372-6ef6e2bfb12a, tenk-3719-448019358ce5, tenk-3371-80db4918c98f, two-largest-CMG.
+- Answered wrong, system_guard_off: tenk-5699-ca115ca278b2, tenk-3371-80db4918c98f.
+- Answered wrong, system_dense: tenk-3371-80db4918c98f.
+- 17 system 10-K rows were routed through the knowledge graph; strict numeric match on those with a numeric gold: 7/7.
+- p95 is numpy.percentile with linear interpolation over each group's rows; a p95 over 15 rows falls between the two slowest asks, so read it as rough.
 
-## Reading the rows
-
-Observations from the answers in runs.csv: one run on 2026-11-26 from 01:36 to 01:57 UTC, 270 asks (150 system, 120
-baseline), 390 model calls, 0 errors, 0 HTTP 429 replies, so no row had to be asked again.
-
-- **Provenance.** Every row carries `started_at`, the UTC time its ask began (to the second), and `code_version`, the
-  short git commit read just before that ask, with `-dirty` added when `git diff --name-only HEAD` or
-  `git ls-files --others --exclude-standard` lists a file under orchestrator, rag_engine, atlas_kv, rdl_engine or
-  evaluation/core/*.py. runs.csv, the results files and the charts are left out of that check, so writing a row never
-  marks the next one dirty; a git lookup that fails records `unknown`. All 270 rows read 688a60a with no `-dirty`.
-  `git status` listed three tracked files (two under rag_engine) as modified with an empty `git diff` (line endings
-  only); the check reads them as clean, and the commit that records these rows changes no file the check covers. The rows of
-  the earlier run (2026-11-25 at eb397e8, most of them stamped `unknown`, and 15 anomaly rows asked again at bb9c20d)
-  were replaced and remain in the git history of runs.csv. Commit ids name commits of the development history,
-  which are not on GitHub.
-- **Scope.** The 120 10-K questions are test-split rows whose question names the company (1,782 of the 5,564 test
-  rows), one per question group. 80 have a numeric gold (one non-year number in an answer of at most 20 words) and 40
-  a text gold, by design: numeric match is a rate over the 80, and "F1 all" mixes both kinds in that 2:1 ratio.
-- **Numeric match is the same within noise.** On the 80 numeric questions the system matches 0.925 and the baseline
-  0.887 (+0.038, 95% CI -0.038 to +0.125). Both clear the 0.6 target by a wide margin.
-- **Citations: higher on this sample, not significant.** The system cites the gold passage on 0.900 of the 10-K
-  questions and the baseline on 0.825. The paired bootstrap of that difference (all 120 pairs, the same 10,000
-  resamples and seed as numeric match) gives +0.075, 95% CI 0.000 to +0.150: the interval reaches 0, so the gain is
-  not significant at the 95% level. The exact McNemar test on the 16 questions only the system cites correctly and
-  the 7 only the baseline does agrees (two-sided p = 0.09).
-- **Answered but wrong.** One system row: Hasbro production financing, gold "$0"; the answer says "no production
-  financing outstanding", right in words, but the strict rule needs a 0. Two baseline rows, both AT&T: dividends per
-  share (gold $1.11), answered with the quarterly $0.2775 only, and dividends paid (gold $8,136 million), answered as
-  "$8,136" without the scale word, which the strict rule rejects and the scale-blind match accepts (baseline
-  scale-blind 0.900).
-- **Numbers without support.** Of the 109 answered baseline rows, one holds a number found in none of its five
-  passages: Chipotle's food and beverage revenue increase, $1,246,123, worked out as the difference of the two quoted
-  revenues although the prompt forbids computing. It equals the gold, so it counts as a match. System answers pass
-  the guard, which keeps a figure only when the cited evidence backs it.
-- **What the guard costs and saves.** The guard acted on 8 system 10-K answers (PRUNED: a sentence whose figure the
-  cited evidence does not back was removed; UNVERIFIED: what remained failed the check, so the reply is not_found).
-  5 of them ended not_found. On 3 of those 5, numeric questions, the baseline answered: twice correctly (one is the
-  computed Chipotle increase above) and once wrongly by the strict rule (the AT&T total without its scale word). On
-  this set the guard traded 2 correct answers, one of them resting on a computed number, for 1 wrong answer avoided.
-- **The other not-found answers.** 2 more system not_found rows on numeric questions carry no guard warning: the
-  model itself answered not_found, and the baseline answered both correctly. The baseline says NOT_FOUND on 6 numeric
-  questions the system answers correctly; in 5 of them the gold passage is not among the dense-only top 5, which the
-  system's company filter and dense + sparse search find; in 1 it is, and the model still declined.
-- **Latency.** The system takes two model calls per 10-K question (plan, then answer): p50 3.6 s, p95 6.4 s, against
-  1.8 s and 3.9 s for the baseline's single call. Database questions take one call, because the answer is a template:
-  p50 1.5 s on SQL questions and 1.3 s on anomaly questions. The 15 s target holds: 6.3 s over all 150 system rows.
-- **How the percentiles are taken.** p50 and p95 are numpy.percentile with linear interpolation over the rows of one
-  group (n in each table); "without 429 backoff" subtracts the backoff each row recorded (0 in this run). With 15 rows,
-  as in the SQL and anomaly groups, the p95 falls between the two slowest asks, so one slow ask moves it and the
-  percentile rule matters: other rules give 1826 to 1844 ms (SQL) and 1528 to 1619 ms (anomaly) here, and gave 4046 to
-  4741 ms for SQL on the 2026-11-25 run. Read the p95 of a 15-row group as rough.
-- **Database questions.** All 15 SQL questions are answered with the gold figure present (12 of 12 numeric) and the
-  gold row cited (15 of 15). Their answers quote the fetched rows verbatim, so a match there means the right row was
-  fetched and quoted, not that the answer singled out the figure. All 15 anomaly questions take the anomaly route
-  alone, cite 5 transactions each, and cite a top-scored one on 15 of 15. They have no numeric gold: 5 to 13
-  transactions share each company's top score, and citing any of them counts as correct. The metric checks routing
-  and quoting, not detection.
-- **Anomaly 15 of 15 is not a held-out score.** These are the same 15 questions on which the 2026-11-25 run missed 5
-  (all "What are the 5 biggest red flags in the payments of ...?": the answer quoted the largest invoices and no
-  anomaly hit), and the routing and template change in fba77b3/bb9c20d was made for those misses. 15 of 15 confirms
-  that change on these wordings; it is in-sample and says nothing about unseen phrasings of the same request.
-- **Knowledge-graph route.** 19 system 10-K rows took the knowledge-graph route beside retrieval (16 on 2026-11-25).
-- **Changes from the 2026-11-25 run.** Numeric match moved from 0.900 to 0.925 (system) and stayed 0.887 (baseline);
-  citation correct moved from 0.875 to 0.900 and from 0.817 to 0.825: all inside the intervals above. 8 of the 270
-  (question, arm) pairs changed their numeric or citation result, mostly between not_found and answered. Latency fell by
-  about 40% in both arms (system p50 6.0 to 3.6 s, baseline 3.3 to 1.8 s, SQL 2.5 to 1.5 s). The baseline's path
-  (dense search and one model call: evaluation/core/arms.py, orchestrator/llm.py, rag_engine) has no change between
-  eb397e8 and 688a60a and fell as much as the system, so the speed-up comes from the model service and the machine, not
-  from the code.
+## Images
 
 ![accuracy](accuracy.png)
 

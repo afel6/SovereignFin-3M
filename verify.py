@@ -7,12 +7,11 @@ the headline point estimates and counts listed in CLAIMS (the README results tab
 state them) and prints one PASS or FAIL line per claim. Differences, confidence intervals,
 standard deviations, p-values and targets stay with the report code.
 The exit code is 0 only when every claim passes. `python verify.py --list` prints the claims
-without reading any file, verify_rules.py included. Pending claims (PENDING_CLAIMS, for rows a
-later live run adds) are recomputed and printed after the claims, as PENDING lines; they are
-not counted and never change the exit code.
-The pending-claim rules live in verify_rules.py beside it and load only when pending values are
-computed (`python verify.py` loads them before it prints anything; `--list` never does);
-importing this file needs nothing else.
+without reading any file, verify_rules.py included. BASE_CLAIMS are recomputed by the rules in
+this file; RULE_CLAIMS (strict numeric match, hedges, citation precision, the ablation arms, the
+two-source and held-out sets, the knowledge-graph recount) by the rules in verify_rules.py
+beside it, which load only when those values are computed (`python verify.py` loads them before
+it prints anything; `--list` never does); importing this file needs nothing else.
 """
 
 from __future__ import annotations
@@ -56,9 +55,9 @@ def _rules():
     return module
 
 
-def pending_values(root: Path) -> dict[str, str]:
-    """Recompute the pending claims from the files under root (rules loaded on first use)."""
-    return _rules().pending_values(root)
+def rule_values(root: Path) -> dict[str, str]:
+    """Recompute RULE_CLAIMS from the files under root (rules loaded on first use)."""
+    return _rules().rule_values(root)
 
 
 MISSING = "missing"
@@ -74,31 +73,15 @@ NUMBER_RE = re.compile(
     re.IGNORECASE,
 )
 
-TODO = "TODO"
-
 RUNS = "evaluation/core/runs.csv"
 OUTCOMES = "evaluation/kg/outcomes.jsonl"
-OUTCOMES_NEXT = "evaluation/kg/outcomes_next.jsonl"
 QROWS = "evaluation/retrieval/rows_test.csv"
 DROWS = "evaluation/rdl/rows_test.csv.gz"
 QUESTIONS = "evaluation/core/questions.csv"
 QUESTIONS_TWO = "evaluation/core/questions_two_source.csv"
 QUESTIONS_HELDOUT = "evaluation/core/questions_heldout.csv"
 
-ARMS = ("system", "baseline", "system_guard_off", "system_dense")
-TWO_SOURCE_PARTS = ("tenk_part_right", "tenk_part_cited", "erp_part_right", "erp_part_cited")
-
-
 MISMATCHES = "kg_recomputed.stored_flag_mismatches"
-KG_PENDING = tuple(
-    (group, arm, key)
-    for group, key in (
-        ("retrieval", "evidence_hit"),
-        ("live", "answer_hit"),
-        ("live_without_pays_late_to", "answer_hit"),
-    )
-    for arm in ("kg_on", "kg_off")
-)
 
 MS_PER_S = 1000.0
 RECALL_K = 5
@@ -119,14 +102,8 @@ class Claim:
     name: str
     expected: str
     source: str
-    readme: str | None
-    slide: str | None
-
-
-PENDING_NOTE = (
-    "Pending claims are recomputed and printed but not counted; their expected values are "
-    "filled in after the next live run, when they join the claims above."
-)
+    readme: str | None = None
+    slide: str | None = None
 
 
 RA = "Retrieval, 10-K test split"
@@ -145,29 +122,30 @@ L_KL = "live LLM, gold value in the answer (20 questions)"
 L_KW = "same, without pays_late_to"
 
 # fmt: off
-CLAIMS: tuple[Claim, ...] = (
-    Claim("core.code_version", "688a60a", RUNS, None, None),
+# Recomputed by the rules in this file; the README results table and the slides state them.
+BASE_CLAIMS: tuple[Claim, ...] = (
+    Claim("core.code_version", "a009cad", RUNS, None, None),
     Claim("core.10k.system.numeric_match", "0.925", RUNS, NM, L_NM),
-    Claim("core.10k.baseline.numeric_match", "0.887", RUNS, NM, L_NM),
+    Claim("core.10k.baseline.numeric_match", "0.875", RUNS, NM, L_NM),
     Claim("core.10k.system.citation_correct", "0.900", RUNS, CC, L_CC),
     Claim("core.10k.baseline.citation_correct", "0.825", RUNS, CC, L_CC),
     Claim("core.sql.system.citation_correct", "15/15", RUNS, DB, "SQL"),
     Claim("core.anomaly.system.citation_correct", "15/15", RUNS, DB, "anomaly"),
-    Claim("core.10k.system.p50_ms", "3586", RUNS, LT, L_LT),
-    Claim("core.10k.system.p95_ms", "6377", RUNS, LT, L_LT),
-    Claim("core.10k.baseline.p50_ms", "1823", RUNS, LT, L_LT),
-    Claim("core.10k.baseline.p95_ms", "3879", RUNS, LT, L_LT),
+    Claim("core.10k.system.p50_ms", "4172", RUNS, LT, L_LT),
+    Claim("core.10k.system.p95_ms", "7388", RUNS, LT, L_LT),
+    Claim("core.10k.baseline.p50_ms", "2427", RUNS, LT, L_LT),
+    Claim("core.10k.baseline.p95_ms", "6017", RUNS, LT, L_LT),
     Claim("core.system.questions", "150", RUNS, LT, None),
-    Claim("core.system.p95_excl_429_s", "6.3", RUNS, LT, None),
-    Claim("core.sql.system.p50_ms", "1508", RUNS, None, "SQL"),
-    Claim("core.sql.system.p95_ms", "1831", RUNS, None, "SQL"),
-    Claim("core.anomaly.system.p50_ms", "1331", RUNS, None, "anomaly"),
-    Claim("core.anomaly.system.p95_ms", "1555", RUNS, None, "anomaly"),
-    Claim("kg.retrieval.kg_on.evidence_hit", "57/93", OUTCOMES, KG, L_KR),
-    Claim("kg.retrieval.kg_off.evidence_hit", "9/93", OUTCOMES, KG, L_KR),
-    Claim("kg.live.kg_on.answer_hit", "15/20", OUTCOMES, KG, L_KL),
-    Claim("kg.live.kg_off.answer_hit", "4/20", OUTCOMES, KG, L_KL),
-    Claim("kg.live_without_pays_late_to.kg_on.answer_hit", "11/14", OUTCOMES, KG, L_KW),
+    Claim("core.system.p95_excl_429_s", "7.1", RUNS, LT, None),
+    Claim("core.sql.system.p50_ms", "1443", RUNS, None, "SQL"),
+    Claim("core.sql.system.p95_ms", "1798", RUNS, None, "SQL"),
+    Claim("core.anomaly.system.p50_ms", "1364", RUNS, None, "anomaly"),
+    Claim("core.anomaly.system.p95_ms", "3344", RUNS, None, "anomaly"),
+    Claim("kg.retrieval.kg_on.evidence_hit", "77/93", OUTCOMES, KG, L_KR),
+    Claim("kg.retrieval.kg_off.evidence_hit", "8/93", OUTCOMES, KG, L_KR),
+    Claim("kg.live.kg_on.answer_hit", "17/20", OUTCOMES, KG, L_KL),
+    Claim("kg.live.kg_off.answer_hit", "3/20", OUTCOMES, KG, L_KL),
+    Claim("kg.live_without_pays_late_to.kg_on.answer_hit", "14/14", OUTCOMES, KG, L_KW),
     Claim("kg.live_without_pays_late_to.kg_off.answer_hit", "0/14", OUTCOMES, KG, L_KW),
     Claim("retrieval.test.same_rows.queries", "1782", QROWS, RA, L_ON),
     Claim("retrieval.test.filter_on.recall_at_5", "0.911", QROWS, RA, L_ON),
@@ -178,44 +156,65 @@ CLAIMS: tuple[Claim, ...] = (
     Claim("rdl.test.gnn.auprc", "0.974", DROWS, AD, "B2 GNN"),
     Claim("rdl.test.rules.auprc", "0.168", DROWS, AD, "B0 rules"),
 )
+# Recomputed by the rules in verify_rules.py: strict numeric match, hedges, citation precision,
+# the ablation arms, the two-source and held-out sets and the knowledge-graph recount.
+RULE_CLAIMS: tuple[Claim, ...] = (
+    Claim("core.10k.numeric_questions_strict", "75", QUESTIONS),
+    Claim("core.10k.system.numeric_match_strict", "0.920", RUNS),
+    Claim("core.10k.system.hedged", "0/75", RUNS),
+    Claim("core.10k.system.citation_precision", "0.720", RUNS),
+    Claim("core.10k.baseline.numeric_match_strict", "0.867", RUNS),
+    Claim("core.10k.baseline.hedged", "0/75", RUNS),
+    Claim("core.10k.baseline.citation_precision", "0.773", RUNS),
+    Claim("core.10k.system_guard_off.numeric_match_strict", "0.947", RUNS),
+    Claim("core.10k.system_guard_off.hedged", "0/75", RUNS),
+    Claim("core.10k.system_guard_off.citation_precision", "0.721", RUNS),
+    Claim("core.10k.system_dense.numeric_match_strict", "0.920", RUNS),
+    Claim("core.10k.system_dense.hedged", "0/75", RUNS),
+    Claim("core.10k.system_dense.citation_precision", "0.707", RUNS),
+    Claim("core.10k.system_guard_off.citation_correct", "0.925", RUNS),
+    Claim("core.10k.system_dense.citation_correct", "0.867", RUNS),
+    Claim("core.sql_list.system.total_correct", "3/3", RUNS),
+    Claim("two_source.questions", "20", QUESTIONS_TWO),
+    Claim("two_source.system.tenk_part_right", "18/20", RUNS),
+    Claim("two_source.system.tenk_part_cited", "18/20", RUNS),
+    Claim("two_source.system.erp_part_right", "19/20", RUNS),
+    Claim("two_source.system.erp_part_cited", "19/20", RUNS),
+    Claim("two_source.system.both_right_and_cited", "16/20", RUNS),
+    Claim("two_source.baseline.tenk_part_right", "16/20", RUNS),
+    Claim("two_source.baseline.tenk_part_cited", "16/20", RUNS),
+    Claim("two_source.baseline.erp_part_right", "0/20", RUNS),
+    Claim("two_source.baseline.erp_part_cited", "0/20", RUNS),
+    Claim("two_source.baseline.both_right_and_cited", "0/20", RUNS),
+    Claim("heldout.companies", "15", QUESTIONS_HELDOUT),
+    Claim("heldout.sql.system.numeric_match", "53/60", RUNS),
+    Claim("heldout.sql.system.citation_correct", "61/75", RUNS),
+    Claim("heldout.sql_list.system.precision", "1.000", RUNS),
+    Claim("heldout.sql_list.system.recall", "0.490", RUNS),
+    Claim("heldout.sql_list.system.total_correct", "5/15", RUNS),
+    Claim("heldout.anomaly.system.citation_correct", "15/15", RUNS),
+    Claim("kg_recomputed.retrieval.kg_on.evidence_hit", "77/93", OUTCOMES),
+    Claim("kg_recomputed.retrieval.kg_off.evidence_hit", "8/93", OUTCOMES),
+    Claim("kg_recomputed.live.kg_on.answer_hit", "17/20", OUTCOMES),
+    Claim("kg_recomputed.live.kg_off.answer_hit", "3/20", OUTCOMES),
+    Claim("kg_recomputed.live_without_pays_late_to.kg_on.answer_hit", "14/14", OUTCOMES),
+    Claim("kg_recomputed.live_without_pays_late_to.kg_off.answer_hit", "0/14", OUTCOMES),
+    Claim("kg_recomputed.stored_flag_mismatches", "0", OUTCOMES),
+)
 # fmt: on
+CLAIMS: tuple[Claim, ...] = BASE_CLAIMS + RULE_CLAIMS
+# Claims whose value no committed run holds yet; the dashboard lists them as pending.
+PENDING_CLAIMS: tuple[Claim, ...] = ()
 
 INPUTS: tuple[str, ...] = (
     RUNS,
     OUTCOMES,
-    OUTCOMES_NEXT,
     QROWS,
     DROWS,
     QUESTIONS,
     QUESTIONS_TWO,
     QUESTIONS_HELDOUT,
 )
-
-
-def pending_names() -> list[tuple[str, str]]:
-    out = [("core.10k.numeric_questions_strict", QUESTIONS)]
-    for arm in ARMS:
-        out += [(f"core.10k.{arm}.{m}", RUNS) for m in ("numeric_match_strict", "hedged")]
-        out.append((f"core.10k.{arm}.citation_precision", RUNS))
-    out += [(f"core.10k.{a}.citation_correct", RUNS) for a in ("system_guard_off", "system_dense")]
-    out.append(("core.sql_list.system.total_correct", RUNS))
-    out.append(("two_source.questions", QUESTIONS_TWO))
-    for arm in ("system", "baseline"):
-        parts = (*TWO_SOURCE_PARTS, "both_right_and_cited")
-        out += [(f"two_source.{arm}.{m}", RUNS) for m in parts]
-    out.append(("heldout.companies", QUESTIONS_HELDOUT))
-    for tail in (
-        "sql.system.numeric_match",
-        "sql.system.citation_correct",
-        "sql_list.system.precision",
-        "sql_list.system.recall",
-        "sql_list.system.total_correct",
-        "anomaly.system.citation_correct",
-    ):
-        out.append((f"heldout.{tail}", RUNS))
-    out += [(f"kg_recomputed.{g}.{a}.{k}", OUTCOMES_NEXT) for g, a, k in KG_PENDING]
-    out.append((MISMATCHES, OUTCOMES_NEXT))
-    return out
 
 
 READ_ERRORS = (
@@ -285,11 +284,6 @@ def _kg_count(rows: Iterable[dict], level: str, arm: str, key: str, skip: str | 
     if not group:
         raise KeyError(level)
     return f"{sum(1 for r in group if r[key] is True)}/{len(group)}"
-
-
-PENDING_CLAIMS: tuple[Claim, ...] = tuple(
-    Claim(name, TODO, source, None, None) for name, source in pending_names()
-)
 
 
 # ---------------------------------------------------------------- metrics
@@ -405,7 +399,7 @@ def core_values(root: Path) -> dict[str, str]:
     out["core.system.questions"] = str(len(system))
     excl = [r.latency - r.backoff for r in system]
     out["core.system.p95_excl_429_s"] = f"{percentile(excl, P95) / MS_PER_S:.1f}"
-    for claim in CLAIMS:
+    for claim in BASE_CLAIMS:
         if claim.source == RUNS and claim.name not in out:
             out[claim.name] = _core_value(claim.name.split("."), rows)
     return out
@@ -417,7 +411,7 @@ def core_values(root: Path) -> dict[str, str]:
 def kg_values(root: Path) -> dict[str, str]:
     rows = _json_rows(root / OUTCOMES)
     out = {}
-    for claim in CLAIMS:
+    for claim in BASE_CLAIMS:
         if claim.source == OUTCOMES:
             _, level, arm, key = claim.name.split(".")
             skip = UNROUTED_RELATION if level.endswith(UNROUTED_RELATION) else None
@@ -491,13 +485,14 @@ def measure(root: Path) -> dict[str, str]:
     """Map each claim name to the value found in the files under root, or missing/unreadable."""
     got: dict[str, str] = {}
     for source, compute in SOURCES:
-        names = [c.name for c in CLAIMS if c.source == source]
+        names = [c.name for c in BASE_CLAIMS if c.source == source]
         try:
             got.update(compute(root))
         except FileNotFoundError:
             got.update({n: MISSING for n in names})
         except READ_ERRORS:
             got.update({n: UNREADABLE for n in names})
+    got.update(rule_values(root))
     return got
 
 
@@ -512,10 +507,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     if args.list:
         for c in CLAIMS:
             print(f"{c.name}  expected={c.expected}  source={c.source}")
-        for c in PENDING_CLAIMS:
-            print(f"{c.name}  expected={c.expected}  source={c.source}  pending")
         print(SCOPE_NOTE)
-        print(PENDING_NOTE)
         return 0
     got = measure(root)
     failed = 0
@@ -525,10 +517,6 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         failed += 0 if ok else 1
         word = "PASS" if ok else "FAIL"
         print(f"{word} {c.name} expected={c.expected} got={value} source={c.source}")
-    pending = pending_values(root)
-    for c in PENDING_CLAIMS:
-        value = pending[c.name].encode("ascii", "backslashreplace").decode()
-        print(f"PENDING {c.name} expected={c.expected} got={value} source={c.source}")
     if failed:
         print(f"verify: {failed} of {len(CLAIMS)} claims fail")
     else:

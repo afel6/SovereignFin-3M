@@ -138,10 +138,10 @@ Test window Oct-Dec 2023: 28622 transactions, 421 positives (base rate 0.015). 5
 
 | Level | KG on | KG off |
 |---|---|---|
-| retrieval, gold value in evidence (all 93) | 57/93 | 9/93 |
-| same, without pays_late_to (never routed to the KG) | 49/69 | 1/69 |
-| live LLM, gold value in the answer (20 questions) | 15/20 | 4/20 |
-| same, without pays_late_to | 11/14 | 0/14 |
+| retrieval, gold value in evidence (all 93) | 77/93 | 8/93 |
+| same, without pays_late_to (never routed to the KG) | 69/69 | 0/69 |
+| live LLM, gold value in the answer (20 questions) | 17/20 | 3/20 |
+| same, without pays_late_to | 14/14 | 0/14 |
 
 - The facts come from the ERP data, so KG off can hardly reach them: the gap shows that the KG route makes them **reachable**, not better retrieval. The live sample illustrates; it does not measure
 - The hold-out matters only for AtlasKV training: the KG lookup indexes every company's facts
@@ -160,14 +160,14 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 
 | 10-K questions | system | baseline |
 |---|---|---|
-| numeric match (n=80) | 0.925 | 0.887 |
+| numeric match (n=80) | 0.925 | 0.875 |
 | citation correct | 0.900 | 0.825 |
 | not found | 0.075 | 0.092 |
-| answered but wrong | 1 | 2 |
-| latency p50 / p95 (ms) | 3586 / 6377 | 1823 / 3879 |
+| answered but wrong | 2 | 3 |
+| latency p50 / p95 (ms) | 4172 / 7388 | 2427 / 6017 |
 
-- Numeric match difference **+0.038, 95% CI -0.038 to +0.125: the same within noise**
-- Citation correct difference +0.075, 95% CI 0.000 to +0.150, exact McNemar p = 0.09: **higher on this sample, not significant**
+- Numeric match difference **+0.050: the same within noise** (strict rule, n=75: +0.053, 95% CI -0.013 to +0.133)
+- Citation correct difference +0.075, 95% CI +0.008 to +0.142, exact McNemar p = 0.064: **higher on this sample, not significant by McNemar**
 - The system is slower (2 calls vs 1); latency depends on the free model service: between two runs it fell about 40% in both arms, the baseline included, whose code had not changed
 
 ![bg right:38% fit](../../../evaluation/core/accuracy.png)
@@ -184,8 +184,8 @@ System only (the baseline has no database access):
 
 | kind | n | numeric match | citation correct | p50 / p95 (ms) |
 |---|---|---|---|---|
-| SQL | 15 | 1.000 (12 numeric) | 15/15 | 1508 / 1831 |
-| anomaly | 15 | n/a | **15/15** | 1331 / 1555 |
+| SQL | 15 | 1.000 (12 numeric) | 15/15 | 1443 / 1798 |
+| anomaly | 15 | n/a | **15/15** | 1364 / 3344 |
 
 - Anomaly 15/15 is **in-sample**: the same 15 questions on which an earlier run missed 5 ("the 5 biggest red flags"), and the routing change was made for those misses
 - Anomaly citation correct checks routing and quoting (a top-scored transaction is cited), not detection
