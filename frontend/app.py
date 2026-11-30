@@ -3,7 +3,6 @@
 Run it from the repository root with: uv run streamlit run frontend/app.py
 """
 
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +40,7 @@ class Turn:
     response: AskResponse | api_client.ApiError
 
 
-def render_turn(turn: Turn, mock: bool) -> None:
+def render_turn(turn: Turn) -> None:
     with st.chat_message("user"):
         st.text(turn.question)
     with st.chat_message("assistant"):
@@ -52,8 +51,6 @@ def render_turn(turn: Turn, mock: bool) -> None:
             return
 
         st.text(OUTCOME_LABELS[response.outcome])
-        if mock:
-            st.text("Mock answer")
         st.caption(f"{turn.mode.title()} · {response.latency_ms:,} ms")
         st.text(response.answer)
         for warning in response.warnings:
@@ -101,7 +98,7 @@ def ask_question(question: str, mode: Mode) -> AskResponse | api_client.ApiError
         return api_client.ApiError(str(error))
 
 
-def submit_question(question: str, mode: Mode, transcript, empty, *, mock: bool) -> None:
+def submit_question(question: str, mode: Mode, transcript, empty) -> None:
     question = question.strip()
     if not 1 <= len(question) <= MAX_QUESTION_CHARS:
         st.error(api_client.INVALID_QUESTION)
@@ -115,7 +112,7 @@ def submit_question(question: str, mode: Mode, transcript, empty, *, mock: bool)
             if len(turns) > MAX_HISTORY_TURNS:
                 del turns[:-MAX_HISTORY_TURNS]
                 st.rerun()
-        render_turn(turn, mock)
+        render_turn(turn)
 
 
 def render_sidebar():
@@ -140,7 +137,6 @@ def main() -> None:
         page_title="SovereignFin | Financial Intelligence", initial_sidebar_state="auto"
     )
     st.html(Path(__file__).with_name("dashboard.css"))
-    mock = os.getenv("SF_UI_MOCK", "1") != "0"
 
     if "turns" not in st.session_state:
         st.session_state.turns = []
@@ -149,8 +145,6 @@ def main() -> None:
     mode, health_panel = render_sidebar()
 
     st.title("Financial intelligence")
-    if mock:
-        st.info("Mock data · Answers and visualizations contain sample data.")
     st.subheader("Conversation")
     if len(st.session_state.turns) >= MAX_HISTORY_TURNS:
         st.caption(f"Showing the latest {MAX_HISTORY_TURNS} questions in this session.")
@@ -160,13 +154,13 @@ def main() -> None:
         empty.caption("Ask about financial disclosures, vendor payments, or transaction anomalies.")
     with transcript:
         for turn in st.session_state.turns:
-            render_turn(turn, mock)
+            render_turn(turn)
 
     with st.form("ask", clear_on_submit=True):
         question = st.text_input("Financial question", key="question")
         submitted = st.form_submit_button("Send", type="primary")
     if submitted:
-        submit_question(question, mode, transcript, empty, mock=mock)
+        submit_question(question, mode, transcript, empty)
 
     with health_panel:
         render_health(st.session_state.api_health)

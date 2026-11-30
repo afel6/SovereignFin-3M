@@ -126,7 +126,7 @@ def test_history_modes_health_and_safe_content(dashboard):
     assert values.count(UNTRUSTED) == 2
     assert all(UNTRUSTED not in item.value for item in at.markdown)
     assert not at.dataframe and not at.get("vega_lite_chart")
-    assert "Mock answer" in values
+    assert "Mock answer" not in values and not at.info
 
     at.radio(key="mode").set_value("Local").run()
     assert len(requests) == 1
