@@ -87,95 +87,10 @@ BASE_EXPECTED = [
     ("rdl.test.rules.auprc", "0.168", DROWS, AD, "B0 rules"),
 ]
 INPUT_FILES = (RUNS, OUTCOMES, QROWS, DROWS, QUESTIONS, QUESTIONS_TWO, QUESTIONS_HELDOUT)
-ARM4 = ("system", "baseline", "system_guard_off", "system_dense")
-TWO_PARTS = ("tenk_part_right", "tenk_part_cited", "erp_part_right", "erp_part_cited")
-# Every claim recomputed by verify_rules.py, with its source, in table order.
-RULE_SOURCES = [
-    ("core.10k.numeric_questions_strict", QUESTIONS),
-    *[
-        (f"core.10k.{arm}.{m}", RUNS)
-        for arm in ARM4
-        for m in ("numeric_match_strict", "hedged", "citation_precision")
-    ],
-    ("core.10k.system_guard_off.citation_correct", RUNS),
-    ("core.10k.system_dense.citation_correct", RUNS),
-    ("core.sql_list.system.total_correct", RUNS),
-    ("two_source.questions", QUESTIONS_TWO),
-    *[
-        (f"two_source.{arm}.{m}", RUNS)
-        for arm in ("system", "baseline")
-        for m in (*TWO_PARTS, "both_right_and_cited")
-    ],
-    ("heldout.companies", QUESTIONS_HELDOUT),
-    *[
-        (f"heldout.{t}", RUNS)
-        for t in (
-            "sql.system.numeric_match",
-            "sql.system.citation_correct",
-            "sql_list.system.precision",
-            "sql_list.system.recall",
-            "sql_list.system.total_correct",
-            "anomaly.system.citation_correct",
-        )
-    ],
-    *[
-        (f"kg_recomputed.{g}.{a}.{k}", OUTCOMES)
-        for g, k in (
-            ("retrieval", "evidence_hit"),
-            ("live", "answer_hit"),
-            ("live_without_pays_late_to", "answer_hit"),
-        )
-        for a in ("kg_on", "kg_off")
-    ],
-    ("kg_recomputed.stored_flag_mismatches", OUTCOMES),
-]
-RULE_VALUES = {
-    "core.10k.numeric_questions_strict": "75",
-    "core.10k.system.numeric_match_strict": "0.920",
-    "core.10k.system.hedged": "0/75",
-    "core.10k.system.citation_precision": "0.720",
-    "core.10k.baseline.numeric_match_strict": "0.867",
-    "core.10k.baseline.hedged": "0/75",
-    "core.10k.baseline.citation_precision": "0.773",
-    "core.10k.system_guard_off.numeric_match_strict": "0.947",
-    "core.10k.system_guard_off.hedged": "0/75",
-    "core.10k.system_guard_off.citation_precision": "0.721",
-    "core.10k.system_dense.numeric_match_strict": "0.920",
-    "core.10k.system_dense.hedged": "0/75",
-    "core.10k.system_dense.citation_precision": "0.707",
-    "core.10k.system_guard_off.citation_correct": "0.925",
-    "core.10k.system_dense.citation_correct": "0.867",
-    "core.sql_list.system.total_correct": "3/3",
-    "two_source.questions": "20",
-    "two_source.system.tenk_part_right": "18/20",
-    "two_source.system.tenk_part_cited": "18/20",
-    "two_source.system.erp_part_right": "19/20",
-    "two_source.system.erp_part_cited": "19/20",
-    "two_source.system.both_right_and_cited": "16/20",
-    "two_source.baseline.tenk_part_right": "16/20",
-    "two_source.baseline.tenk_part_cited": "16/20",
-    "two_source.baseline.erp_part_right": "0/20",
-    "two_source.baseline.erp_part_cited": "0/20",
-    "two_source.baseline.both_right_and_cited": "0/20",
-    "heldout.companies": "15",
-    "heldout.sql.system.numeric_match": "53/60",
-    "heldout.sql.system.citation_correct": "61/75",
-    "heldout.sql_list.system.precision": "1.000",
-    "heldout.sql_list.system.recall": "0.490",
-    "heldout.sql_list.system.total_correct": "5/15",
-    "heldout.anomaly.system.citation_correct": "15/15",
-    "kg_recomputed.retrieval.kg_on.evidence_hit": "77/93",
-    "kg_recomputed.retrieval.kg_off.evidence_hit": "8/93",
-    "kg_recomputed.live.kg_on.answer_hit": "17/20",
-    "kg_recomputed.live.kg_off.answer_hit": "3/20",
-    "kg_recomputed.live_without_pays_late_to.kg_on.answer_hit": "14/14",
-    "kg_recomputed.live_without_pays_late_to.kg_off.answer_hit": "0/14",
-    "kg_recomputed.stored_flag_mismatches": "0",
-}
-RULE_EXPECTED = [(n, RULE_VALUES[n], s, None, None) for n, s in RULE_SOURCES]
+# The rule rows are pinned with their values in test_verify_rules.py.
+RULE_EXPECTED = [dataclasses.astuple(c) for c in verify.RULE_CLAIMS]
 EXPECTED_CLAIMS = BASE_EXPECTED + RULE_EXPECTED
 TOTAL = len(EXPECTED_CLAIMS)
-RULE_NAMES = [n for n, _ in RULE_SOURCES]
 LATENCY_NAMES = [
     c[0] for c in EXPECTED_CLAIMS if c[0].endswith(("p50_ms", "p95_ms", "p95_excl_429_s"))
 ]

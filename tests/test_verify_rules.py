@@ -26,9 +26,95 @@ helpers = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(helpers)
 REPO, RUNS, QUESTIONS = helpers.REPO, helpers.RUNS, helpers.QUESTIONS
 QUESTIONS_TWO, QUESTIONS_HELDOUT = helpers.QUESTIONS_TWO, helpers.QUESTIONS_HELDOUT
-RULE_SOURCES, BASE_EXPECTED = helpers.RULE_SOURCES, helpers.BASE_EXPECTED
+OUTCOMES, BASE_EXPECTED = helpers.OUTCOMES, helpers.BASE_EXPECTED
+ARM4 = ("system", "baseline", "system_guard_off", "system_dense")
+TWO_PARTS = ("tenk_part_right", "tenk_part_cited", "erp_part_right", "erp_part_cited")
+# Every claim recomputed by verify_rules.py, with its source, in table order.
+RULE_SOURCES = [
+    ("core.10k.numeric_questions_strict", QUESTIONS),
+    *[
+        (f"core.10k.{arm}.{m}", RUNS)
+        for arm in ARM4
+        for m in ("numeric_match_strict", "hedged", "citation_precision")
+    ],
+    ("core.10k.system_guard_off.citation_correct", RUNS),
+    ("core.10k.system_dense.citation_correct", RUNS),
+    ("core.sql_list.system.total_correct", RUNS),
+    ("two_source.questions", QUESTIONS_TWO),
+    *[
+        (f"two_source.{arm}.{m}", RUNS)
+        for arm in ("system", "baseline")
+        for m in (*TWO_PARTS, "both_right_and_cited")
+    ],
+    ("heldout.companies", QUESTIONS_HELDOUT),
+    *[
+        (f"heldout.{t}", RUNS)
+        for t in (
+            "sql.system.numeric_match",
+            "sql.system.citation_correct",
+            "sql_list.system.precision",
+            "sql_list.system.recall",
+            "sql_list.system.total_correct",
+            "anomaly.system.citation_correct",
+        )
+    ],
+    *[
+        (f"kg_recomputed.{g}.{a}.{k}", OUTCOMES)
+        for g, k in (
+            ("retrieval", "evidence_hit"),
+            ("live", "answer_hit"),
+            ("live_without_pays_late_to", "answer_hit"),
+        )
+        for a in ("kg_on", "kg_off")
+    ],
+    ("kg_recomputed.stored_flag_mismatches", OUTCOMES),
+]
+RULE_VALUES = {
+    "core.10k.numeric_questions_strict": "75",
+    "core.10k.system.numeric_match_strict": "0.920",
+    "core.10k.system.hedged": "0/75",
+    "core.10k.system.citation_precision": "0.720",
+    "core.10k.baseline.numeric_match_strict": "0.867",
+    "core.10k.baseline.hedged": "0/75",
+    "core.10k.baseline.citation_precision": "0.773",
+    "core.10k.system_guard_off.numeric_match_strict": "0.947",
+    "core.10k.system_guard_off.hedged": "0/75",
+    "core.10k.system_guard_off.citation_precision": "0.721",
+    "core.10k.system_dense.numeric_match_strict": "0.920",
+    "core.10k.system_dense.hedged": "0/75",
+    "core.10k.system_dense.citation_precision": "0.707",
+    "core.10k.system_guard_off.citation_correct": "0.925",
+    "core.10k.system_dense.citation_correct": "0.867",
+    "core.sql_list.system.total_correct": "3/3",
+    "two_source.questions": "20",
+    "two_source.system.tenk_part_right": "18/20",
+    "two_source.system.tenk_part_cited": "18/20",
+    "two_source.system.erp_part_right": "19/20",
+    "two_source.system.erp_part_cited": "19/20",
+    "two_source.system.both_right_and_cited": "16/20",
+    "two_source.baseline.tenk_part_right": "16/20",
+    "two_source.baseline.tenk_part_cited": "16/20",
+    "two_source.baseline.erp_part_right": "0/20",
+    "two_source.baseline.erp_part_cited": "0/20",
+    "two_source.baseline.both_right_and_cited": "0/20",
+    "heldout.companies": "15",
+    "heldout.sql.system.numeric_match": "53/60",
+    "heldout.sql.system.citation_correct": "61/75",
+    "heldout.sql_list.system.precision": "1.000",
+    "heldout.sql_list.system.recall": "0.490",
+    "heldout.sql_list.system.total_correct": "5/15",
+    "heldout.anomaly.system.citation_correct": "15/15",
+    "kg_recomputed.retrieval.kg_on.evidence_hit": "77/93",
+    "kg_recomputed.retrieval.kg_off.evidence_hit": "8/93",
+    "kg_recomputed.live.kg_on.answer_hit": "17/20",
+    "kg_recomputed.live.kg_off.answer_hit": "3/20",
+    "kg_recomputed.live_without_pays_late_to.kg_on.answer_hit": "14/14",
+    "kg_recomputed.live_without_pays_late_to.kg_off.answer_hit": "0/14",
+    "kg_recomputed.stored_flag_mismatches": "0",
+}
+ALL_RULE_NAMES = [n for n, _ in RULE_SOURCES]
 # the recomputed knowledge-graph claims have tests of their own below
-RULE_NAMES = [n for n in helpers.RULE_NAMES if not n.startswith("kg_recomputed.")]
+RULE_NAMES = [n for n in ALL_RULE_NAMES if not n.startswith("kg_recomputed.")]
 copy_inputs, run_main, claim_got = helpers.copy_inputs, helpers.run_main, helpers.claim_got
 verify_output, read_csv, write_csv = helpers.verify_output, helpers.read_csv, helpers.write_csv
 break_utf8 = helpers.break_utf8
@@ -39,12 +125,15 @@ core = helpers.core
 
 
 def test_rule_claims_table_is_unique_unlabelled_and_follows_the_base_claims() -> None:
-    """RULE_CLAIMS: the listed names and sources in order, no readme or slide label, names
-    unique and not among the 31 base claims; CLAIMS is the base claims, then these.
+    """RULE_CLAIMS: the listed names, expected values and sources in order, no readme or slide
+    label, names unique and not among the 31 base claims; CLAIMS is the base claims, then these.
 
-    Fails if a rule claim is missing or misnamed, carries a docs label, or reuses a base name.
+    Fails if a rule claim is missing, misnamed or re-valued, carries a docs label, or reuses a
+    base name.
     """
-    assert [(c.name, c.source) for c in verify.RULE_CLAIMS] == RULE_SOURCES
+    assert set(RULE_VALUES) == set(ALL_RULE_NAMES)
+    want = [(n, RULE_VALUES[n], s) for n, s in RULE_SOURCES]
+    assert [(c.name, c.expected, c.source) for c in verify.RULE_CLAIMS] == want
     assert all(c.readme is None and c.slide is None for c in verify.RULE_CLAIMS)
     names = [c.name for c in verify.RULE_CLAIMS]
     assert len(set(names)) == len(names)
@@ -147,7 +236,7 @@ def test_committed_rule_values_are_real_for_every_arm_and_set(committed_rule) ->
     """
     assert committed_rule["two_source.questions"] == "20"
     assert committed_rule["heldout.companies"] == "15"
-    for name in helpers.RULE_NAMES:
+    for name in ALL_RULE_NAMES:
         assert committed_rule[name] not in ("missing", "unreadable", "nan"), name
 
 
@@ -464,7 +553,7 @@ def test_quantities_equal_project_metrics(text: str) -> None:
 # ---------------------------------------------------------------- recomputed knowledge graph
 
 KG_OUTCOMES = helpers.OUTCOMES
-KG_NAMES = [n for n in helpers.RULE_NAMES if n.startswith("kg_recomputed.")]
+KG_NAMES = [n for n in ALL_RULE_NAMES if n.startswith("kg_recomputed.")]
 
 
 def _kg_scoring():
