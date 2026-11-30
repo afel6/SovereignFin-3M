@@ -1,0 +1,50 @@
+:root {
+    color-scheme: dark;
+}
+.stApp, [data-testid="stHeader"] {
+    background: #0b1220;
+    color: #ecf3fc;
+}
+[data-testid="stSidebar"] {
+    background: #111d2c;
+    color: #ecf3fc;
+    border-right: 1px solid #283b50;
+}
+[data-testid="stMainBlockContainer"] {
+    max-width: 65rem;
+}
+[data-testid="stChatMessage"], [data-testid="stForm"], [data-testid="stExpander"] details {
+    background: #142132;
+    color: #ecf3fc;
+    border: 1px solid #30435a;
+    border-radius: 0.75rem;
+}
+.stApp h1, .stApp h2, .stApp h3, .stApp label,
+[data-testid="stText"], [data-testid="stMarkdownContainer"] p {
+    color: inherit;
+}
+[data-testid="stText"] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.stApp [data-testid^="stBaseButton-primary"] {
+    background: #087569;
+    border-color: #087569;
+    color: #ffffff;
+}
+.st-key-api_status [data-testid="stVerticalBlock"] {
+    gap: 0.45rem;
+}
+[data-testid="stCaptionContainer"] {
+    color: #adc0d6;
+}
+.stApp :focus-visible {
+    outline: 2px solid #2dd4bf;
+    outline-offset: 3px;
+}
+@media (max-width: 640px) {
+    [data-testid="stMainBlockContainer"] {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+}
