@@ -170,6 +170,8 @@ def test_rejects_attacks(sql, allowed):
         ("SELECT * FROM vendors FETCH FIRST 1000 ROWS ONLY", 100),
         ("SELECT * FROM vendors FETCH FIRST (1 + 1) ROWS ONLY", 100),
         ("SELECT * FROM vendors OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY", 3),
+        ("SELECT * FROM vendors FETCH FIRST 5 PERCENT ROWS ONLY", 100),
+        ("SELECT * FROM vendors FETCH FIRST 1000 PERCENT ROWS ONLY", 100),
         (
             "SELECT name ~ 'a', name ~* 'a', name -> 'k', name ->> 'k', name #> '{a}', "
             "name #>> '{a}' FROM vendors",
@@ -191,6 +193,34 @@ def test_rejects_attacks(sql, allowed):
         ('SELECT (name).lower, (name)."lower", (v).* FROM vendors v', 100),
         ('SELECT "user", v.user, v.current_role FROM vendors v', 100),
         ("SELECT t.x FROM vendors, LATERAL (SELECT lower(name) AS x) AS t", 100),
+        # A word before an opening parenthesis that calls no function.
+        (
+            "SELECT id FROM vendors WHERE id IN (1, 2) "
+            "AND id NOT IN (SELECT vendor_id FROM payments)",
+            100,
+        ),
+        ("SELECT t.a FROM (VALUES (1, 'a'), (2, 'b')) AS t(a, b)", 100),
+        ("SELECT s.x FROM (SELECT id AS x FROM vendors) AS s", 100),
+        ("SELECT ARRAY(SELECT id FROM payments) FROM vendors", 100),
+        (
+            "SELECT CAST(amount AS numeric(10, 2)), name::varchar(10), "
+            "CAST(name AS varbit(3)) FROM payments",
+            100,
+        ),
+        ("SELECT CASE (id) WHEN 1 THEN 'a' END FROM vendors", 100),
+        (
+            "SELECT sum(amount) OVER (PARTITION BY vendor_id ORDER BY paid_on), "
+            "count(*) FILTER (WHERE amount > 0) OVER () FROM payments",
+            100,
+        ),
+        ("WITH t(a) AS (SELECT id FROM vendors), u(b) AS (SELECT a FROM t) SELECT b FROM u", 100),
+        (
+            "SELECT t.a FROM vendors t(a, b) "
+            "JOIN (SELECT vendor_id FROM payments) AS p(v) ON p.v = t.a",
+            100,
+        ),
+        ("SELECT * FROM vendors JOIN (payments JOIN vendors AS v2 USING (id)) ON true", 100),
+        ("SELECT count(DISTINCT vendor_id), count(DISTINCT (vendor_id)) FROM payments", 100),
     ],
 )
 def test_valid_queries(sql, limit, allowed):
@@ -205,11 +235,85 @@ def _row_limit(tree):
     return 1 if count is None else int(count.this)
 
 
+def test_derived_table_comes_back_as_written(allowed):
+    sql = "SELECT s.x FROM (SELECT id AS x FROM vendors) AS s"
+    assert ensure_read_only(sql, allowed, 100) == f"{sql} LIMIT 100"
+
+
 def test_reason_never_names_the_input(allowed):
     for sql in ("SELECT * FROM secrets_x7q", "SELECT zz_fn_x7q(1) FROM vendors"):
         with pytest.raises(UnsafeSQLError) as error:
             ensure_read_only(sql, allowed)
         assert "x7q" not in error.value.reason
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        # Each comes back as another node: JSON_VALUE, SCOPE_RESOLUTION, `id % 2`,
+        # `'a' LIKE name`, `'a' GLOB name`, `name COLLATE 'C'` or one LOWER(HEX(id)).
+        "json_value(name, 'a')",
+        "scope_resolution(name)",
+        "mod(id, 2)",
+        "like(name, 'a')",
+        "glob(name, 'a')",
+        "collate(name, 'C')",
+        "lower(hex(id))",
+        "lower(to_hex(id))",
+        "lower_hex(id)",
+        "\"json_value\"(name, 'a')",
+        '"scope_resolution"(name)',
+        '"mod"(id, 2)',
+        "\"like\"(name, 'a')",
+        "\"glob\"(name, 'a')",
+        "\"collate\"(name, 'C')",
+        'lower("hex"(id))',
+        'lower("to_hex"(id))',
+        '"lower_hex"(id)',
+        "U&\"json_value\"(name, 'a')",
+        "U&\"\\006Ason_value\"(name, 'a')",
+        "U&\"!006Ason_value\" UESCAPE '!'(name, 'a')",
+        '"array"(1)',
+        '"exists"(1)',
+        # A quoted name keeps its case, so these name no listed function.
+        '"LOWER"(name)',
+        '"COUNT"(*)',
+        "pg_catalog.json_value(name, 'a')",
+        "pg_catalog.scope_resolution(name)",
+        "pg_catalog.mod(id, 2)",
+        "pg_catalog.like(name, 'a')",
+        "pg_catalog.glob(name, 'a')",
+        "pg_catalog.collate(name, 'C')",
+        "lower(pg_catalog.hex(id))",
+        "lower(pg_catalog.to_hex(id))",
+        "pg_catalog.lower_hex(id)",
+        "name -> pg_sleep(1)",
+        "pg_sleep(1) -> 0",
+        "pg_sleep(1) ->> 0",
+    ],
+)
+def test_refuses_each_unlisted_name_written_as_a_call(call, allowed):
+    with pytest.raises(UnsafeSQLError) as error:
+        ensure_read_only(f"SELECT {call} FROM vendors", allowed)
+    assert error.value.reason == "This function is not allowed."
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "name -> 0",
+        "name ->> 0",
+        "name -> 0 -> 1",
+        "name -> -1",
+        "name ->> -1",
+        "name #> '{a,0}'",
+        "name #>> '{a,0}'",
+    ],
+)
+def test_json_array_index_comes_back_as_an_operator(operation, allowed):
+    assert ensure_read_only(f"SELECT {operation} FROM vendors", allowed, 100) == (
+        f"SELECT {operation} FROM vendors LIMIT 100"
+    )
 
 
 def test_parse_failure_keeps_no_parse_error(allowed):
