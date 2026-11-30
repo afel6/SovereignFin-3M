@@ -5,7 +5,7 @@ Questions are about the 8 companies held out from KG2KV training. That hold-out 
 What KG off can reach: these relation facts come from the synthetic ERP data and the KG built from it. Only 14 of the 1788 vendor names appear anywhere in the 10-K corpus (common words such as Daniel, Barre or Mace; none is a supplier of a held-out company), shared-vendor pairs exist only in the ERP data, and the sector label is in the 10-K text of 2 of the 8 held-out companies (AbbVie, Intuit). So KG off can hardly reach these facts: the comparison shows that the KG route makes ERP relation facts reachable, not that retrieval got better. The questions are templates (3 rewordings per (company, relation) group), so they are not independent. Counted on 2026-11-25 over data/processed/cleaned_10k_reports.parquet and data/kg/kg_triples.parquet.
 
 - Date: retrieval level 2026-11-30 (00:51 to 00:52 UTC); live level 2026-11-30 (00:52 to 00:57 UTC)
-- Code: retrieval level a009cad; live level a009cad (commit ids name commits of the development history, which are not on GitHub)
+- Code: retrieval level a009cad; live level a009cad (commit ids name commits of the development history)
 - Questions: 93 in 31 (company, relation) groups
 - Split: test (the companies held out from KG2KV training; relevant to AtlasKV only, see above)
 - Live sample size: 20

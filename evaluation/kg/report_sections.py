@@ -34,7 +34,7 @@ DEV_INTRO = (
 SPLIT_TEST = (
     "test (the companies held out from KG2KV training; relevant to AtlasKV only, see above)"
 )
-CODE_NOTE = "commit ids name commits of the development history, which are not on GitHub"
+CODE_NOTE = "commit ids name commits of the development history"
 LIVE_EVIDENCE_NOTE = (
     "- Live evidence: these live lines keep every KG fact but only the cited SQL rows and "
     "10-K passages (that run stored no other evidence)."

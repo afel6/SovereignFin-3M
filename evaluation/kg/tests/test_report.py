@@ -398,7 +398,7 @@ def test_meta_lines_give_both_levels_their_dates_code_split_and_calls() -> None:
     ) in lines
     assert (
         "- Code: retrieval level abc1234; live level def5678 (commit ids name commits of the "
-        "development history, which are not on GitHub)"
+        "development history)"
     ) in lines
     assert (
         "- Split: test (the companies held out from KG2KV training; relevant to AtlasKV only, "
