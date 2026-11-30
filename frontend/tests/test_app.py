@@ -1,0 +1,178 @@
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from streamlit.testing.v1 import AppTest
+
+APP = Path(__file__).resolve().parents[1] / "app.py"
+UNTRUSTED = "<img src=https://example.invalid/track> **text**"
+
+
+@pytest.fixture(autouse=True)
+def isolate_uvicorn_logging(monkeypatch):
+    # AppTest runs no server, so leave Uvicorn logging to the tests that own it.
+    monkeypatch.setattr("streamlit.logger.init_uvicorn_logs", lambda: None)
+
+
+@pytest.fixture
+def dashboard(monkeypatch):
+    from frontend import connection
+
+    requests = []
+    health = {"status": "degraded", "components": dict(llm="down", qdrant="up", postgres="up")}
+    reply = dict(
+        answer=UNTRUSTED,
+        outcome="answered",
+        warnings=[UNTRUSTED],
+        route=["rag"],
+        latency_ms=12,
+        chart=None,
+        citations=[
+            dict(id="1", source="rag", ticker="ACME", text="Revenue passage."),
+            dict(id="2", source="sql", ticker=None, text=UNTRUSTED),
+        ],
+    )
+    create_client = connection.create_client
+    monkeypatch.delenv("SF_UI_MOCK", raising=False)
+
+    def respond(request):
+        if request.url.path == "/health":
+            return httpx.Response(200, json=health)
+        body = json.loads(request.content)
+        requests.append(body)
+        if body["mode"] == "local":
+            return httpx.Response(
+                503, json={"detail": "Local mode is not configured on this machine."}
+            )
+        return httpx.Response(200, json={**reply, "mode": body["mode"]})
+
+    monkeypatch.setattr(
+        connection,
+        "create_client",
+        lambda: create_client(transport=httpx.MockTransport(respond)),
+    )
+    return AppTest.from_file(str(APP), default_timeout=15), requests, reply
+
+
+def submit(at, question="Revenue?"):
+    at.text_input(key="question").set_value(question)
+    next(button for button in at.button if button.label == "Send").click()
+    return at.run()
+
+
+def test_history_modes_health_and_safe_content(dashboard):
+    at, requests, _ = dashboard
+    at.run()
+    assert not at.exception
+    assert at.text_input(key="question").label == "Financial question"
+    assert at.radio(key="mode").label == "Execution mode"
+    assert at.radio(key="mode").value == "Cloud"
+    assert {"Status: degraded", "llm: down", "qdrant: up", "postgres: up"} <= {
+        item.value for item in at.text
+    }
+
+    submit(at, "  Revenue?  ")
+    assert requests[0]["question"] == "Revenue?" and requests[0]["mode"] == "cloud"
+    values = [item.value for item in at.text]
+    assert "rag · ACME · Revenue passage." in values
+    assert f"sql · — · {UNTRUSTED}" in values
+    assert values.count(UNTRUSTED) == 2
+    assert all(UNTRUSTED not in item.value for item in at.markdown)
+    assert not at.dataframe and not at.get("vega_lite_chart")
+    assert "Mock answer" in values
+
+    at.radio(key="mode").set_value("Local").run()
+    assert len(requests) == 1
+    submit(at, "Late invoices?")
+    assert requests[1]["mode"] == "local"
+    assert requests[0]["thread_id"] == requests[1]["thread_id"]
+    assert "Local mode is not configured on this machine." in [t.value for t in at.text]
+    at.run()
+    assert len(requests) == 2 and len(at.chat_message) == 4
+    assert not at.exception
+    at.button(key="new_conversation").click().run()
+    assert not at.chat_message
+    at.radio(key="mode").set_value("Cloud").run()
+    submit(at)
+    assert requests[2]["thread_id"] != requests[0]["thread_id"]
+
+
+@pytest.mark.parametrize("question", ["", "   ", "x" * 2001])
+def test_invalid_input(dashboard, question):
+    at, requests, _ = dashboard
+    submit(at.run(), question)
+    assert not requests
+    assert "Enter a question of 1 to 2,000 characters." in [item.value for item in at.error]
+    assert not at.exception
+
+
+def test_invalid_api_configuration_is_safe(monkeypatch):
+    monkeypatch.setenv("SF_API_BASE", "http://localhost:not-a-port")
+    at = submit(AppTest.from_file(str(APP), default_timeout=15).run())
+    assert not at.exception
+    values = [item.value for item in at.text]
+    assert "Status: unavailable" in values
+    assert "The API address is invalid." in values
+    assert all("not-a-port" not in value for value in values)
+
+
+def test_connection_loss_and_recovery(monkeypatch):
+    from frontend import connection
+
+    connected = True
+    health_checks = 0
+    create_client = connection.create_client
+
+    def respond(request):
+        nonlocal health_checks
+        if request.url.path == "/health":
+            health_checks += 1
+        if not connected:
+            raise httpx.ConnectError("internal network details", request=request)
+        if request.url.path == "/health":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "components": dict.fromkeys(("llm", "qdrant", "postgres"), "up"),
+                },
+            )
+        return httpx.Response(
+            200,
+            json=dict(
+                answer="Recovered",
+                outcome="not_found",
+                citations=[],
+                warnings=[],
+                chart=None,
+                mode="cloud",
+                route=[],
+                latency_ms=0,
+            ),
+        )
+
+    monkeypatch.setattr(
+        connection, "create_client", lambda: create_client(transport=httpx.MockTransport(respond))
+    )
+    at = AppTest.from_file(str(APP), default_timeout=15).run()
+    connected = False
+    submit(at)
+    assert "Status: disconnected" in [item.value for item in at.text]
+    assert health_checks == 1
+    connected = True
+    submit(at)
+    assert {"Status: ok", "Recovered"} <= {item.value for item in at.text}
+    assert health_checks == 2
+    at.run()
+    assert health_checks == 2
+
+
+def test_citation_reference_is_visible_as_plain_text(dashboard):
+    at, _, reply = dashboard
+    reply["citations"][0]["id"] = UNTRUSTED
+    reply["answer"] = "First line\nSecond line"
+    submit(at.run())
+    assert f"Reference: {UNTRUSTED}" in [item.value for item in at.text]
+    assert reply["answer"] in [item.value for item in at.text]
+    assert all(UNTRUSTED not in item.value for item in at.markdown)
