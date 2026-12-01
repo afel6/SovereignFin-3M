@@ -1,0 +1,113 @@
+@startuml class-engines
+!include style.iuml
+title Class diagram, part 2: retrieval, SQL, anomaly scores, knowledge graph
+hide empty members
+left to right direction
+skinparam ClassAttributeFontSize 11
+skinparam ClassStereotypeFontSize 10
+
+package "rag_engine" {
+  class "api" as rag_api <<module>> {
+    search(query, tickers, k)
+    dense_search(query, tickers, k)
+  }
+  class "Passage" as Passage <<pydantic, api>> {
+    context_id: str
+    ticker: str
+    filing: str
+    text: str
+    score: float
+  }
+  interface "Embedder" as Embedder <<Protocol, embedding>> {
+    dense_query(text)
+    sparse_query(text)
+  }
+  class "FastEmbedder" as FastEmbedder <<embedding>>
+  class "RetrievalError" as RetrievalError <<exception, store>>
+}
+
+package "database" {
+  class "queries" as queries <<module>> {
+    run_named(name, params)
+    validate_params(name, params)
+  }
+  class "QueryError" as QueryError <<exception, queries>>
+  class "QueryParamsError" as QueryParamsError <<exception, queries>>
+  class "DatabaseUnavailableError" as DbDown <<exception, queries>>
+  class "charts.sql_guard" as sql_guard <<module>> {
+    ensure_read_only(sql,
+      allowed_tables, max_rows)
+  }
+  class "UnsafeSQLError" as UnsafeSQLError <<exception, sql_guard>>
+}
+
+package "rdl_engine" {
+  class "api" as rdl_api <<module>> {
+    top_anomalies(ticker, k)
+  }
+  class "AnomalyHit" as AnomalyHit <<pydantic, api>> {
+    transaction_id: str
+    ticker / vendor_name
+    amount: float
+    invoice_date: date
+    score: float
+    reasons: list[str]
+    model_version: str
+  }
+}
+
+package "atlas_kv" {
+  class "api" as kg_api <<module>> {
+    lookup(query, tickers, k)
+    asked_relations(query)
+  }
+  class "Fact" as Fact <<pydantic, api>> {
+    head / relation / tail
+    source: str
+    score: float
+  }
+  class "KGIndex" as KGIndex <<index>> {
+    heads / relations / tails
+    rows_by_ticker
+    matrix: unit vectors
+  }
+  class "Triple" as Triple <<pydantic, api>> {
+    head / tail: str
+    relation: Relation
+    source: str
+    confidence: float
+  }
+  enum "Relation" as Relation <<StrEnum, schema>> {
+    supplied_by
+    pays_late_to
+    shares_vendor_with
+    ... 12 in all
+  }
+  class "KGNotBuiltError" as KGNotBuiltError <<exception, api>>
+}
+
+rag_api ..> Passage : returns
+rag_api ..> Embedder : embeds query
+rag_api ..> RetrievalError : raises
+FastEmbedder ..|> Embedder
+
+queries ..> QueryError : raises
+QueryParamsError --|> QueryError
+DbDown --|> QueryError
+sql_guard ..> UnsafeSQLError : raises
+
+rdl_api ..> AnomalyHit : returns
+rdl_api ..> QueryParamsError : raises
+
+kg_api ..> KGIndex : searches
+kg_api ..> Fact : returns
+kg_api ..> KGNotBuiltError : raises
+KGIndex ..> Embedder : query vector
+Triple --> Relation
+
+legend right
+  <<module>>: a Python module of functions.
+  The second stereotype names the file in the
+  package, so "store" means rag_engine/store.py.
+endlegend
+@enduml

@@ -1,0 +1,146 @@
+@startuml class
+!include style.iuml
+title Class diagram, part 1: the question-answering graph
+hide empty members
+left to right direction
+skinparam ranksep 28
+skinparam nodesep 14
+skinparam ClassAttributeFontSize 11
+skinparam ClassStereotypeFontSize 10
+
+package "orchestrator" {
+  class "graph" as graph_mod <<module>> {
+    build_graphs(checkpointer): Graphs
+    answer(graphs, request, deadline)
+  }
+  class "Graphs" as Graphs <<dataclass, graph>> {
+    stateless
+    persistent
+  }
+  class "AskRequest" as AskRequest <<pydantic, api_contract>> {
+    question: str
+    mode: local | cloud
+    thread_id: str | None
+  }
+  class "AskResponse" as AskResponse <<pydantic, api_contract>> {
+    answer: str
+    outcome: Outcome
+    citations: list[Citation]
+    chart: ChartSpec | None
+    route: list[Source]
+    warnings: list[str]
+    trace: list[TraceStep] | None
+  }
+  class "nodes" as nodes <<module>> {
+    guard_in_node()
+    plan_node()
+    rag_node() / sql_node()
+    anomaly_node() / kg_node()
+    synthesize_node()
+    guard_out_node()
+    chart_node() / finish_node()
+  }
+  class "RunContext" as RunContext <<dataclass, state>> {
+    mode / deadline
+    trace / cancelled
+  }
+  class "AskState" as AskState <<TypedDict, state>> {
+    question / effective_question
+    pending_question: str | None
+    tickers / years / routes
+    sql_calls / anomaly_calls
+    rag / sql / anomaly / kg
+    labels / draft
+    result: Result | None
+  }
+  class "ToolResult" as ToolResult <<TypedDict, state>> {
+    evidence: list[Evidence]
+    rows: list[dict]
+    chart_kind: str | None
+    warnings: list[str]
+  }
+  class "Evidence" as Evidence <<TypedDict, state>> {
+    id: str
+    source: Source
+    ticker: str | None
+    text: str
+  }
+  class "routing" as routing_mod <<module>> {
+    decide(question, plan, tickers): Decision
+  }
+  class "Decision" as Decision <<dataclass, routing>> {
+    exit: Exit | None
+    routes / sql_calls
+    anomaly_calls
+  }
+  class "llm" as llm <<module>> {
+    complete_json(system, user,
+      schema, tier)
+  }
+  class "Plan" as Plan <<pydantic, schemas>> {
+    routes / companies
+    harmful: bool
+    sql_query: QueryName | None
+    start_date / end_date / limit
+  }
+  class "Draft" as Draft <<pydantic, schemas>> {
+    outcome: answered | not_found
+    answer: str
+  }
+  class "guard_out" as guard_out <<module>> {
+    check(draft, labels, question)
+    seal(result)
+  }
+}
+
+package "engines (see part 2)" as engines {
+  class "rag_engine.api" as rag_api <<module>> {
+    search(query, tickers, k): list[Passage]
+  }
+  class "database.queries" as queries <<module>> {
+    run_named(name, params): list[dict]
+  }
+  class "rdl_engine.api" as rdl_api <<module>> {
+    top_anomalies(ticker, k): list[AnomalyHit]
+  }
+  class "atlas_kv.api" as kg_api <<module>> {
+    lookup(query, tickers, k): list[Fact]
+  }
+  class "database.charts.sql_guard" as sql_guard <<module>> {
+    ensure_read_only(sql, allowed_tables,
+      max_rows): str
+  }
+}
+
+graph_mod ..> Graphs : compiles
+graph_mod ..> AskRequest : reads
+graph_mod ..> AskResponse : creates
+graph_mod ..> nodes : wires
+nodes ..> AskState : updates
+nodes ..> RunContext : reads
+nodes ..> routing_mod
+routing_mod ..> Decision : returns
+nodes ..> llm : plan, draft
+nodes ..> guard_out
+nodes ..> rag_api
+nodes ..> queries
+nodes ..> rdl_api
+nodes ..> kg_api
+AskState "1" *-- "0..4" ToolResult
+AskState ..> Evidence : labels
+llm ..> Plan : validates
+llm ..> Draft : validates
+
+note right of sql_guard
+  Not on the request path: /ask runs
+  only named queries as the read-only
+  role (docs/contracts.md).
+end note
+
+legend right
+  <<module>>: a Python module of functions
+  (no class in the code). The second
+  stereotype names the file, so "state"
+  means orchestrator/state.py.
+endlegend
+@enduml

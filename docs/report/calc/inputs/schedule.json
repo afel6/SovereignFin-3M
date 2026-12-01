@@ -1,0 +1,44 @@
+{
+  "start": {"value": "2026-11-24", "source": "git log: first commit 3f094a7 on 2026-11-24"},
+  "status_date": {"value": "2026-11-30", "source": "git log: last commit of the built system, 96bede0 on 2026-11-30; work up to the end of this day is done"},
+  "deadline": {"value": "2026-12-06", "source": "course brief: final submission on Sunday 6 December 2026, 23:59"},
+  "non_working_days": [
+    {"date": "2026-11-27", "source": "git log: no commit is dated 2026-11-27"}
+  ],
+  "status_note": "Work on K, L, M and N started on the evening of 2026-11-30, while the network starts them on 2026-12-01, so the probability is conservative.",
+  "unit": "working days; each day runs from 00:00 to 24:00 and the deadline is the end of 2026-12-06",
+  "wbs": [
+    {"code": "1", "name": "SovereignFin-3M term project"},
+    {"code": "1.1", "name": "Initiation and planning"},
+    {"code": "1.2", "name": "Data layer"},
+    {"code": "1.3", "name": "Engines and answering API"},
+    {"code": "1.4", "name": "User interfaces and dashboard"},
+    {"code": "1.5", "name": "Evaluation and release"},
+    {"code": "1.6", "name": "Report and analysis models"},
+    {"code": "1.7", "name": "Presentation, final check and submission"}
+  ],
+  "activities": [
+    {"id": "A", "wbs": "1.1.1", "name": "Repository, CI gate, foundation and contracts", "preds": [], "o": 1, "m": 1, "p": 1, "actual": ["2026-11-24", "2026-11-24"], "source": "git log: first commit and the s0, foundation and security commits on 2026-11-24"},
+    {"id": "B", "wbs": "1.2.1", "name": "10-K download, cleaning and validator; synthetic ERP database", "preds": [], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-24", "2026-11-25"], "source": "git log: feat(data) on 2026-11-24 22:19, data layer merge on 2026-11-25 14:11"},
+    {"id": "C", "wbs": "1.3.1", "name": "Retrieval engine", "preds": ["A"], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-25", "2026-11-26"], "source": "git log: first build in the rag commits of 2026-11-25 and 2026-11-26; the later rag commits of 2026-11-28 and 2026-11-29 belong to H"},
+    {"id": "D", "wbs": "1.3.2", "name": "Anomaly engine", "preds": ["A"], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-25", "2026-11-26"], "source": "git log: rdl commits on 2026-11-25 and 2026-11-26; it used the synthetic data generator committed on 2026-11-24 22:19"},
+    {"id": "E", "wbs": "1.3.3", "name": "Orchestrator and /ask API", "preds": ["A"], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-25", "2026-11-26"], "source": "git log: first build in the 30 s4 commits of 2026-11-25 and the orchestrator commits of 2026-11-26; the later orchestrator commits of 2026-11-29 and 2026-11-30 belong to I and J"},
+    {"id": "F", "wbs": "1.3.4", "name": "Knowledge graph", "preds": ["A"], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-25", "2026-11-26"], "source": "git log: first build in the s5 commits of 2026-11-25 and the atlas_kv commit of 2026-11-26; the later kg commits from 2026-11-28 belong to H"},
+    {"id": "G", "wbs": "1.4.1", "name": "Fallback UI, explorer page and core benchmark", "preds": ["A"], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-25", "2026-11-26"], "source": "git log: s6 commits of 2026-11-25 and 2026-11-26 and the explorer page of 2026-11-26; the later ui commits belong to I"},
+    {"id": "H", "wbs": "1.5.1", "name": "Evaluation re-runs, knowledge-graph and benchmark results, verify.py claims", "preds": ["C", "D", "E", "F", "G"], "o": 3, "m": 3, "p": 3, "actual": ["2026-11-28", "2026-11-30"], "source": "git log: retrieval, evaluation and kg commits on 2026-11-28, kg on 2026-11-29, benchmark, kg and verify on 2026-11-30"},
+    {"id": "I", "wbs": "1.4.2", "name": "Dashboard queries and API, app UI, answer stream", "preds": ["B", "E"], "o": 2, "m": 2, "p": 2, "actual": ["2026-11-28", "2026-11-29"], "source": "git log: database and ui commits on 2026-11-28, 36 ui commits and the dashboard commits on 2026-11-29"},
+    {"id": "J", "wbs": "1.5.2", "name": "Contributor merges, startup checks, README and slides", "preds": ["I"], "o": 1, "m": 1, "p": 1, "actual": ["2026-11-30", "2026-11-30"], "source": "git log: 22 charts commits from the merged contributor pull request, readme, slides and orchestrator startup commits on 2026-11-30"},
+    {"id": "M1", "wbs": "1.5.3", "name": "Milestone: system complete", "preds": ["H", "J"], "o": 0, "m": 0, "p": 0, "actual": ["2026-11-30", "2026-11-30"], "source": "git log: 96bede0 merged to main on 2026-11-30"},
+    {"id": "K", "wbs": "1.6.1", "name": "Estimation and value calculations", "preds": ["M1"], "o": 1, "m": 1.5, "p": 2, "source": "team estimate: FPA, COCOMO, PERT, cost-benefit, decision matrix and decision tables, planned for 1-2 Dec"},
+    {"id": "L", "wbs": "1.6.4", "name": "Design diagrams (UML, DFD, fishbone)", "preds": ["M1"], "o": 1, "m": 1.5, "p": 2, "source": "team estimate: about 12 diagrams from existing code and contracts, planned for 1-2 Dec"},
+    {"id": "M", "wbs": "1.6.2", "name": "Requirements catalogue and sections 5.2, 5.4, 5.6", "preds": ["M1"], "o": 0.5, "m": 1, "p": 1.5, "source": "team estimate: written from the contracts and the README, planned for 1 Dec"},
+    {"id": "N", "wbs": "1.6.3", "name": "Literature review and reference check", "preds": ["M1"], "o": 1, "m": 1.5, "p": 2.5, "source": "team estimate: at least 8 peer-reviewed papers, each DOI checked; the widest range because papers must be found and read"},
+    {"id": "O", "wbs": "1.6.5", "name": "Use-case and activity diagrams", "preds": ["M"], "o": 0.25, "m": 0.5, "p": 1, "source": "team estimate: drawn once the catalogue fixes the use-case ids"},
+    {"id": "P", "wbs": "1.6.6", "name": "Report sections 5.1, 5.5, 5.7 to 5.14 and slides", "preds": ["K", "L", "N", "O"], "o": 1, "m": 1.5, "p": 2, "source": "team estimate: planned for 2-3 Dec"},
+    {"id": "Q", "wbs": "1.7.1", "name": "Screenshots of the live app and the video", "preds": ["K", "L"], "o": 0.5, "m": 1, "p": 2, "source": "team estimate: needs the architecture diagram and the value numbers, planned for 3-4 Dec"},
+    {"id": "R", "wbs": "1.6.7", "name": "PDF build and slides export", "preds": ["P", "Q"], "o": 0.25, "m": 0.5, "p": 1, "source": "team estimate: one build command plus layout corrections"},
+    {"id": "S", "wbs": "1.7.2", "name": "Final check against the brief and corrections", "preds": ["R"], "o": 0.5, "m": 1, "p": 1.5, "source": "team estimate: every Section 5 bullet, references, numbers and video length, planned for 4-5 Dec"},
+    {"id": "T", "wbs": "1.7.3", "name": "Names, contribution matrix approval and final PDF", "preds": ["S"], "o": 0.25, "m": 0.5, "p": 1, "source": "team estimate: planned for 5 Dec"},
+    {"id": "U", "wbs": "1.7.4", "name": "Individual submission by every member", "preds": ["T"], "o": 0.1, "m": 0.25, "p": 0.5, "source": "course brief: every student submits individually by the deadline; duration is a team estimate"}
+  ]
+}

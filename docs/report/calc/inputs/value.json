@@ -1,0 +1,48 @@
+{
+  "currency": "USD",
+  "years": {"value": 5, "unit": "years", "source": "team estimate: the planning horizon for the system before a major rebuild of its models and data; benefits and costs after year 5 are left out"},
+  "reference_organisation": "team estimate: a finance and audit analytics team of 5 analysts that answers questions on the 10-K filings and monitors the supplier payments of the 69 companies in the synthetic ERP database (data/companies.csv and data/transactions.csv from python -m data_pipeline.synth: 149,286 invoices dated 2022 to 2023, USD 1,265.8 million in total, about USD 633 million a year)",
+  "discount_rate": {"value": 0.0934, "unit": "per year", "source": "A. Damodaran, Cost of Equity and Capital (US), January 2026, row Software (System & Application), cost of capital 9.34%, https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/wacc.html"},
+  "development": {
+    "effort_basis": {"value": "fpa", "reason": "team estimate: the cost uses the intermediate COCOMO effort on the size from function points (KLOC a), because functional size is what an organisation would plan from; the measured code (KLOC b) also holds input checks, error handling and data validation beyond that size, so it is shown as a stress case in the sensitivity table"},
+    "annual_salary": {"value": 135980, "unit": "USD per year", "source": "U.S. Bureau of Labor Statistics, Occupational Outlook Handbook, Software Developers: median annual wage USD 135,980 in May 2025, https://www.bls.gov/ooh/computer-and-information-technology/software-developers.htm"}
+  },
+  "hardware": {"value": 1500, "unit": "USD once, in year 0", "source": "team estimate: one desktop PC with 32 GB RAM that runs PostgreSQL, Qdrant and the API"},
+  "maintenance_share": {"value": 0.15, "unit": "share of the development cost per year", "source": "team estimate: fixes, dependency updates, data refresh and model re-training"},
+  "power": {"value": 120, "unit": "W average, 24 h a day", "source": "team estimate: average draw of a desktop PC running the stack all day"},
+  "hours_per_year": {"value": 8760, "unit": "h", "source": "24 h x 365 days"},
+  "electricity_price": {"value": 0.1427, "unit": "USD per kWh", "source": "U.S. Energy Information Administration, Electric Power Monthly, Table 5.6.A, U.S. total commercial sector, September 2026: 14.27 cents per kWh, https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_6_a"},
+  "llm": {
+    "free_tier": {"value": 0, "unit": "USD", "source": "the default provider is the NVIDIA build API with a free key (README, Run it from scratch)"},
+    "base_case_reason": "team estimate: the base case prices every call at the paid fallback, so the value does not depend on a free offer staying available",
+    "questions_per_year": {"value": 24000, "unit": "questions", "source": "team estimate: 5 analysts x 20 questions a day x 240 working days"},
+    "calls_per_question": {"value": 2, "unit": "LLM calls", "source": "team estimate: one planning call and one answer-writing call per question"},
+    "input_tokens": {"value": 3000, "unit": "tokens per call", "source": "team estimate: the question plus the evidence passages and rows"},
+    "output_tokens": {"value": 400, "unit": "tokens per call", "source": "team estimate: a short cited answer; the client caps output at 1024 tokens (orchestrator/llm.py:44)"},
+    "input_price": {"value": 0.75, "unit": "USD per 1M input tokens", "source": "OpenAI API pricing, Standard tier, gpt-5.4-mini, https://developers.openai.com/api/docs/pricing (an OpenAI-compatible endpoint the client supports)"},
+    "output_price": {"value": 4.5, "unit": "USD per 1M output tokens", "source": "OpenAI API pricing, Standard tier, gpt-5.4-mini, https://developers.openai.com/api/docs/pricing"}
+  },
+  "benefits": {
+    "analysts": {"value": 5, "unit": "analysts", "source": "team estimate: the reference organisation"},
+    "hours_saved_per_week": {"value": 4, "unit": "h per analyst per week", "source": "team estimate: filing look-ups and ledger reports that take 10 to 20 minutes by hand are answered in seconds"},
+    "weeks_per_year": {"value": 48, "unit": "weeks", "source": "team estimate: 52 weeks minus leave and holidays"},
+    "hourly_rate": {"value": 40.23, "unit": "USD per hour", "source": "U.S. Bureau of Labor Statistics, Occupational Outlook Handbook, Accountants and Auditors: 2025 median pay USD 40.23 per hour, https://www.bls.gov/ooh/business-and-financial/accountants-and-auditors.htm"},
+    "fraud_cases_per_year": {"value": 2, "unit": "cases", "source": "team estimate: occupational fraud cases a year across the 69 synthetic companies whose supplier payments the system scores; the NPV turns negative below the break-even count printed in value.md"},
+    "median_loss_without_monitoring": {"value": 150000, "unit": "USD per case", "source": "ACFE, Occupational Fraud 2026: A Report to the Nations, p. 40: median loss without proactive data monitoring/analysis USD 150,000, https://www.acfe.com/fraud-resources/report-to-the-nations"},
+    "median_loss_with_monitoring": {"value": 70000, "unit": "USD per case", "source": "ACFE, Occupational Fraud 2026: A Report to the Nations, p. 40: median loss with proactive data monitoring/analysis USD 70,000 (53% lower)"},
+    "attribution": {"value": 0.5, "unit": "share of the loss reduction credited to the system", "source": "team estimate: the system is one of several controls and analysts still review every flag"}
+  },
+  "realisation": {"value": [0.5, 1, 1, 1, 1], "unit": "share of the full benefit in years 1 to 5", "source": "team estimate: half of the benefit in the first year while analysts learn the system"},
+  "intangible": [
+    "Data privacy: the database, scores and knowledge graph run on the organisation's own PC; only the question and the selected evidence go to the hosted LLM, and local mode, when configured, keeps those on the PC too, which supports KVKK (Law No. 6698) duties for personal data in supplier records",
+    "Traceable answers: every answer cites the filing passage, ledger rows or scores it used, so an auditor can check it",
+    "Consistent answers: the same question gets the same routing and the same named queries, unlike ad-hoc spreadsheet work",
+    "Earlier detection: proactive data monitoring is linked to 44% faster fraud detection (ACFE 2026, p. 41: 9 months against 16)",
+    "Faster onboarding: new analysts can ask questions in plain language instead of learning the schema and SQL",
+    "Reproducible evidence: verify.py recomputes the headline evaluation numbers from committed files"
+  ],
+  "sensitivity": {
+    "discount_rates": {"value": [0.05, 0.0934, 0.15], "unit": "per year", "source": "team estimate: a low rate, the base rate and a high rate for a risky software project"},
+    "benefit_factors": {"value": [1.0, 0.7], "unit": "share of the base benefits", "source": "team estimate: a stress case with benefits 30% lower than the base case"}
+  }
+}

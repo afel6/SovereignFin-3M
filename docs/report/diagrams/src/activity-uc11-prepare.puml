@@ -1,0 +1,87 @@
+@startuml activity-uc11-prepare
+!include style.iuml
+title Activity diagram: UC-11 Prepare data, models and indexes\n(the numbers are the steps of the main flow)
+skinparam ActivityFontSize 12
+skinparam ActivityBackgroundColor #F8FAFC
+skinparam ActivityBorderColor #334155
+skinparam ActivityDiamondBackgroundColor #FFFFFF
+skinparam ActivityDiamondBorderColor #334155
+skinparam SwimlaneTitleFontSize 13
+
+|System operator (ACT-3)|
+|SovereignFin-3M|
+|Hugging Face Hub (ACT-6)|
+
+|System operator (ACT-3)|
+start
+:1. Install the dependencies
+and fill in .env;
+:2. Start PostgreSQL and Qdrant
+with Docker Compose
+(both on 127.0.0.1);
+
+|SovereignFin-3M|
+fork
+  :3. Download the 10-K file
+  at the pinned revision;
+  |Hugging Face Hub (ACT-6)|
+  :Send the 10-K
+  question/answer file;
+  |SovereignFin-3M|
+  if (SHA-256 matches\nthe pin?) then (no)
+    :Stop with one
+    line (E1);
+    stop
+  else (yes)
+  endif
+  :4. Clean the file to
+  6987 rows and write
+  the drop log;
+  :8. Fetch the embedding
+  models (about 65 MB);
+  |Hugging Face Hub (ACT-6)|
+  :Send the
+  embedding models;
+  |SovereignFin-3M|
+  :8. Build the passage
+  index in Qdrant
+  (about 13 minutes);
+fork again
+  :5. Generate the synthetic
+  companies, vendors,
+  transactions and labels;
+  :6. Rebuild the database:
+  roles, tables and data;
+  :7. Train the anomaly model
+  and store a score for every
+  transaction (about 3 minutes);
+end fork
+:9. Build the
+knowledge graph;
+
+|System operator (ACT-3)|
+:10. Start the API
+on 127.0.0.1:8000;
+
+|SovereignFin-3M|
+if (DATABASE_URL and\nQDRANT_URL point to\nloopback addresses?) then (no)
+  :Refuse to start
+  with one line (E3);
+  stop
+else (yes)
+endif
+:Answer /ask,
+/health and /app;
+stop
+
+legend bottom
+  10-K path (left) and ERP path (right) can run in parallel; both join before
+  the knowledge graph is built, because it reads the cleaned 10-K data and
+  the generated ERP files. A failed SHA-256 check ends the whole flow.
+  E2: Docker is not running: the services do not start and the later steps
+  report that they cannot connect.
+  A1: the database is rebuilt later: the rebuild empties the stored scores,
+  so step 7 runs again.
+  A2: the index or the graph is rebuilt: the operator restarts the running API.
+endlegend
+@enduml

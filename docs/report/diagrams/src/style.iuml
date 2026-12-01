@@ -1,0 +1,18 @@
+' Shared look of the report diagrams: plain print-friendly theme, no Graphviz needed.
+!pragma layout smetana
+!theme plain
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundCorner 6
+skinparam ArrowColor #334155
+skinparam ArrowFontSize 11
+skinparam NoteBackgroundColor #FFFBEA
+skinparam NoteBorderColor #B59A3A
+skinparam NoteFontSize 11
+skinparam PackageFontSize 12
+skinparam PackageStyle rectangle
+skinparam TitleFontSize 15
+skinparam LegendFontSize 11
+skinparam LegendBackgroundColor #F8FAFC

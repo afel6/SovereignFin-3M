@@ -1,0 +1,56 @@
+{
+  "method": {
+    "value": "IFPUG function point analysis: complexity matrices, weights and the 14 general system characteristics",
+    "source": "IFPUG Function Point Counting Practices Manual, release 4.3.1 (2010), https://ifpug.org/"
+  },
+  "boundary": "The counted application is the product: the HTTP API and its answering graph, the four engines, the dashboard API and the offline commands that build their data. The evaluation harness, verify.py, the CI scripts and the tests are outside it.",
+  "items": [
+    {"id": "ILF-1", "kind": "ILF", "name": "Cleaned 10-K question/answer dataset", "from": ["docs/contracts.md#cleaned-output-schema"], "ret": 1, "det": 13, "basis": "13 columns row_id to mentions_company; one record type"},
+    {"id": "ILF-2", "kind": "ILF", "name": "Passage index (Qdrant collection tenk_passages)", "from": ["docs/contracts.md#rag-engine-api", "rag_engine/api.py:294"], "ret": 1, "det": 7, "basis": "context_id, ticker, filing, text, row_ids, dense vector, sparse vector"},
+    {"id": "ILF-3", "kind": "ILF", "name": "Companies table", "from": ["database/init.sql:15"], "ret": 1, "det": 5, "basis": "company_id, ticker, company_name, sector, size_tier"},
+    {"id": "ILF-4", "kind": "ILF", "name": "Vendors table", "from": ["database/init.sql:23"], "ret": 1, "det": 6, "basis": "vendor_id, vendor_name, country, category, onboarded_on, payment_terms_days"},
+    {"id": "ILF-5", "kind": "ILF", "name": "Transactions table (supplier invoices and payments)", "from": ["database/init.sql:34"], "ret": 1, "det": 9, "basis": "txn_id, company_id, vendor_id, invoice_number, invoice_date, due_date, paid_on, amount, payment_method"},
+    {"id": "ILF-6", "kind": "ILF", "name": "Anomaly scores table", "from": ["database/init.sql:48", "docs/contracts.md#anomaly-scores-table"], "ret": 1, "det": 6, "basis": "txn_id, model_version, score, reasons, data_snapshot, scored_at"},
+    {"id": "ILF-7", "kind": "ILF", "name": "Knowledge-graph triples", "from": ["docs/contracts.md#triple-vocabulary", "docs/contracts.md#knowledge-api"], "ret": 1, "det": 8, "basis": "head, relation, tail, ticker, source, source_id, confidence, extractor; the core and 10-K files share one record type"},
+    {"id": "ILF-8", "kind": "ILF", "name": "Conversation threads (answering checkpoints per thread_id)", "from": ["orchestrator/startup.py:17", "docs/contracts.md#ask-request"], "ret": 1, "det": 5, "basis": "thread_id, question, answer, tickers, routes kept for follow-up questions"},
+    {"id": "EIF-1", "kind": "EIF", "name": "Company reference list (`tickers.csv`)", "from": ["data_pipeline/reference/tickers.csv", "docs/contracts.md#cleaned-output-schema"], "ret": 1, "det": 4, "basis": "ticker, company_name, sector, aliases; kept by hand, read but never written by the application"},
+    {"id": "EIF-2", "kind": "EIF", "name": "Evaluation results and `verify.py` claims", "from": ["docs/contracts.md#dashboard-shapes"], "ret": 2, "det": 10, "basis": "claims (name, expected, source, readme, slide, pending) and tables (source, title, columns, rows); written by the evaluation harness outside the boundary"},
+    {"id": "EI-1", "kind": "EI", "name": "Download and clean the 10-K dataset", "from": ["README.md:101", "data_pipeline/contract/build_reference.py", "docs/contracts.md#raw-input"], "ftr": 2, "det": 7, "basis": "FTR: ILF-1, EIF-1. DET: question, answer, context, ticker, filing, the command, the result line"},
+    {"id": "EI-2", "kind": "EI", "name": "Generate and load the ERP data", "from": ["README.md:102", "README.md:108", "data_pipeline/synth/__main__.py", "database/rebuild.py"], "ftr": 3, "det": 20, "basis": "FTR: ILF-3, ILF-4, ILF-5. DET: 18 distinct table columns, the command, the result line"},
+    {"id": "EI-3", "kind": "EI", "name": "Build the passage index", "from": ["rag_engine/api.py:294", "README.md:118"], "ftr": 2, "det": 7, "basis": "FTR: ILF-1, ILF-2. DET: context_id, ticker, filing, text, row_ids, the command, the point count"},
+    {"id": "EI-4", "kind": "EI", "name": "Train the anomaly model and store scores", "from": ["rdl_engine/api.py:59", "README.md:109"], "ftr": 4, "det": 8, "basis": "FTR: ILF-3, ILF-4, ILF-5, ILF-6. DET: the six stored score columns, the command, the report"},
+    {"id": "EI-5", "kind": "EI", "name": "Build the knowledge graph", "from": ["atlas_kv/build.py:327", "README.md:119"], "ftr": 6, "det": 10, "basis": "FTR: ILF-1, ILF-3, ILF-4, ILF-5, ILF-7, EIF-1. DET: the eight triple fields, the command, the result line"},
+    {"id": "EO-1", "kind": "EO", "name": "Answer a question with citations and a chart (POST /ask, also sent as events by POST /ask/stream)", "from": ["docs/contracts.md#ask-request", "docs/contracts.md#ask-response", "docs/contracts.md#ask-trace", "docs/contracts.md#chart-spec", "docs/contracts.md#ask-stream"], "ftr": 9, "det": 21, "basis": "FTR: ILF-1 to ILF-8, EIF-1. DET: question, mode, thread_id, answer, outcome, citation id/source/ticker/text, chart type/title/x/y/data, route, latency_ms, warnings, trace step/ms/status, error detail"},
+    {"id": "EO-2", "kind": "EO", "name": "Dashboard summary totals", "from": ["docs/contracts.md#dashboard-shapes", "database/queries/dash_summary.sql"], "ftr": 3, "det": 13, "basis": "FTR: ILF-3, ILF-5, ILF-6. DET: 11 dash_summary columns, query name, params"},
+    {"id": "EO-3", "kind": "EO", "name": "Red-flags panel (heatmap, top flags, reasons, windows, exhibit)", "from": ["docs/contracts.md#dashboard-shapes", "database/queries/dash_top_flags.sql", "database/queries/dash_exhibit.sql"], "ftr": 4, "det": 30, "basis": "FTR: ILF-3, ILF-4, ILF-5, ILF-6. DET: over 20 distinct fields across the five panels"},
+    {"id": "EO-4", "kind": "EO", "name": "Spend and payment panel (sector spend, top vendors, late rate, days to pay)", "from": ["docs/contracts.md#dashboard-shapes", "database/queries/dash_late_rate.sql"], "ftr": 3, "det": 18, "basis": "FTR: ILF-3, ILF-4, ILF-5. DET: 16 distinct columns, query name, params"},
+    {"id": "EO-5", "kind": "EO", "name": "Company detail", "from": ["docs/contracts.md#dashboard-api", "database/queries/dash_company.sql"], "ftr": 5, "det": 25, "basis": "FTR: ILF-3 to ILF-6, EIF-1. DET: ticker, 15 dash_company columns, top flags, late payments and vendor rows"},
+    {"id": "EO-6", "kind": "EO", "name": "Health status (ok or degraded)", "from": ["docs/contracts.md#health-endpoint", "orchestrator/app.py:247"], "ftr": 0, "det": 4, "basis": "derived status plus llm, qdrant and postgres component states; reads no logical file"},
+    {"id": "EQ-1", "kind": "EQ", "name": "Evaluation results panel", "from": ["docs/contracts.md#dashboard-shapes"], "ftr": 1, "det": 10, "basis": "FTR: EIF-2. DET: claim and table fields, copied as text without calculation"},
+    {"id": "EQ-2", "kind": "EQ", "name": "Knowledge-graph panel (nodes and edges)", "from": ["docs/contracts.md#dashboard-shapes"], "ftr": 1, "det": 8, "basis": "FTR: ILF-7. DET: node id, label, type, sector; edge source, target, relation, source_ref"}
+  ],
+  "not_counted": [
+    {"name": "POST /ask/stream", "reason": "the same elementary process as EO-1: same input, same logic, same answer fields; only the delivery differs"},
+    {"name": "Mock server (`orchestrator/mock_server.py`)", "reason": "a development stand-in with canned replies, not a user function"},
+    {"name": "Fallback UI, explorer page and app page screens", "reason": "other screens over the routes counted above; one function reached through several screens is counted once"},
+    {"name": "GET /app", "reason": "delivers a built page from disk; it reads no logical file"},
+    {"name": "Anomaly model files and embedding models in `data/models/`", "reason": "implementation files; the user-visible model_version is a DET of ILF-6"},
+    {"name": "Raw 10-K download file", "reason": "the input of EI-1, not a logical file the application keeps"}
+  ],
+  "gsc": [
+    {"id": "GSC-1", "name": "Data communications", "rating": 3, "reason": "online over HTTP only (JSON replies and server-sent events); the hosted LLM is called over HTTPS"},
+    {"id": "GSC-2", "name": "Distributed data processing", "rating": 3, "reason": "the API, PostgreSQL, Qdrant and the hosted LLM are separate components that exchange data online"},
+    {"id": "GSC-3", "name": "Performance", "rating": 3, "reason": "answers must arrive within the 90 s cap and the team measured p95 latency, but no special CPU design was needed"},
+    {"id": "GSC-4", "name": "Heavily used configuration", "rating": 1, "reason": "one local PC; the only restriction is the loopback binding of every service"},
+    {"id": "GSC-5", "name": "Transaction rate", "rating": 1, "reason": "a small analyst team asks questions; no peak-load design"},
+    {"id": "GSC-6", "name": "Online data entry", "rating": 5, "reason": "every user transaction (question, dashboard view) is interactive"},
+    {"id": "GSC-7", "name": "End-user efficiency", "rating": 4, "reason": "charts, citations, a trace of the steps, a dashboard, keyboard use and recorded mode; a dedicated UI design was made"},
+    {"id": "GSC-8", "name": "Online update", "rating": 1, "reason": "only the conversation threads are updated online; the data files are rebuilt offline"},
+    {"id": "GSC-9", "name": "Complex processing", "rating": 5, "reason": "security checks (SQL guard, safety screen, answer guard), heavy logic (routing), math (anomaly model, embeddings), many exception replies, several inputs and outputs per answer"},
+    {"id": "GSC-10", "name": "Reusability", "rating": 3, "reason": "each engine exposes one documented `api.py` that contributor implementations reuse"},
+    {"id": "GSC-11", "name": "Installation ease", "rating": 3, "reason": "the install and run steps are written for graders and were tested from a fresh clone"},
+    {"id": "GSC-12", "name": "Operational ease", "rating": 2, "reason": "startup checks and a one-command rebuild are provided; an operator still starts the services"},
+    {"id": "GSC-13", "name": "Multiple sites", "rating": 2, "reason": "built and tested for Windows and Linux on similar hardware (CI matrix)"},
+    {"id": "GSC-14", "name": "Facilitate change", "rating": 3, "reason": "free-text questions act as a complex query facility; control data stays in env variables and files"}
+  ]
+}
