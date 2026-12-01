@@ -336,9 +336,9 @@ def test_question_interrupted_while_waiting_is_kept(dashboard, api):
     assert chat_text(at)[2] == "Late invoices?" and len(requests) == 2
 
 
-@pytest.mark.parametrize("question", ["", "q"])
+@pytest.mark.parametrize("question", ["\x1c", "\x1cq\x1c"])
 def test_question_is_checked_by_the_contract_model(dashboard, question):
-    # The contract model strips whitespace but keeps -, which str.strip removes.
+    # The contract model strips whitespace but keeps \x1c-\x1f, which str.strip removes.
     at, requests, _ = dashboard
     submit(at.run(), question)
     assert [request["question"] for request in requests] == [question]
