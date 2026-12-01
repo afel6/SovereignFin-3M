@@ -107,7 +107,8 @@ def note_reply(reply: AskResponse | api_client.ApiError) -> None:
     if failed and reply.transport_error:
         set_health(reply)
     elif isinstance(health, api_client.ApiError):
-        set_health(check_connection())
+        # Dropped, not checked here: the next run draws the answer first and checks last.
+        st.session_state.pop("api_health", None)
     elif (failed and reply.status_code == 503 and reply.message != LOCAL_NOT_CONFIGURED) or (
         not failed and isinstance(health, HealthResponse) and health.status == "degraded"
     ):
