@@ -8,6 +8,8 @@ from pydantic import BaseModel, ValidationError
 from orchestrator.api_contract import AskRequest, AskResponse, ErrorDetail, HealthResponse, Mode
 
 INVALID_QUESTION = "Enter a question of 1 to 2,000 characters."
+# The server's /health runs a Qdrant search (5 s limit) and a Postgres connect (2 s limit).
+HEALTH_TIMEOUT_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -24,9 +26,13 @@ def _request[Response: BaseModel](
     model: type[Response],
     *,
     json_body: dict[str, str | None] | None = None,
+    timeout: float | None = None,  # None keeps the client's timeout
 ) -> Response | ApiError:
     try:
-        response = client.request(method, path, json=json_body)
+        request = client.build_request(
+            method, path, json=json_body, timeout=client.timeout if timeout is None else timeout
+        )
+        response = client.send(request)
     except httpx.TimeoutException:
         return ApiError("The API request timed out.", transport_error=True)
     except (httpx.RequestError, httpx.InvalidURL):
@@ -62,4 +68,4 @@ def ask(
 
 
 def health(client: httpx.Client) -> HealthResponse | ApiError:
-    return _request(client, "GET", "/health", HealthResponse)
+    return _request(client, "GET", "/health", HealthResponse, timeout=HEALTH_TIMEOUT_SECONDS)
