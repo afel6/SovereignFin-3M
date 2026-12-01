@@ -40,7 +40,8 @@ jobs:
     name: deploy
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # deploy-pages gives up on its own after 10 minutes (its `timeout` input); the job limit stays above that.
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
