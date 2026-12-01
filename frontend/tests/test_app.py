@@ -72,6 +72,13 @@ def test_colours_apply_only_in_the_dark_colour_scheme():
                 break
         outside = css[:start] + css[end + 1 :]
     assert not re.search(r"#|rgb|hsl|color|background|border|outline", outside)
+    # Streamlit fades captions and the spinner's elapsed time, which leaves them under 4.5:1.
+    opaque = {
+        selector.strip()
+        for selectors in re.findall(r"([^{}]+)\{\s*opacity:\s*1;?\s*\}", outside)
+        for selector in re.sub(r"/\*.*?\*/", "", selectors, flags=re.S).split(",")
+    }
+    assert {'[data-testid="stCaptionContainer"]', '[data-testid="stSpinner"] span'} <= opaque
 
 
 @pytest.fixture
@@ -360,6 +367,16 @@ def test_page_is_drawn_before_the_health_check(dashboard, api):
     at.run()
     assert [item.value for item in at.title] == ["Financial intelligence"]
     assert at.text_input(key="question").label == "Financial question"
+
+
+def test_health_stays_drawn_while_a_question_waits(dashboard, api):
+    # A run stopped while /ask waits shows what was drawn before the call.
+    at, _, _ = dashboard
+    at.run()
+    api.in_flight["/ask"] = stop_this_run
+    submit(at)
+    assert {"Status: degraded", "llm: down"} <= set(sidebar_text(at))
+    assert api.health_checks == 1
 
 
 @pytest.mark.parametrize(

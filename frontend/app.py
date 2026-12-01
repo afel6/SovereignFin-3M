@@ -180,6 +180,10 @@ def main() -> None:
         st.session_state.question = ""
 
     mode, refresh, health_panel = render_sidebar()
+    check_due = refresh or "api_health" not in st.session_state
+    if not check_due:
+        with health_panel:
+            render_health(st.session_state.api_health, st.session_state.health_may_have_changed)
 
     st.title("Financial intelligence")
     st.subheader("Conversation")
@@ -203,11 +207,11 @@ def main() -> None:
         submit_question(question, mode, transcript)
 
     # Checked last, so a slow API never hides the conversation or the question input.
-    if refresh or "api_health" not in st.session_state:
+    if check_due:
         with health_panel, st.spinner("Checking API connection…"):
             set_health(check_connection())
-    with health_panel:
-        render_health(st.session_state.api_health, st.session_state.health_may_have_changed)
+        with health_panel:
+            render_health(st.session_state.api_health, st.session_state.health_may_have_changed)
 
 
 if __name__ == "__main__":

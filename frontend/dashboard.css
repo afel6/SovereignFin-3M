@@ -8,6 +8,11 @@
 .st-key-api_status [data-testid="stVerticalBlock"] {
     gap: 0.45rem;
 }
+/* Streamlit fades captions and the spinner's elapsed time, which leaves them under 4.5:1. */
+[data-testid="stCaptionContainer"],
+[data-testid="stSpinner"] span {
+    opacity: 1;
+}
 @media (max-width: 640px) {
     [data-testid="stMainBlockContainer"] {
         padding-left: 1rem;
