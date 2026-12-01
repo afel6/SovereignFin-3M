@@ -23,8 +23,14 @@ a different API instance, set `SF_API_BASE` in the dashboard process environment
 - In Local mode, the mock reports that Local is not configured.
 - The chart panel also supports line and pie data from the API. The standard mock has no line
   or pie responses, so tests supply those shapes through the shared API model.
-- A table is available even when a series has no plottable values. It preserves mixed cells and
-  displays integers beyond browser-safe numeric precision as text.
+- A table is available even when a series has no plottable values. A column that mixes text and
+  numbers, or holds a number above 9007199254740991 (beyond browser-safe precision), is shown as
+  text; other number columns show every digit as sent.
+- The table shows a line break inside a cell as a space; double-click the cell to read its lines.
+- A pie draws only numbers above zero, and a note under it says when it leaves values out.
+- A field named like a built-in JavaScript object property, such as `constructor`, gets no axis
+  or legend title, because the chart cannot draw that text. Hovering a mark and the data table
+  still show the name.
 
 Run the offline dashboard tests and repository gate:
 
