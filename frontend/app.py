@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from frontend import api_client, connection  # noqa: E402
+from frontend import api_client, charts, connection  # noqa: E402
 from orchestrator.api_contract import AskResponse, HealthResponse, Mode, Outcome  # noqa: E402
 
 OUTCOME_LABELS: dict[Outcome, str] = {
@@ -62,6 +62,9 @@ def render_turn(turn: Turn) -> None:
                     ticker = "—" if citation.ticker is None else citation.ticker
                     st.text(f"{citation.source} · {ticker} · {citation.text}")
                     st.text(f"Reference: {citation.id}")
+
+        if response.chart is not None:
+            charts.show_chart(response.chart)
 
 
 def render_health(result: HealthResponse | api_client.ApiError, may_have_changed: bool) -> None:
