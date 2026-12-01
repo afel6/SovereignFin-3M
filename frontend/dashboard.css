@@ -13,6 +13,12 @@
 [data-testid="stSpinner"] span {
     opacity: 1;
 }
+/* The light theme's chart text is under 4.5:1 on the white chart; the dark theme's passes. */
+@media (prefers-color-scheme: light) {
+    [data-testid="stVegaLiteChart"] text {
+        fill: #5f6368;
+    }
+}
 @media (max-width: 640px) {
     [data-testid="stMainBlockContainer"] {
         padding-left: 1rem;

@@ -33,21 +33,29 @@ def test_app_starts_outside_the_repository_root(tmp_path):
     assert result.returncode == 0
 
 
-DARK_SCHEME = "@media (prefers-color-scheme: dark)"
+COLOUR_SCHEMES = ("@media (prefers-color-scheme: dark)", "@media (prefers-color-scheme: light)")
 
 
-def test_colours_apply_only_in_the_dark_colour_scheme():
-    # Streamlit's theme follows the browser's colour scheme. Dark surfaces under its light
-    # theme would sit behind its dark text, so every colour rule lives in the dark block.
+def without_block(css, opening):
+    """The style sheet without the block that starts with the given at-rule."""
+    if (start := css.find(opening)) < 0:
+        return css
+    depth = 0
+    for end in range(css.index("{", start), len(css)):
+        depth += {"{": 1, "}": -1}.get(css[end], 0)
+        if depth == 0:
+            break
+    return css[:start] + css[end + 1 :]
+
+
+def test_colours_apply_only_inside_a_colour_scheme_block():
+    # Streamlit's theme follows the browser's colour scheme. A colour rule outside a scheme
+    # block would apply under both themes, for example dark surfaces behind the light theme's
+    # dark text, so every colour rule lives in the block of the scheme it is for.
     css = APP.with_name("dashboard.css").read_text(encoding="utf-8")
     outside = css
-    if (start := css.find(DARK_SCHEME)) >= 0:
-        depth = 0
-        for end in range(css.index("{", start), len(css)):
-            depth += {"{": 1, "}": -1}.get(css[end], 0)
-            if depth == 0:
-                break
-        outside = css[:start] + css[end + 1 :]
+    for scheme in COLOUR_SCHEMES:
+        outside = without_block(outside, scheme)
     assert not re.search(r"#|rgb|hsl|color|background|border|outline", outside)
     # Streamlit fades captions and the spinner's elapsed time, which leaves them under 4.5:1.
     opaque = {
