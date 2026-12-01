@@ -15,6 +15,8 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Em
 
 Run these from the repository root of a fresh clone. Steps 1 to 4 need no API key, no Docker and no GPU.
 
+**Online demo, recorded answers only:** <https://afel6.github.io/SovereignFin-3M/> serves the pages of steps 3 and 4 in the browser. It is a static copy of recorded answers with no server behind it: no question reaches a model, and the system itself is not deployed.
+
 1. **Check the headline numbers.** Only `verify.py` runs on any Python 3.11 or newer (the rest of the repository's Python code needs Python 3.13, see step 2); standard library only, so no install, no network and no keys; about 1 s:
 
    ```bash
