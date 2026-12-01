@@ -28,8 +28,8 @@ a different API instance, set `SF_API_BASE` in the dashboard process environment
   text; other number columns show every digit as sent.
 - The table shows a line break inside a cell as a space; double-click the cell to read its lines.
 - A pie draws only numbers above zero, and a note under it says when it leaves values out.
-- A field named like a built-in JavaScript object property, such as `constructor`, gets no axis
-  or legend title, because the chart cannot draw that text. Hovering a mark and the data table
+- A field named like a built-in JavaScript object property, such as `constructor`, gets no axis,
+  legend or pie title, because the chart cannot draw that text. Hovering a mark and the data table
   still show the name.
 
 Run the offline dashboard tests and repository gate:
