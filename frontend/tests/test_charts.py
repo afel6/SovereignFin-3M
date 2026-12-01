@@ -84,8 +84,10 @@ def test_chart_and_table(dashboard, chart_type):
     assert mark_type(spec) == MARKS[chart_type]
     assert encoding["tooltip"] == LABEL and encoding["description"] == LABEL
     if chart_type == "pie":
+        assert encoding["theta"]["field"] == "value"
         assert encoding["color"]["title"] == "period.start"
     else:
+        assert (encoding["x"]["field"], encoding["y"]["field"]) == ("category", "value")
         assert (encoding["x"]["title"], encoding["y"]["title"]) == ("period.start", "amount[USD]")
     assert [(row["category"], row["value"], row["label"]) for row in plotted] == [
         ("Q1", 25, "period.start: Q1; Series: amount[USD]; Value: 25")
@@ -109,19 +111,40 @@ def test_two_series(dashboard, chart_type):
         ("revenue", "Q2", 14),
     ]
     [(spec, _)] = chart_views(at)
-    layer = spec.get("spec", spec)
+    layer = spec["vconcat"][0] if chart_type == "pie" else spec
     encoding = layer["encoding"]
     assert mark_type(layer) == MARKS[chart_type]
     assert encoding["tooltip"] == LABEL and encoding["description"] == LABEL
     assert_readable_marks(layer)
     assert len(encoding["color"]["scale"]["range"]) >= len(rows)
     if chart_type == "pie":
-        assert spec["facet"]["row"]["field"] == "series"
+        assert [part["title"] for part in spec["vconcat"]] == ["revenue", "cost"]
         assert (encoding["color"]["field"], encoding["color"]["title"]) == ("category", "quarter")
         return
     assert (encoding["color"]["field"], encoding["color"]["title"]) == ("series", "Series")
     assert encoding["y"]["title"] == "Value"
     assert ("xOffset" in encoding) == (chart_type == "bar")
+
+
+# Vega groups a pie facet or a line by the series name as an object key, so a series named
+# "__proto__" would lose its marks; marks are grouped by the series position instead.
+@pytest.mark.parametrize("chart_type", ["line", "pie"])
+def test_series_named_like_an_object_property_draws(dashboard, chart_type):
+    rows = [{"k": "A", "__proto__": 1, "b": 2, "c": 0}, {"k": "B", "__proto__": 3, "b": 1, "c": -1}]
+    y_fields = ["__proto__", "b", "c"]
+    at = show(dashboard, chart_type=chart_type, x_field="k", y_fields=y_fields, data=rows)
+    plotted = sorted(plotted_rows(at, "series_position", "series", "category", "value"))
+    drawn = [(1, "__proto__", "A", 1), (1, "__proto__", "B", 3), (2, "b", "A", 2), (2, "b", "B", 1)]
+    [(spec, _)] = chart_views(at)
+    if chart_type == "line":
+        assert plotted == [*drawn, (3, "c", "A", 0), (3, "c", "B", -1)]
+        assert spec["encoding"]["detail"] == {"field": "series_position", "type": "ordinal"}
+        return
+    assert plotted == drawn
+    parts = spec["vconcat"]
+    filters = [part["transform"] for part in parts]
+    assert filters == [[{"filter": f"(datum.series_position === {n})"}] for n in (1, 2)]
+    assert [part.get("title") for part in parts] == [None, "b"]
 
 
 def test_absent_and_empty_chart(dashboard):
@@ -177,6 +200,9 @@ def test_table_preserves_large_integers_and_mixed_cells(dashboard):
             "rate": 10,
             "edge": edge,
             "big": 1e21,
+            "_index": 0.987654321,
+            "_pos:2": 0.5,
+            "_pos:3": "text",
         },
         {"balance": None, "reference": 12, "rate": 2.5, "edge": -edge, "big": 12.5},
     ]
@@ -188,24 +214,30 @@ def test_table_preserves_large_integers_and_mixed_cells(dashboard):
     assert frame["big"].tolist() == ["1e+21", "12.5"]
     assert str(frame["rate"].dtype) == "float64" and frame["rate"].tolist() == [10, 2.5]
     assert str(frame["edge"].dtype) == "int64" and frame["edge"].tolist() == [edge, -edge]
+    # The grid reads "_index" only as the index and a "_pos:N" name as column N, after the hidden
+    # index at 0: those number columns are keyed by position, every other by name.
     columns = json.loads(table.proto.columns)
-    assert {name for name, config in columns.items() if config == EXACT_NUMBER} == {"rate", "edge"}
+    exact = {name for name, config in columns.items() if config == EXACT_NUMBER}
+    assert exact == {"rate", "edge", "_pos:6", "_pos:7"}
 
 
-def test_categories_are_cell_text_or_row_numbers(dashboard):
+def test_categories_are_cell_text(dashboard):
     rows = [
-        {"revenue": 10},
         {"quarter": 9007199254740993, "revenue": 14},
         {"quarter": None, "revenue": 9},
-        {"revenue": 17},
+        {"quarter": "Q3", "revenue": 17},
     ]
     at = show(dashboard, chart_type="bar", x_field="quarter", y_fields=["revenue"], data=rows)
     categories = [c if isinstance(c, str) else None for (c,) in plotted_rows(at, "category")]
-    assert categories == ["1", "9007199254740993", None, "4"]
+    assert categories == ["9007199254740993", None, "Q3"]
 
 
-def test_rows_without_x_field_use_row_numbers(dashboard):
-    at = show(dashboard, chart_type="line", y_fields=["v"], data=[{"v": 3}, {"v": 5}])
+# A row without the x field puts every row on its row number, so a row number never shares the
+# axis with a cell value.
+@pytest.mark.parametrize("x_field", [None, "quarter"])
+def test_rows_without_x_field_use_row_numbers(dashboard, x_field):
+    rows = [{"v": 3}, {"quarter": "1", "v": 5}]
+    at = show(dashboard, chart_type="line", x_field=x_field, y_fields=["v"], data=rows)
     [(spec, _)] = chart_views(at)
     assert spec["encoding"]["x"]["title"] == "Row"
     assert plotted_rows(at, "category", "label") == [

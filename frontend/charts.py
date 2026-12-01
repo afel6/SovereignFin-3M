@@ -19,8 +19,10 @@ X_LABEL_ANGLE = -25
 X_LABEL_LIMIT = 115
 # sprintf-js prints the browser's shortest text for the number; "plain" rounds some floats.
 EXACT_NUMBER = "%g"
+INDEX_KEY = "_index"
+POSITION_KEY_PREFIX = "_pos:"
 # Vega cannot draw a constant text equal to an Object.prototype property name: the chart stays
-# blank, or shows "[object Object]". Such a field name gets no axis or legend title; the
+# blank, or shows "[object Object]". Such a field name gets no axis, legend or pie title; the
 # tooltip, the mark description and the data table still show it.
 UNDRAWABLE_TITLES = frozenset(
     {
@@ -45,10 +47,18 @@ def beyond_browser_precision(value: ChartValue) -> bool:
     return isinstance(value, (int, float)) and abs(value) > MAX_SAFE_BROWSER_INTEGER
 
 
+def config_key(position: int, name: str) -> int | str:
+    """The grid's column config key: the name, or the position for a name the grid reserves."""
+    # The grid applies no "_index" key to a data column and reads a "_pos:N" key as column N
+    # (the hidden index is 0). Known limit: a text column named "_pos:N" still takes the
+    # format when column N is a number column with such a reserved name.
+    return position if name == INDEX_KEY or name.startswith(POSITION_KEY_PREFIX) else name
+
+
 def show_table(rows: list[dict[str, ChartValue]]) -> None:
     frame = pd.DataFrame(rows, dtype=object)
     numbers = {}
-    for name, column in frame.items():
+    for position, (name, column) in enumerate(frame.items(), start=1):
         values = column.dropna()
         types = {type(value) for value in values}
         mixes_text = str in types and len(types) > 1
@@ -57,12 +67,17 @@ def show_table(rows: list[dict[str, ChartValue]]) -> None:
             frame[name] = column.astype("string")
         elif types and str not in types:
             # Show the number as sent, not the grid's default of 4 decimals.
-            numbers[name] = st.column_config.NumberColumn(format=EXACT_NUMBER)
+            numbers[config_key(position, name)] = st.column_config.NumberColumn(format=EXACT_NUMBER)
     st.dataframe(frame, hide_index=True, width="stretch", column_config=numbers)
 
 
+def uses_row_numbers(spec: ChartSpec) -> bool:
+    """Whether rows sit on their row numbers: no x field, or a row without it."""
+    return spec.x_field is None or any(spec.x_field not in row for row in spec.data)
+
+
 def x_title(spec: ChartSpec) -> str:
-    return ROW_TITLE if spec.x_field is None else spec.x_field
+    return ROW_TITLE if uses_row_numbers(spec) else spec.x_field
 
 
 def guide_title(name: str) -> str | None:
@@ -70,11 +85,11 @@ def guide_title(name: str) -> str | None:
     return None if name in UNDRAWABLE_TITLES else name
 
 
-def category_of(spec: ChartSpec, row: dict[str, ChartValue], position: int) -> str | None:
-    if spec.x_field is None or spec.x_field not in row:
-        return str(position)
-    cell = row[spec.x_field]
-    return None if cell is None else str(cell)
+def categories(spec: ChartSpec) -> list[str | None]:
+    """Each row's x category: its x cell as text, or its row number."""
+    if uses_row_numbers(spec):
+        return [str(position) for position in range(1, len(spec.data) + 1)]
+    return [None if row[spec.x_field] is None else str(row[spec.x_field]) for row in spec.data]
 
 
 def plot_value(cell: ChartValue) -> int | float | None:
@@ -94,10 +109,11 @@ def chart_records(spec: ChartSpec) -> list[dict[str, ChartValue]]:
     # the one plain-text field the tooltip and the mark description read.
     title = x_title(spec)
     records = []
-    for position, row in enumerate(spec.data, start=1):
-        category = category_of(spec, row, position)
+    for position, (row, category) in enumerate(
+        zip(spec.data, categories(spec), strict=True), start=1
+    ):
         shown = "null" if category is None else category
-        for field in spec.y_fields:
+        for series_position, field in enumerate(spec.y_fields, start=1):
             cell = row.get(field)
             value = plot_value(cell)
             if value is None or (spec.chart_type == "pie" and value <= 0):
@@ -108,11 +124,25 @@ def chart_records(spec: ChartSpec) -> list[dict[str, ChartValue]]:
                     "category": category,
                     "position": position,
                     "series": field,
+                    "series_position": series_position,
                     "value": value,
                     "label": label,
                 }
             )
     return records
+
+
+def pie_per_series(
+    spec: ChartSpec, pie: alt.Chart, records: list[dict[str, ChartValue]]
+) -> alt.VConcatChart:
+    # Vega groups a facet by the series name as an object key, so a series named "__proto__"
+    # would lose its slices; each pie picks its series by position instead.
+    parts = []
+    for position in sorted({record["series_position"] for record in records}):
+        part = pie.transform_filter(alt.datum.series_position == position)
+        title = guide_title(spec.y_fields[position - 1])
+        parts.append(part if title is None else part.properties(title=title))
+    return alt.vconcat(*parts)
 
 
 def build_chart(spec: ChartSpec, records: list[dict[str, ChartValue]]) -> alt.TopLevelMixin:
@@ -123,7 +153,7 @@ def build_chart(spec: ChartSpec, records: list[dict[str, ChartValue]]) -> alt.To
             theta=alt.Theta("value:Q", stack=True),
             color=alt.Color("category:N", title=guide_title(x_title(spec)), scale=COLOUR_SCALE),
         )
-        return chart.facet(row=alt.Row("series:N", title=None)) if several else chart
+        return pie_per_series(spec, chart, records) if several else chart
     chart = base.encode(
         x=alt.X(
             "category:N",
@@ -138,7 +168,10 @@ def build_chart(spec: ChartSpec, records: list[dict[str, ChartValue]]) -> alt.To
     if spec.chart_type == "bar":
         chart = chart.mark_bar(color=MARK_COLOURS[0])
         return chart.encode(xOffset="series:N") if several else chart
-    return chart.mark_line(point=True, color=MARK_COLOURS[0]).encode(order="position:Q")
+    # Each line is grouped by its series position, never by the name (see pie_per_series).
+    return chart.mark_line(point=True, color=MARK_COLOURS[0]).encode(
+        order="position:Q", detail="series_position:O"
+    )
 
 
 def show_chart(spec: ChartSpec) -> None:
