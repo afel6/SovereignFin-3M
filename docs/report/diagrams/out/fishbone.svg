@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="532.8pt" height="424.8pt" viewBox="0 0 532.8 424.8" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 424.8 
+L 532.8 424.8 
+L 532.8 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 432.72 259.2 
+L 521.28 259.2 
+Q 525.6 259.2 525.6 254.88 
+L 525.6 155.52 
+Q 525.6 151.2 521.28 151.2 
+L 432.72 151.2 
+Q 428.4 151.2 428.4 155.52 
+L 428.4 254.88 
+Q 428.4 259.2 432.72 259.2 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #fef2f2; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 41.4 66.24 
+L 131.4 66.24 
+L 131.4 48.96 
+L 41.4 48.96 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #eef2ff; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 167.4 66.24 
+L 257.4 66.24 
+L 257.4 48.96 
+L 167.4 48.96 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #eef2ff; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 293.4 66.24 
+L 383.4 66.24 
+L 383.4 48.96 
+L 293.4 48.96 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #eef2ff; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 41.4 361.44 
+L 131.4 361.44 
+L 131.4 344.16 
+L 41.4 344.16 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #eef2ff; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 167.4 361.44 
+L 257.4 361.44 
+L 257.4 344.16 
+L 167.4 344.16 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #eef2ff; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 293.4 361.44 
+L 383.4 361.44 
+L 383.4 344.16 
+L 293.4 344.16 
+z
+" clip-path="url(#p594fa932d8)" style="fill: #eef2ff; stroke: #334155; stroke-width: 0.9; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 10.5px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="266.4" y="22.877183" transform="rotate(-0 266.4 22.877183)">Cause-and-effect (fishbone) diagram of the problem</text>
+   </g>
+   <g id="patch_9">
+    <path d="M 16.399374 205.2 
+Q 221.398541 205.2 424.608854 205.2 
+" style="fill: none; stroke: #334155; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 419.808854 202.8 
+L 424.608854 205.2 
+L 419.808854 207.6 
+z
+" style="fill: #334155; stroke: #334155; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="line2d_1">
+    <path d="M 144 205.2 
+L 86.4 72 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #334155; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_2">
+    <path d="M 88.540541 93.6 
+L 95.740541 93.6 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_3">
+    <path d="M 105.664865 133.2 
+L 112.864865 133.2 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_4">
+    <path d="M 122.789189 172.8 
+L 129.989189 172.8 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_5">
+    <path d="M 270 205.2 
+L 212.4 72 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #334155; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_6">
+    <path d="M 214.540541 93.6 
+L 221.740541 93.6 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_7">
+    <path d="M 231.664865 133.2 
+L 238.864865 133.2 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_8">
+    <path d="M 248.789189 172.8 
+L 255.989189 172.8 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_9">
+    <path d="M 396 205.2 
+L 338.4 72 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #334155; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_10">
+    <path d="M 340.540541 93.6 
+L 347.740541 93.6 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_11">
+    <path d="M 357.664865 133.2 
+L 364.864865 133.2 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_12">
+    <path d="M 144 205.2 
+L 86.4 338.4 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #334155; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_13">
+    <path d="M 88.540541 316.8 
+L 95.740541 316.8 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_14">
+    <path d="M 105.664865 277.2 
+L 112.864865 277.2 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_15">
+    <path d="M 270 205.2 
+L 212.4 338.4 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #334155; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_16">
+    <path d="M 214.540541 316.8 
+L 221.740541 316.8 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_17">
+    <path d="M 231.664865 277.2 
+L 238.864865 277.2 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_18">
+    <path d="M 248.789189 237.6 
+L 255.989189 237.6 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_19">
+    <path d="M 396 205.2 
+L 338.4 338.4 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #334155; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_20">
+    <path d="M 340.540541 316.8 
+L 347.740541 316.8 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_21">
+    <path d="M 357.664865 277.2 
+L 364.864865 277.2 
+" clip-path="url(#p594fa932d8)" style="fill: none; stroke: #475569; stroke-width: 0.7; stroke-linecap: square"/>
+   </g>
+   <g id="text_2">
+    <text style="font-weight: 700; font-size: 7.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(448.423281 189.70784)">Analysts cannot</text>
+    <text style="font-weight: 700; font-size: 7.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(441.438953 198.433842)">get fast, trustworthy</text>
+    <text style="font-weight: 700; font-size: 7.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(438.141906 207.805031)">answers that combine</text>
+    <text style="font-weight: 700; font-size: 7.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(448.634297 215.795658)">10-K filings with</text>
+    <text style="font-weight: 700; font-size: 7.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(454.858391 225.166848)">ERP records</text>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="86.4" y="60.345844" transform="rotate(-0 86.4 60.345844)">Data</text>
+   </g>
+   <g id="text_4">
+    <text style="font-style: italic; font-size: 6.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #475569" x="86.4" y="41.976" transform="rotate(-0 86.4 41.976)">(DR-03; team analysis)</text>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(9.274916 83.352486)">Filings are long and noisy</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(24.407041 91.370975)">(invisible characters,</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(12.681291 99.348025)">leftover tags, duplicates)</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(62.953478 107.333576)">[DR-03]</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(39.007927 126.980855)">ERP records sit apart</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(59.291052 134.9595)">from the filings</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(58.15524 142.895113)">[team analysis]</text>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(52.212689 166.541012)">Many questions do not</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(62.800502 174.518063)">name the company</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(97.202127 182.545051)">[DR-03]</text>
+   </g>
+   <g id="text_8">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="212.4" y="59.570719" transform="rotate(-0 212.4 59.570719)">Technology</text>
+   </g>
+   <g id="text_9">
+    <text style="font-style: italic; font-size: 6.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #475569" x="212.4" y="41.976" transform="rotate(-0 212.4 41.976)">(DR-04; team analysis; slides)</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(128.458978 87.341012)">A language model can state</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(139.807541 95.3595)">a figure no source holds</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(145.868041 103.295113)">[team analysis; slides]</text>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(157.706427 126.941012)">Keyword search misses</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(191.706427 134.957906)">paraphrases</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(184.15524 142.895113)">[team analysis]</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(165.360689 162.552486)">Knowledge-graph methods</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(189.553814 171.205287)">built into the model</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(194.470002 178.548025)">need large GPUs</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(223.202127 186.533576)">[DR-04]</text>
+   </g>
+   <g id="text_13">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="338.4" y="60.345844" transform="rotate(-0 338.4 60.345844)">Process</text>
+   </g>
+   <g id="text_14">
+    <text style="font-style: italic; font-size: 6.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #475569" x="338.4" y="41.976" transform="rotate(-0 338.4 41.976)">(team analysis; slides)</text>
+   </g>
+   <g id="text_15">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(262.412853 83.352486)">Invoice review by hand is</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(274.508353 91.370975)">slow, so red flags are</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(308.513666 100.023775)">found late</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(293.030916 107.283639)">[team analysis]</text>
+   </g>
+   <g id="text_16">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(293.519677 126.982449)">Reported figures are</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(296.158927 134.918062)">hard to check again</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(288.992365 142.895113)">[team analysis; slides]</text>
+   </g>
+   <g id="text_17">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="86.4" y="354.821906" transform="rotate(-0 86.4 354.821906)">People</text>
+   </g>
+   <g id="text_18">
+    <text style="font-style: italic; font-size: 6.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #475569" x="86.4" y="371.736" transform="rotate(-0 86.4 371.736)">(team analysis)</text>
+   </g>
+   <g id="text_19">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(30.074416 310.541012)">Analysts are rarely</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(54.509791 319.088094)">SQL users</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(41.030916 326.495113)">[team analysis]</text>
+   </g>
+   <g id="text_20">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(39.64224 267.669674)">Reviewers face more</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(36.223115 274.929537)">invoices than they can</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(50.204552 282.906588)">check one by one</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(58.15524 290.883639)">[team analysis]</text>
+   </g>
+   <g id="text_21">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="212.4" y="354.81825" transform="rotate(-0 212.4 354.81825)">Security and law</text>
+   </g>
+   <g id="text_22">
+    <text style="font-style: italic; font-size: 6.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #475569" x="212.4" y="371.736" transform="rotate(-0 212.4 371.736)">(DR-10; team analysis; slides)</text>
+   </g>
+   <g id="text_23">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(145.875478 310.541012)">KVKK limits what may</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(145.849978 318.518063)">leave the organisation</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(167.790603 326.545051)">[DR-10; slides]</text>
+   </g>
+   <g id="text_24">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(159.08449 270.984574)">SQL written by a model</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(151.633177 278.918063)">could change or leak data</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(184.15524 286.895113)">[team analysis]</text>
+   </g>
+   <g id="text_25">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(186.163377 231.384574)">Questions can carry</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(186.913502 239.318063)">injected instructions</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(201.279564 247.295113)">[team analysis]</text>
+   </g>
+   <g id="text_26">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #1f2937" x="338.4" y="355.591547" transform="rotate(-0 338.4 355.591547)">Cost</text>
+   </g>
+   <g id="text_27">
+    <text style="font-style: italic; font-size: 6.4px; font-family: 'Arial', 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #475569" x="338.4" y="371.736" transform="rotate(-0 338.4 371.736)">(DR-04, DR-06; team analysis)</text>
+   </g>
+   <g id="text_28">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(255.229291 307.26808)">Paid model APIs and GPUs</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(263.905666 314.529537)">exceed a student budget</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(279.424541 322.587869)">[DR-04: GPU need;</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(270.345478 330.483639)">team analysis: budget]</text>
+   </g>
+   <g id="text_29">
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(280.67724 270.982449)">The free model tier gives</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(299.949927 279.593813)">no stated rate limit</text>
+    <text style="font-size: 6.8px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #1f2937" transform="translate(332.077802 286.945051)">[DR-06]</text>
+   </g>
+   <g id="text_30">
+    <text style="font-size: 6.2px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #475569" transform="translate(14.4 401.021267)">Evidence under each group and in brackets after each cause: DR-nn = a row of the document-review table in 5.4;</text>
+    <text style="font-size: 6.2px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #475569" transform="translate(14.4 408.29446)">team analysis = the team's own reasoning, not a reviewed document; slides = also said on the slide 'SovereignFin-3M: the problem'</text>
+    <text style="font-size: 6.2px; font-family: 'Arial', 'DejaVu Sans', sans-serif; fill: #475569" transform="translate(14.4 415.567653)">in the team's slides (docs/presentation/core/slides.md).</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p594fa932d8">
+   <rect x="0" y="0" width="532.8" height="424.8"/>
+  </clipPath>
+ </defs>
+</svg>

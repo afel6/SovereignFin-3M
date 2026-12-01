@@ -1,0 +1,66 @@
+@startuml activity-uc05-check-answer
+!include style.iuml
+title Activity diagram: UC-05 Check the answer against the evidence\n(included by UC-01; the numbers are the steps of the main flow)
+skinparam ActivityFontSize 12
+skinparam ActivityBackgroundColor #F8FAFC
+skinparam ActivityBorderColor #334155
+skinparam ActivityDiamondBackgroundColor #FFFFFF
+skinparam ActivityDiamondBorderColor #334155
+
+start
+:Draft answer whose sentences cite
+labels such as [E1], and the evidence
+each label stands for;
+if (1. Draft says the evidence\ndoes not hold the answer?) then (yes)
+  :Outcome not_found
+  (fixed text);
+  stop
+else (no)
+endif
+if (2. Draft leaks\na secret?) then (yes)
+  :Outcome refused;
+  stop
+else (no)
+endif
+:3. Remove links and images that do
+not appear word for word in the
+cited evidence;
+:4. Remove labels that point
+to no evidence;
+if (4. Any known\nlabel left?) then (no)
+  :Outcome not_found
+  (warning UNVERIFIED);
+  stop
+else (yes)
+endif
+:5. Drop each sentence whose numbers
+the evidence it cites does not support
+(warning PRUNED);
+if (6. Remaining text passes\nthe check again?) then (no)
+  :Outcome not_found
+  (warning UNVERIFIED);
+  stop
+else (yes)
+endif
+:7. Renumber the labels [1], [2] and so on
+in order of first use; give each citation
+a window of at most 500 characters
+of its evidence;
+if (8. Final text holds\na secret?) then (yes)
+  :Outcome refused;
+  stop
+else (no)
+endif
+:9. Outcome answered,
+with the citations
+and warnings;
+stop
+
+legend bottom
+  A1 (anomaly questions): when the evidence holds stored anomaly hits
+  and the checked answer cites none of them, the hits are added as
+  their own part and the answer is checked again from step 1; if that
+  check fails, the code template answers alone, with no extra model call.
+  No path ends in an error: every path ends in an outcome.
+endlegend
+@enduml

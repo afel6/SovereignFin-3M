@@ -1,0 +1,51 @@
+@startuml state-question
+!include style.iuml
+title State machine: one question, with clarify turns
+hide empty description
+skinparam StateFontSize 12
+skinparam StateAttributeFontSize 11
+
+[*] --> Running : POST /ask or /ask/stream\n{question, thread_id?}
+
+state "Running the graph (orchestrator/graph.py)" as Running {
+  state "Screening" as Screening : guard_in_node\nsafety.screen(effective question)
+  state "Planning" as Planning : plan_node\nPlan from the fast model,\nentities.link, routing.decide
+  state "Gathering evidence" as Gathering : rag, sql, anomaly, kg nodes\n(the routes run in parallel)
+  state "Drafting" as Drafting : synthesize_node\nLLM Draft, or answer.template\nfor database-only routes
+  state "Checking" as Checking : guard_out_node, guard_out.check:\nnot_found if no cited sentence holds,\nrefused if the text leaks a secret
+  state "Charting" as Charting : chart_node\nchart.build on cited rows
+  state "Sealing" as Sealing : finish_node\nguard_out.seal(result)
+
+  [*] --> Screening
+  Screening --> Planning : [no screen matches]
+  Screening --> Sealing : [screen matches]\n/ refused
+  Planning --> Gathering : [Decision.routes]
+  Planning --> Sealing : [plan.harmful] / refused\n[sql in CLARIFY_QUERIES, no ticker] / clarify\n[period not covered] / not_found
+  Gathering --> Drafting
+  Drafting --> Checking : [evidence found]
+  Drafting --> Sealing : [no evidence, unknown company\nor year not covered] / not_found
+  Checking --> Charting
+  Charting --> Sealing
+  Sealing --> [*]
+}
+
+state "Answered" as Answered : outcome answered,\nat least one citation
+state "Not found" as NotFound : outcome not_found
+state "Refused" as Refused : outcome refused
+state "Awaiting the company" as Awaiting : outcome clarify;\npending_question kept\nin the thread's checkpoint
+state "Failed" as Failed : 503 LLM, Qdrant or\nPostgres unavailable,\nor time limit passed
+
+Running --> Answered : [outcome = answered]
+Running --> NotFound : [outcome = not_found]
+Running --> Refused : [outcome = refused]
+Running --> Awaiting : [outcome = clarify]
+Running --> Failed : LLMError, RetrievalError,\nQueryError, deadline (88 s)
+
+Awaiting --> Running : next turn, same thread_id\n[followup.answers_clarify(turn)]\n/ effective = pending + turn
+Awaiting --> Running : next turn, same thread_id\n[not a company answer]\n/ effective = turn
+Awaiting --> [*] : no thread_id: nothing\nis kept for a next turn
+Answered --> [*]
+NotFound --> [*]
+Refused --> [*]
+Failed --> [*]
+@enduml

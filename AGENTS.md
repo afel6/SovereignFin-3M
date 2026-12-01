@@ -6,7 +6,7 @@ A short section for graders, then the repository rules for coding agents. Read t
 
 Run these from the repository root. The claims table and details are in [README.md](README.md#for-graders).
 
-- `python verify.py`: run it with plain `python` (any 3.11 or newer), not through `uv run`. Standard library only: no install, no network, no keys, about 1 s. It recomputes the 72 headline claims from committed per-row files, prints PASS/FAIL per claim and exits 0 only if all pass. `python verify.py --list` prints the claims table.
+- `python verify.py`: run it with plain `python`, not through `uv run`; only `verify.py` runs on any Python 3.11 or newer (the rest of the repository's Python code needs Python 3.13). Standard library only: no install, no network, no keys, about 1 s. It recomputes the 72 headline claims from committed per-row files, prints PASS/FAIL per claim and exits 0 only if all pass. `python verify.py --list` prints the claims table.
 - Offline test suite: `pip install uv`, then `uv sync --all-groups --locked`, then `uv run pytest`. It needs Python 3.13 (uv downloads it when it is missing) and installs PyTorch CPU wheels; the tests take about 6 minutes on a quiet machine after the install. The LLM is stubbed, so no key, Docker or database is needed.
 - Recorded answers: open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser (no server). It replays answers recorded from the live system and does not call the API.
 - App page: open [frontend/web/dist/index.html](frontend/web/dist/index.html) in a browser (no server). It shows the recorded snapshot.

@@ -1,0 +1,147 @@
+@startuml activity-uc01-ask
+!include style.iuml
+title Activity diagram: UC-01 Ask a financial question\n(includes UC-03 Route the question, UC-04 Gather evidence, UC-05 Check the answer against the evidence)
+skinparam ActivityFontSize 12
+skinparam ActivityBackgroundColor #F8FAFC
+skinparam ActivityBorderColor #334155
+skinparam ActivityDiamondBackgroundColor #FFFFFF
+skinparam ActivityDiamondBorderColor #334155
+skinparam SwimlaneTitleFontSize 13
+
+' The lanes in the order the report names them.
+|Financial analyst (ACT-1)|
+|App page|
+|API|
+|Tools|
+|LLM provider (ACT-5)|
+
+|Financial analyst (ACT-1)|
+start
+:Type a question in the
+Agent tab and send it;
+
+|App page|
+:POST /ask/stream
+{question, mode,
+thread_id?};
+
+|API|
+:Check the Host header,
+the body size
+and the fields;
+:Screen for SQL injection,
+prompt injection and
+data exfiltration;
+if (Screen\nmatches?) then (yes)
+  :Outcome refused:
+  no tool and
+  no LLM call;
+  (R)
+  detach
+else (no)
+endif
+
+:Ask for a plan
+(UC-03);
+|LLM provider (ACT-5)|
+:Return the plan;
+|API|
+:Join the plan with
+the keyword rules;
+switch (Routing\nresult?)
+case (harmful)
+  :Outcome
+  refused;
+  (R)
+  detach
+case (overview or vendor\npayments, no company)
+  :Outcome clarify:
+  question kept
+  pending (UC-02);
+  (R)
+  detach
+case (no tool left or\nyear out of data)
+  :Outcome
+  not_found;
+  (R)
+  detach
+case (tools chosen: only\nthese run (UC-04))
+endswitch
+
+|Tools|
+fork
+  :rag: search
+  the 10-K
+  passages;
+fork again
+  :sql: run a
+  named read-
+  only query;
+fork again
+  :anomaly:
+  read the
+  stored scores;
+fork again
+  :kg: look up
+  graph facts;
+end fork
+
+|API|
+if (Evidence holds\nthe named company\nand year?) then (no)
+  :Outcome
+  not_found;
+  (R)
+  detach
+else (yes)
+endif
+if (Only SQL rows or\nanomaly scores?) then (yes)
+  :Write the answer
+  from a code
+  template;
+else (no: 10-K or\ngraph evidence)
+  |LLM provider (ACT-5)|
+  :Write the draft
+  answer with
+  [E1] labels;
+endif
+|API|
+:Check the answer
+against the evidence
+(UC-05);
+if (SQL or anomaly\nrows can be\ncharted?) then (yes)
+  :Build the chart
+  (at most
+  500 rows);
+else (no: no chart)
+endif
+
+(R)
+:Save the thread state
+(when a thread id
+was sent);
+:Send the answer event;
+
+|App page|
+:Show the outcome,
+the answer, numbered
+citations, chart
+and warnings;
+
+|Financial analyst (ACT-1)|
+:Read the answer;
+stop
+
+legend bottom
+  (R): every outcome joins the reply at the connector R.
+  Step events: each step (plan, rag, sql, anomaly, kg, write, check, chart) sends an event when it starts and when
+  it ends; the page shows the step as running, then ok, failed or skipped, with its time.
+  A4 (at POST /ask/stream): the stream route is missing (404 or 405) or the connection drops before the first
+  event: the page sends the same question to POST /ask.
+  A5 (at Join the plan): the plan reply is invalid twice: the keyword rules alone choose the tools
+  (warning ROUTING_FALLBACK).
+  E4 (at Check the Host header): foreign Host 400, body over 32 KiB 413, field out of range 422, as plain
+  HTTP replies before any step.
+  E1 to E3, E5 (at any step): rate limit, Qdrant or PostgreSQL down, past 90 s, or mode not configured: the
+  stream ends with one error event with a fixed line instead of the answer (503 on POST /ask).
+endlegend
+@enduml

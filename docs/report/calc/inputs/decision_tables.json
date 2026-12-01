@@ -1,0 +1,56 @@
+{
+  "tables": [
+    {
+      "id": "DT-1",
+      "title": "Which tools answer a question when the LLM planner gives no plan (keyword routing)",
+      "mirrors": "orchestrator/routing.py rule_routes (lines 132-146) and _initial_routes (lines 167-175)",
+      "conditions": [
+        {"id": "C1", "text": "An SQL keyword rule matches (a named query fits the question)", "cite": [{"at": "orchestrator/routing.py:140", "text": "if rule_query(text) is not None:"}]},
+        {"id": "C2", "text": "The anomaly keyword rule matches (anomalous, suspicious, outlier, red flag)", "cite": [{"at": "orchestrator/routing.py:142", "text": "if ANOMALY_RULE.search(folded):"}]},
+        {"id": "C3", "text": "The relation keyword rule matches (sector, competitor, supplier, shared vendor)", "cite": [{"at": "orchestrator/routing.py:144", "text": "if not routes and KG_RULE.search(folded):"}]}
+      ],
+      "actions": [
+        {"id": "sql", "text": "Run the named SQL query"},
+        {"id": "anomaly", "text": "Look up stored anomaly scores"},
+        {"id": "kg", "text": "Look up knowledge-graph facts"},
+        {"id": "rag", "text": "Search the 10-K passages"}
+      ],
+      "rules": [
+        {"when": "YYY", "do": ["sql", "anomaly"], "example": "paid late anomalous competitors", "cite": [{"at": "orchestrator/routing.py:141", "text": "routes.add(\"sql\")"}, {"at": "orchestrator/routing.py:143", "text": "routes.add(\"anomaly\")"}], "note": "the relation rule is skipped once another rule matched (line 144)"},
+        {"when": "YYN", "do": ["sql", "anomaly"], "example": "Which payments were paid late and look anomalous?", "cite": [{"at": "orchestrator/routing.py:141", "text": "routes.add(\"sql\")"}, {"at": "orchestrator/routing.py:143", "text": "routes.add(\"anomaly\")"}]},
+        {"when": "YNY", "do": ["sql"], "example": "paid late suppliers of competitors", "cite": [{"at": "orchestrator/routing.py:141", "text": "routes.add(\"sql\")"}], "note": "the relation rule is skipped once another rule matched (line 144)"},
+        {"when": "YNN", "do": ["sql"], "example": "Which vendors paid late?", "cite": [{"at": "orchestrator/routing.py:141", "text": "routes.add(\"sql\")"}]},
+        {"when": "NYY", "do": ["anomaly"], "example": "anomalous transactions of competitors", "cite": [{"at": "orchestrator/routing.py:143", "text": "routes.add(\"anomaly\")"}], "note": "the relation rule is skipped once another rule matched (line 144)"},
+        {"when": "NYN", "do": ["anomaly"], "example": "Which invoices look anomalous?", "cite": [{"at": "orchestrator/routing.py:143", "text": "routes.add(\"anomaly\")"}]},
+        {"when": "NNY", "do": ["kg", "rag"], "example": "Who are Apple's competitors?", "cite": [{"at": "orchestrator/routing.py:145", "text": "routes.add(\"kg\")"}, {"at": "orchestrator/routing.py:174", "text": "routes.add(\"rag\")"}], "note": "a knowledge-graph question also searches the passages (line 173)"},
+        {"when": "NNN", "do": ["rag"], "example": "What was the revenue?", "cite": [{"at": "orchestrator/routing.py:175", "text": "return routes or {\"rag\"}"}], "note": "no rule matched, so passage search is the default"}
+      ]
+    },
+    {
+      "id": "DT-2",
+      "title": "Whether a question is refused, not found, sent back for clarification or answered",
+      "mirrors": "orchestrator/routing.py decide (lines 276-300)",
+      "conditions": [
+        {"id": "C1", "text": "The planner marked the question harmful", "cite": [{"at": "orchestrator/routing.py:278", "text": "if plan and plan.harmful:"}]},
+        {"id": "C2", "text": "No tool is left once tools whose data miss the asked years are dropped", "cite": [{"at": "orchestrator/routing.py:288", "text": "if not routes:"}]},
+        {"id": "C3", "text": "An SQL query that needs a company is chosen and no company is named", "cite": [{"at": "orchestrator/routing.py:290", "text": "if \"sql\" in routes and query in CLARIFY_QUERIES and not tickers:"}]}
+      ],
+      "actions": [
+        {"id": "refuse", "text": "Refuse the question"},
+        {"id": "not_found", "text": "Reply that the data do not cover the period"},
+        {"id": "clarify", "text": "Ask the user to name a company"},
+        {"id": "route", "text": "Run the chosen tools and answer"}
+      ],
+      "rules": [
+        {"when": "YYY", "do": ["refuse"], "cite": [{"at": "orchestrator/routing.py:279", "text": "return _exit(\"refused\""}], "note": "the harmful check runs first"},
+        {"when": "YYN", "do": ["refuse"], "cite": [{"at": "orchestrator/routing.py:279", "text": "return _exit(\"refused\""}]},
+        {"when": "YNY", "do": ["refuse"], "cite": [{"at": "orchestrator/routing.py:279", "text": "return _exit(\"refused\""}]},
+        {"when": "YNN", "do": ["refuse"], "cite": [{"at": "orchestrator/routing.py:279", "text": "return _exit(\"refused\""}]},
+        {"when": "NYY", "do": ["not_found"], "cite": [{"at": "orchestrator/routing.py:289", "text": "return _exit(\"not_found\""}], "note": "cannot occur (C3 needs an SQL route, which C2 says is gone); the code checks C2 first"},
+        {"when": "NYN", "do": ["not_found"], "cite": [{"at": "orchestrator/routing.py:289", "text": "return _exit(\"not_found\""}]},
+        {"when": "NNY", "do": ["clarify"], "cite": [{"at": "orchestrator/routing.py:291", "text": "return _exit(\"clarify\""}]},
+        {"when": "NNN", "do": ["route"], "cite": [{"at": "orchestrator/routing.py:300", "text": "return Decision(None"}]}
+      ]
+    }
+  ]
+}
