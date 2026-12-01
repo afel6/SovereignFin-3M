@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SovereignFin-3M demo: recorded answers</title>
+<style>
+  body { font-family: system-ui, sans-serif; line-height: 1.6; max-width: 42rem; margin: 0 auto; padding: 2rem 1rem; }
+  .notice { border-left: 0.25rem solid currentColor; padding: 0.25rem 0 0.25rem 1rem; }
+  li { margin-bottom: 0.75rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>SovereignFin-3M</h1>
+<p>Local-first financial question answering (university team project): a question about SEC 10-K filings or a synthetic ERP database gets a cited answer with an optional chart.</p>
+<p class="notice"><strong>Recorded answers, not a live API.</strong> This site is a static copy: no server runs behind it and no question you type reaches a model. Both pages replay answers and data recorded from the live system.</p>
+
+<h2>Demo pages</h2>
+<ul>
+  <li><a href="explorer/">Recorded answers explorer</a>: benchmark and knowledge-graph answers recorded at commit a009cad on 2026-11-29 and 2026-11-30, and 4 full replies recorded at commit eeb921d on 2026-11-29.</li>
+  <li><a href="app/">App page</a>: the dashboard and agent views on the recorded snapshot generated on 2026-11-30 from code 41b8d13.</li>
+</ul>
+
+<h2>Run the live system</h2>
+<p>The live system runs on your own machine and needs Docker and a free NVIDIA build API key: follow <a href="https://github.com/afel6/SovereignFin-3M#run-it-from-scratch">Run it from scratch in the README</a>. The code is in the <a href="https://github.com/afel6/SovereignFin-3M">SovereignFin-3M repository on GitHub</a>.</p>
+</main>
+</body>
+</html>
