@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from frontend.tests.conftest import UNTRUSTED, chart_views, submit
+from frontend.tests.conftest import UNTRUSTED, chart_views, contrast, submit
 
 NO_VALUES = "No plottable values. See the data table."
 PIE_LEFT_OUT = "The pie shows only numbers above zero. See the data table for every row."
@@ -15,17 +15,6 @@ MARKS = {"bar": "bar", "line": "line", "pie": "arc"}
 BACKGROUNDS = ("#ffffff", "#171614")
 MIN_MARK_CONTRAST = 3
 EXACT_NUMBER = {"type_config": {"type": "number", "format": "%g"}}
-
-
-def luminance(colour):
-    channels = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
-    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-
-def contrast(first, second):
-    high, low = sorted((luminance(first), luminance(second)), reverse=True)
-    return (high + 0.05) / (low + 0.05)
 
 
 def mark_colours(layer):
@@ -125,6 +114,7 @@ def test_two_series(dashboard, chart_type):
     assert mark_type(layer) == MARKS[chart_type]
     assert encoding["tooltip"] == LABEL and encoding["description"] == LABEL
     assert_readable_marks(layer)
+    assert len(encoding["color"]["scale"]["range"]) >= len(rows)
     if chart_type == "pie":
         assert spec["facet"]["row"]["field"] == "series"
         assert (encoding["color"]["field"], encoding["color"]["title"]) == ("category", "quarter")

@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from frontend.tests.conftest import APP, UNTRUSTED, chat_text, stop_this_run, submit
+from frontend.tests.conftest import APP, UNTRUSTED, chat_text, contrast, stop_this_run, submit
 
 # Only catches a hang: a cold interpreter start usually takes a few seconds.
 PROCESS_TIMEOUT_SECONDS = 120
@@ -36,16 +36,22 @@ def test_app_starts_outside_the_repository_root(tmp_path):
 COLOUR_SCHEMES = ("@media (prefers-color-scheme: dark)", "@media (prefers-color-scheme: light)")
 
 
-def without_block(css, opening):
-    """The style sheet without the block that starts with the given at-rule."""
+CHART_TEXT_FILL = re.compile(
+    r'\[data-testid="stVegaLiteChart"\] text\s*\{\s*fill:\s*(#[0-9a-f]{6});?\s*\}'
+)
+MIN_TEXT_CONTRAST = 4.5
+
+
+def block(css, opening):
+    """The block that starts with the given at-rule, or "" when there is none."""
     if (start := css.find(opening)) < 0:
-        return css
+        return ""
     depth = 0
     for end in range(css.index("{", start), len(css)):
         depth += {"{": 1, "}": -1}.get(css[end], 0)
         if depth == 0:
             break
-    return css[:start] + css[end + 1 :]
+    return css[start : end + 1]
 
 
 def test_colours_apply_only_inside_a_colour_scheme_block():
@@ -55,7 +61,7 @@ def test_colours_apply_only_inside_a_colour_scheme_block():
     css = APP.with_name("dashboard.css").read_text(encoding="utf-8")
     outside = css
     for scheme in COLOUR_SCHEMES:
-        outside = without_block(outside, scheme)
+        outside = outside.replace(block(outside, scheme), "")
     assert not re.search(r"#|rgb|hsl|color|background|border|outline", outside)
     # Streamlit fades captions and the spinner's elapsed time, which leaves them under 4.5:1.
     opaque = {
@@ -64,6 +70,13 @@ def test_colours_apply_only_inside_a_colour_scheme_block():
         for selector in re.sub(r"/\*.*?\*/", "", selectors, flags=re.S).split(",")
     }
     assert {'[data-testid="stCaptionContainer"]', '[data-testid="stSpinner"] span'} <= opaque
+
+
+def test_chart_text_is_readable_on_the_light_chart():
+    # The light theme draws chart axis and legend text in a grey under 4.5:1 on the white chart.
+    css = APP.with_name("dashboard.css").read_text(encoding="utf-8")
+    [fill] = CHART_TEXT_FILL.findall(block(css, COLOUR_SCHEMES[1]))
+    assert contrast(fill, "#ffffff") >= MIN_TEXT_CONTRAST
 
 
 def test_history_modes_health_and_safe_content(dashboard):
