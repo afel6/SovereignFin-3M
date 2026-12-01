@@ -1,0 +1,55 @@
+@startuml deployment
+!include style.iuml
+title Deployment diagram: one machine, services on 127.0.0.1
+skinparam NodeFontSize 12
+skinparam ArtifactFontSize 11
+
+node "Local machine (Windows or Linux)" <<device>> as Machine {
+  node "Web browser" <<execution environment>> as Browser {
+    artifact "App page\n127.0.0.1:8000/app\n(frontend/web/dist/index.html)" as AppPage
+    artifact "Explorer\nfrontend/explorer/index.html\n(opened from disk)" as ExplorerPage
+  }
+  node "Python 3.13 (uv)" <<execution environment>> as Py {
+    node "uvicorn, 127.0.0.1:8000" <<process>> as Uvicorn {
+      artifact "orchestrator.app:app\n(FastAPI, LangGraph)" as AppArt
+    }
+    node "Streamlit, 127.0.0.1:8501" <<process>> as Streamlit {
+      artifact "frontend/fallback/app.py" as FallbackArt
+    }
+    artifact "data/checkpoints/\norchestrator.sqlite" as Ckpt
+    artifact "data/kg/\n(triples, vectors)" as KGFiles
+    artifact "data/models/\n(embedding models)" as Models
+  }
+  node "Docker Engine (docker compose)" <<execution environment>> as Docker {
+    node "postgres container\n127.0.0.1:5432" <<container>> as PGNode {
+      artifact "postgres:16.16" as PGImg
+      artifact "volume pgdata" as PGVol
+    }
+    node "qdrant container\n127.0.0.1:6333" <<container>> as QNode {
+      artifact "qdrant/qdrant:v1.20.2" as QImg
+      artifact "volume qdrant_storage" as QVol
+    }
+  }
+}
+
+cloud "LLM provider (ACT-5): NVIDIA build API\nintegrate.api.nvidia.com/v1" as NV {
+  artifact "fast tier (plan)\nnvidia/nemotron-3.5-bolt-e4b" as Fast
+  artifact "strong tier (answer)\nnvidia/nemotron-3-ultra-550b-a55b" as Strong
+}
+
+AppPage --> Uvicorn : HTTP\n/ask/stream, /api/dashboard/*
+Streamlit --> Uvicorn : HTTP /ask, /health
+Uvicorn --> PGNode : PostgreSQL protocol\nsf_reader (read only)
+Uvicorn --> QNode : HTTP REST
+Uvicorn --> NV : HTTPS, OpenAI-compatible\nchat/completions\n(question + evidence only)
+Uvicorn --> Ckpt
+Uvicorn --> KGFiles
+Uvicorn --> Models
+
+Docker -[hidden]down- NV
+
+note bottom of Docker
+  Ports are published on 127.0.0.1 only
+  (docker-compose.yml). Keys stay in .env.
+end note
+@enduml

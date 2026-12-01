@@ -1,0 +1,17 @@
+{
+  "value": 9674,
+  "unit": "SLOC (physical lines with code; blank, comment-only and docstring lines left out)",
+  "source": "measured: uv run --no-sync python -m docs.report.calc.sloc --commit 96bede0",
+  "commit": "96bede0",
+  "files": 98,
+  "packages": {
+    "atlas_kv": 961,
+    "data_pipeline": 1634,
+    "database": 685,
+    "frontend": 1098,
+    "orchestrator": 3607,
+    "rag_engine": 586,
+    "rdl_engine": 1103
+  },
+  "not_counted": "evaluation/ (benchmark harness), verify.py, verify_rules.py, scripts/, docs/, every tests/ folder, test_*.py, conftest.py, and the JavaScript of frontend/web"
+}

@@ -1,0 +1,61 @@
+@startuml usecase
+!include style.iuml
+title Use case diagram: SovereignFin-3M
+left to right direction
+skinparam ActorFontSize 12
+skinparam UsecaseFontSize 12
+skinparam RectangleFontSize 13
+skinparam UsecaseBackgroundColor #F8FAFC
+skinparam UsecaseBorderColor #334155
+
+actor "ACT-1\nFinancial analyst" as ACT1
+actor "ACT-2\nRisk reviewer" as ACT2
+actor "ACT-3\nSystem operator" as ACT3
+actor "ACT-4\nEvaluator" as ACT4
+actor "ACT-5\nLLM provider" as ACT5 <<system>>
+actor "ACT-6\nHugging Face Hub" as ACT6 <<system>>
+
+' UC-13 is declared early so its line to ACT-5 runs clear of the other lines;
+' the em spaces after <<extend>> move that label off its arrow.
+rectangle "SovereignFin-3M" {
+  usecase "UC-01\nAsk a financial question\n--\nextension point:\ncompany not named" as UC01
+  usecase "UC-02\nAnswer a clarifying question" as UC02
+  usecase "UC-13\nRun the evaluations" as UC13
+  usecase "UC-03\nRoute the question" as UC03
+  usecase "UC-04\nGather evidence" as UC04
+  usecase "UC-05\nCheck the answer\nagainst the evidence" as UC05
+  usecase "UC-06\nReview red flags" as UC06
+  usecase "UC-07\nInspect a company" as UC07
+  usecase "UC-08\nExplore spend and payment data" as UC08
+  usecase "UC-09\nExplore the knowledge graph" as UC09
+  usecase "UC-10\nCheck the results offline" as UC10
+  usecase "UC-11\nPrepare data, models and indexes" as UC11
+  usecase "UC-12\nMonitor service health" as UC12
+}
+
+' Primary actors (humans) on the left.
+ACT1 -- UC01
+ACT1 -- UC02
+ACT1 -- UC07
+ACT1 -- UC08
+ACT1 -- UC09
+ACT2 -- UC06
+ACT2 -- UC07
+ACT3 -- UC11
+ACT3 -- UC12
+ACT3 -- UC13
+ACT4 -- UC10
+
+' Secondary actors (external systems) on the right.
+UC01 -- ACT5
+UC02 -- ACT5
+UC03 -- ACT5
+UC13 --- ACT5
+UC11 --- ACT6
+
+' Relations between use cases.
+UC01 ..> UC03 : <<include>>
+UC01 ..> UC04 : <<include>>
+UC01 ..> UC05 : <<include>>
+UC02 .> UC01 : <<extend>>&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;
+@enduml

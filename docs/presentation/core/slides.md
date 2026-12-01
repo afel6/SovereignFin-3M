@@ -46,6 +46,313 @@ question -> POST /ask (FastAPI, bound to 127.0.0.1)
 
 ---
 
+# Fact-finding and the fishbone diagram
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:55% fit](../../report/diagrams/out/fishbone.png)
+
+- **Technique**: document review only, of 11 documents (DR-01 to DR-11: the 10-K dataset and its card, papers and documentation of the tools, the KVKK law text, the ACFE fraud report); no interviews, surveys or observation
+- **Effect**: analysts cannot get fast, trustworthy answers that combine 10-K filings with ERP records
+- Six cause groups: data, technology, process, people, security and law, cost
+- A cause that no reviewed document states is labelled **team analysis**
+
+<!-- source: docs/report/sections/04-fact-finding-requirements.md (Techniques used; Evidence: documents reviewed, DR-01 to DR-11; Fishbone table); docs/report/diagrams/out/fishbone.png -->
+
+---
+
+# Requirements and use cases
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:48% fit](../../report/diagrams/out/usecase.png)
+
+| Model element | Count |
+|---|---|
+| Stakeholders (SH) | 9 |
+| Actors (ACT) | 6 |
+| Use cases (UC) | 13 |
+| Functional requirements (FR) | 27 |
+| Non-functional requirements (NFR) | 16 |
+| User stories (US) | 17 |
+
+- UC-01 Ask a financial question includes route, gather evidence and check the answer against it
+- Each requirement names its source (5.4)
+
+<!-- source: docs/report/model/catalogue.md (counted by ID); docs/report/diagrams/out/usecase.png -->
+
+---
+
+# Analysis models: activity diagram of UC-01
+
+<style scoped>section { font-size: 20px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:560](../../report/diagrams/out/activity-uc01-ask.png)
+
+Screen, route, run the chosen tools in parallel, write, check, chart.
+
+<!-- source: docs/report/diagrams/out/activity-uc01-ask.png; docs/report/sections/06-analysis-models.md -->
+
+---
+
+# Analysis models: Level 0 data flow diagram
+
+<style scoped>section { font-size: 20px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:560](../../report/diagrams/out/dfd-level0.png)
+
+Processes 1 to 6 and stores D1 to D7. The context and Level 1 diagrams are in 5.6.
+
+<!-- source: docs/report/diagrams/out/dfd-level0.png; docs/report/sections/06-analysis-models.md -->
+
+---
+
+# Decision table with rule reduction
+
+<style scoped>section { font-size: 20px; } table { font-size: 18px; }</style>
+
+Whether a question is refused, not found, sent back for clarification or answered (`orchestrator/routing.py`):
+
+| Condition | Text | Code |
+|---|---|---|
+| C1 | The planner marked the question harmful | orchestrator/routing.py:278 |
+| C2 | No tool is left once tools whose data miss the asked years are dropped | orchestrator/routing.py:288 |
+| C3 | An SQL query that needs a company is chosen and no company is named | orchestrator/routing.py:290 |
+
+| Rule | C1 C2 C3 | refuse | not_found | clarify | route |
+|---|---|---|---|---|---|
+| 1 | Y-- | X |  |  |  |
+| 2 | NY- |  | X |  |  |
+| 3 | NNY |  |  | X |  |
+| 4 | NNN |  |  |  | X |
+
+- Full table: 8 rules; merging rules with the same action that differ in one condition leaves 4
+- Keyword routing (DT-1): 8 rules reduce to 5
+
+<!-- source: docs/report/calc/out/decision_tables.md, written by `uv run --no-sync python -m docs.report.calc.build` -->
+
+---
+
+# Process model and work breakdown
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:50% fit](../../report/calc/out/wbs.png)
+
+- **Incremental delivery in vertical slices** after a short plan-driven start that fixed the architecture and the interfaces between the parts
+- Each increment was a working part of the system, from its data to its API, with its own tests, checked against its acceptance criteria before later work built on it
+- The WBS covers the real history from the git log and the work left to 6 Dec
+
+<!-- source: docs/report/sections/05-process-project-management.md (Chosen SDLC / process model; Work Breakdown Structure); docs/report/calc/out/wbs.png -->
+
+---
+
+# Effort: Function Point Analysis and COCOMO
+
+<style scoped>section { font-size: 21px; }</style>
+
+| Quantity | Value |
+|---|---|
+| UFP / TDI / VAF / AFP | 133 / 39 / 1.04 / 138.32 |
+| KLOC (a) from FP / (b) measured | 3.320 / 9.674 |
+| Basic effort PM (a / b) | 11.50 / 38.11 |
+| EAF; intermediate effort PM (a / b) | 1.5412; 17.73 / 58.73 |
+| Intermediate TDEV months (a / b) | 6.84 / 10.40 |
+
+- UFP = 56 + 10 + 26 + 35 + 6 = 133; size (a) = AFP × 24 SLOC per FP; size (b) = measured code
+- COCOMO models a conventional team without AI tools. The real project took 13 calendar days because the team worked with AI coding agents
+
+<!-- source: docs/report/calc/out/summary.md, fpa.md and cocomo.md, written by `uv run --no-sync python -m docs.report.calc.build` -->
+
+---
+
+# Schedule: PERT, Gantt and critical path
+
+<style scoped>section { font-size: 18px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; } ul { margin: 6px 0 0; }</style>
+
+![h:480](../../report/calc/out/gantt.png)
+
+- Critical path A → C → H → M1 → N → P → R → S → T → U: 11.433 of 12 working days; P(finish by 6 Dec) = 92.6 % (z = 1.445)
+- Done work is dated from the git log; only the planned work carries variance. This is the real schedule, worked with AI coding agents; COCOMO models a conventional team without AI tools (PERT network: next slide and 5.5)
+
+<!-- source: docs/report/calc/out/summary.md, schedule.md and gantt.png, written by `uv run --no-sync python -m docs.report.calc.build` -->
+
+---
+
+# Schedule: the PERT network and its critical path
+
+<style scoped>section { font-size: 18px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; } ul { margin: 6px 0 0; }</style>
+
+![h:540](../../report/calc/out/pert.png)
+
+- Critical path A → C → H → M1 → N → P → R → S → T → U: 11.433 of 12 working days; P(finish by 6 Dec) = 92.6 % (z = 1.445). The network continues in a second row after M1
+
+<!-- source: docs/report/calc/out/pert.png and summary.md, written by `uv run --no-sync python -m docs.report.calc.build` -->
+
+---
+
+# Design: class diagram of the question-answering graph
+
+<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:590](../../report/diagrams/out/class.png)
+
+<!-- source: docs/report/diagrams/out/class.png (the question-answering graph); docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: class diagram of the engines
+
+<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:590](../../report/diagrams/out/class-engines.png)
+
+<!-- source: docs/report/diagrams/out/class-engines.png (retrieval, SQL, anomaly scores, knowledge graph); docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: one question in sequence
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:42% 78%](../../report/diagrams/out/sequence-ask.png)
+
+1. The page sends `POST /ask/stream`; the API checks the body and starts the graph
+2. Screen the question, then the fast model plans the route
+3. The chosen tools run in parallel: 10-K passages, named SQL, anomaly scores, knowledge graph
+4. The strong model writes the draft (a template when only database rows are used)
+5. The check removes sentences whose figures the evidence does not hold
+6. Each step is streamed to the page as it starts and ends, then the answer
+
+<!-- source: docs/report/diagrams/out/sequence-ask.png; docs/report/sections/07-software-design.md (Sequence diagram: a question through POST /ask/stream) -->
+
+---
+
+# Design: states of one question
+
+<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:560](../../report/diagrams/out/state-question.png)
+
+State machine of one question, with clarify turns.
+
+<!-- source: docs/report/diagrams/out/state-question.png; docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: run-time components
+
+<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:590](../../report/diagrams/out/component.png)
+
+<!-- source: docs/report/diagrams/out/component.png; docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: deployment
+
+<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:560](../../report/diagrams/out/deployment.png)
+
+Deployment on one machine with every service on 127.0.0.1 and the LLM provider as the only outside service.
+
+<!-- source: docs/report/diagrams/out/deployment.png; docs/report/sections/07-software-design.md -->
+
+---
+
+# Design patterns in the code
+
+<style scoped>section { font-size: 20px; } table { font-size: 18px; }</style>
+
+| Pattern | Where | Why |
+|---|---|---|
+| Strategy | `rag_engine/api.py:184` `_search(..., ranked)`: hybrid, dense-only or BM25-only ranking | The evaluation swaps one step and keeps the rest of the code the same |
+| Decorator | `orchestrator/graph.py:124` `_timed(name, step)` wraps every traced step | Each step's time and status reach the trace in one place |
+| Observer | `orchestrator/graph.py:117` `_report()` calls the `on_step` listener; `orchestrator/stream.py:88` subscribes | Only the streaming route listens; both routes run the same graph |
+| Facade | One entry function per engine, for example `rag_engine/api.py:199` `search()`, `database/queries.py:215` `run_named()` | The supervisor calls each engine through one contract |
+
+<!-- source: docs/report/sections/07-software-design.md (At least two software design patterns used, with the reason for each) -->
+
+---
+
+# Technical architecture
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:42% fit](../../report/diagrams/out/architecture.png)
+
+- **Presentation**: app page, fallback dashboard, recorded-answers explorer
+- **API**: FastAPI on 127.0.0.1:8000 (`/ask`, `/ask/stream`, dashboard endpoints)
+- **Orchestration**: LangGraph supervisor, routing, answer checks, LLM client
+- **Engines**: named SQL, anomaly scores, retrieval, knowledge graph
+- **Data on this machine**: PostgreSQL 16.16 and Qdrant v1.20.2 in Docker, graph files, checkpoints
+- **Security and privacy**: read-only database role and named queries, loopback only; only the question and its evidence go to the hosted LLM, which matters under KVKK (Law No. 6698)
+
+<!-- source: docs/report/sections/08-technical-architecture.md (Overall architecture; Technology stack; Security and data privacy); docs/report/diagrams/out/architecture.png -->
+
+---
+
+# Alternatives and the weighted decision matrix
+
+<style scoped>section { font-size: 18px; } table { font-size: 15px; }</style>
+
+Scores 1 (poor) to 5 (best) for each criterion; a higher score is always better, so a low cost scores high; each column header gives the criterion's weight (team estimates, sum 1.00).
+
+| Option | Requirement coverage (0.25) | Answer accuracy and citations (0.2) | Data privacy and KVKK (0.2) | Five-year cost (0.15) | Development effort (0.1) | Maintainability (0.05) | Scalability (0.05) | Weighted total |
+|---|---|---|---|---|---|---|---|---|
+| Local-first hybrid (chosen) | 5 | 4 | 4 | 4 | 2 | 4 | 3 | 4.00 |
+| Fully hosted cloud | 5 | 4 | 2 | 2 | 4 | 3 | 5 | 3.55 |
+| Rules-only BI and audit | 2 | 3 | 5 | 5 | 5 | 3 | 4 | 3.70 |
+| One LLM over whole documents, no retrieval | 3 | 2 | 2 | 2 | 3 | 2 | 2 | 2.35 |
+
+- Local-first hybrid (chosen): 0.25 × 5 + 0.2 × 4 + 0.2 × 4 + 0.15 × 4 + 0.1 × 2 + 0.05 × 4 + 0.05 × 3 = 4.00
+- Ranking: 1. Local-first hybrid (chosen) 4.00; 2. Rules-only BI and audit 3.70; 3. Fully hosted cloud 3.55; 4. One LLM over whole documents, no retrieval 2.35
+- The hybrid answers filing and ledger questions with cited evidence and keeps the data on the machine; rules-only gives no answers for filing questions, the hosted cloud sends all ledgers and filings out of the organisation, one LLM over whole documents has no grounding to rows
+
+<!-- source: docs/report/calc/out/matrix.md, written by `uv run --no-sync python -m docs.report.calc.build`; advantages and disadvantages: docs/report/sections/09-alternative-approaches.md -->
+
+---
+
+# Value: costs, benefits and cash flow (USD)
+
+<style scoped>section { font-size: 19px; } table { font-size: 18px; }</style>
+
+| Year | Total costs | Total benefits | Net | PV | Cumulative net |
+|---|---|---|---|---|---|
+| 0 | 202,368 | 0 | -202,368 | -202,368 | -202,368 |
+| 1 | 30,475 | 59,310 | 28,836 | 26,373 | -173,533 |
+| 2 | 30,475 | 118,621 | 88,146 | 73,730 | -85,386 |
+| 3 | 30,475 | 118,621 | 88,146 | 67,432 | 2,760 |
+| 4 | 30,475 | 118,621 | 88,146 | 61,672 | 90,906 |
+| 5 | 30,475 | 118,621 | 88,146 | 56,404 | 179,052 |
+
+- Development cost = 17.72628 PM × 11,331.67 = 200,868 USD (year 0), plus hardware 1,500 USD. This prices the intermediate COCOMO effort for a conventional team; the real project worked with AI coding agents
+- Analyst time = 5 analysts × 4 h/week × 48 weeks × 40.23 USD/h = 960 h × 40.23 = 38,621 USD a year.
+- Fraud loss avoided = 2 cases × (150,000 − 70,000) × 0.5 = 80,000 USD a year.
+- The reference organisation and its 69 companies are the **synthetic** ERP data; assumptions are team estimates or cite their source
+
+<!-- source: docs/report/calc/out/value.md, written by `uv run --no-sync python -m docs.report.calc.build` (Development and operating costs; Tangible benefits; Cash-flow table) -->
+
+---
+
+# Value: NPV, ROI, payback and how far they move
+
+<style scoped>section { font-size: 20px; }</style>
+
+- NPV = Σ net_t / (1 + r)^t, t = 0 to 5, r = 0.0934 = -202,368 + 26,373 + 73,730 + 67,432 + 61,672 + 56,404 = 83,242 USD (each term is rounded to the dollar; the total adds the unrounded terms).
+- ROI = (total benefits − total costs) / total costs = (533,794 − 354,742) / 354,742 = 50.5 %.
+- Payback = 2 + |cumulative net at year 2| / net cash flow of year 3 = 2 + 85,386 / 88,146 = 2.97 years.
+- Discount rate r = 0.0934: Damodaran's cost of capital for software; salary and analyst pay: US BLS; fraud losses: ACFE 2026
+- **Break-even**: NPV = 0 at 1.39 fraud cases a year; the base case assumes 2 (team estimate)
+- **Stress cases**: benefits 30 % lower give NPV -37,690 USD; the development cost of the measured code size gives NPV -650,138 USD
+- So the base case is positive but rests on two estimates a pilot should measure: the fraud cases avoided and the analyst time saved
+
+<!-- source: docs/report/calc/out/value.md and summary.md, written by `uv run --no-sync python -m docs.report.calc.build` (NPV, ROI and payback; Break-even; Sensitivity) -->
+
+---
+
 # The data
 
 **SEC 10-K question/answer snippets** (Hugging Face `virattt/financial-qa-10K`)
@@ -154,7 +461,7 @@ Test window Oct-Dec 2023: 28622 transactions, 421 positives (base rate 0.015). 5
 
 # Core benchmark: 10-K questions
 
-<style scoped>section { font-size: 21px; }</style>
+<style scoped>section { font-size: 17px; } table { font-size: 17px; }</style>
 
 System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check). 120 test-split questions, 80 with a numeric answer.
 
@@ -170,7 +477,7 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 - Citation correct difference +0.075, and the two paired tests disagree: the bootstrap 95% CI +0.008 to +0.142 excludes zero (**significant at the 95% level**); exact McNemar on the 14 vs 5 questions only one arm got right gives **p = 0.064, not significant**
 - The system is slower (2 calls vs 1). Latency leaves out pacing waits, and no ask here waited after a rate-limit reply. p50 about 16% (system) and 33% (baseline) above the previous run (688a60a); the code changed between the runs, and the free service's latency varies from run to run
 
-![bg right:38% fit](../../../evaluation/core/accuracy.png)
+![bg right:30% fit](../../../evaluation/core/accuracy.png)
 
 <!-- source: evaluation/core/results.md (run at a009cad; "10-K questions" table: lenient match for numeric match (n=80), cite correct, not found, wrong, p50/p95; Method: the baseline makes one model call with no answer check; "Paired comparisons on 10-K questions", system minus baseline: numeric_match +0.053, CI -0.013 to +0.133, p 0.289; citation_correct +0.075, CI +0.008 to +0.142, 14 / 5, McNemar p 0.064, verdict "significant at the 95% level" from the CI; Method: "Latency excludes the harness's own pacing waits"). evaluation/core/arms.py (BASELINE_K = 5: dense top 5). evaluation/core/runs.csv (backoff_429_ms is 0 on the latest row of every 10-K system and baseline ask). Previous run: evaluation/core/results.md at be55c15 (results of 688a60a; commits of the development history), "10-K questions" table p50; the rise is this run's p50 over that one, rounded. -->
 
@@ -178,7 +485,7 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 
 # Core benchmark: database questions
 
-<style scoped>section { font-size: 21px; }</style>
+<style scoped>section { font-size: 18px; } table { font-size: 18px; }</style>
 
 System only (the baseline has no database access):
 
@@ -193,7 +500,6 @@ System only (the baseline has no database access):
 - 640 asks over four arms, none ended in an error; 191 of 1246 model attempts got HTTP 429 and were asked again
 - Targets: strict numeric match 0.920 >= 0.6 **PASS**; p95 without 429 backoff 6.5 s over all 260 system asks (7.1 s over the 150 core questions) <= 15.0 s **PASS**
 
-![bg right:34% fit](../../../evaluation/core/latency.png)
 
 <!-- source: evaluation/core/results.md (run at a009cad; "Database questions (system)" table: sql, anomaly, heldout_sql 61/75, heldout_anomaly 15/15; first bullet under it: the anomaly change was made after the first run missed 5 of these 15, in-sample; held-out bullet: 15 companies, wordings written without access to the routing rules; last bullet: anomaly gold is every transaction tied at the company's top score, so the metric checks routing and quoting, not detection; "Two-source questions": 16/20 and 0/20, the baseline has no route to the ERP database; Method: model attempts 1246, rate limited 191, no ask ended in an error, progress per arm; Targets table: 0.920, 6.5) -->
 <!-- source: evaluation/core/results.csv (numpy 95th percentile of latency_excl_429_ms: 6548 ms over the 260 system rows, the 6.5 s of the Targets table; 7113 ms over the 150 system rows of questions.csv, the 7.1 s that `python verify.py` recomputes as core.system.p95_excl_429_s); heldout_sql numeric match 53/60: `python verify.py` (heldout.sql.system.numeric_match) -->
@@ -204,7 +510,7 @@ System only (the baseline has no database access):
 
 <style scoped>section { font-size: 21px; }</style>
 
-- **Tests**: at commit ea5d586 (2026-11-30), 5348 tests passed with 97.55% coverage (gate: lock check, ruff, pytest with coverage; it fails under 80%)
+- **Tests**: on the main branch at commit 43b4dbb (2026-12-01), 5724 tests passed, 156 deselected, with 97.61% coverage (gate: lock check, ruff, pytest with coverage; it fails under 80%); `python verify.py`: 72 of 72 claims pass
 - Tests run offline: a stub LLM, fake engines and mocked HTTP; PostgreSQL and real-data tests carry their own markers
 - **CI** (GitHub Actions):
   - lint-unit (every pull request and push to main): secret scan, path-guard self-test, the gate
@@ -213,7 +519,7 @@ System only (the baseline has no database access):
   - path-guard (pull requests to main): a contributor's changes must stay inside their task's allowed paths
 - **Security by design**: keys only in a local `.env`; read-only database role at query time; named, parameterised SQL; request body cap; loopback-only server; plain-text rendering of every server string; CI rejects committed key patterns
 
-<!-- source: not in a committed file: the gate's steps after its dependency sync (scripts/gate.py: `uv run --no-sync ruff check`, `ruff format --check`, `pytest --cov`), run on 2026-11-30 on commit ea5d586 (a commit of the development history), printed "All checks passed!", "5348 passed, 154 deselected" and "Total coverage: 97.55%". -->
+<!-- source: not in a committed file: `uv run python scripts/gate.py` (lock check, `ruff check`, `ruff format --check`, `pytest --cov`) and `python verify.py`, run on 2026-12-01 in a fresh clone of the main branch at commit 43b4dbb (the merge of pull request #14), printed "gate: all checks passed.", "5724 passed, 156 deselected", a total coverage of 97.61 % (11586 statements, 277 missed) and "all 72 claims pass"; 5.12 of the report gives the same run. -->
 <!-- source: pyproject.toml (fail_under = 80); .github/workflows/ci.yml (jobs lint-unit, verify, integration; on pull_request and push to main; verify runs `python verify.py` on ubuntu-latest and windows-latest with Python 3.11 and 3.13); .github/workflows/path-guard.yml (on pull_request to main) -->
 
 ---
@@ -257,7 +563,7 @@ uv run streamlit run frontend/fallback/app.py   # from the repository root
 
 # Demo: the dashboard
 
-![w:900](img/dashboard-answer.png)
+![h:470](img/dashboard-answer.png)
 
 <!-- Screenshot: the dashboard answering one of its example questions on this machine, with the cited 10-K passage. -->
 
@@ -278,12 +584,12 @@ uv run streamlit run frontend/fallback/app.py   # from the repository root
 
 <style scoped>section { font-size: 21px; }</style>
 
-Invoices whose stored anomaly score is 0.5 or more, by company, month and reason, with one worked example from the held-out test window. Live, each count comes from a named read-only query over PostgreSQL (the Σ mark names it); ✓ marks a number `python verify.py` recomputes.
+Invoices whose stored anomaly score is 0.5 or more: flagged invoices per company and event month (left) and why they were flagged (right). The column bands mark the training window (in-sample), the validation months and the held-out test months. A flag can carry more than one reason; picking a reason filters the table of top red flags. Live, each count comes from a named read-only query over PostgreSQL (the Σ mark names it).
 
-![w:660](img/app-redflags.png)
+![w:660](../../report/screenshots/red-flags-heatmap-and-reasons.png)
 
-<!-- Screenshot: the app page at 1280x800, live from the local API and database. Its headline counts (2512 flagged of 149286 invoices, 69 of 69 companies) equal the committed snapshot, frontend/web/src/data/snapshot.json (summary.totals: flagged_count, txn_count, flagged_companies, company_count). -->
-<!-- source: frontend/web/src/tabs/RedFlags.tsx and frontend/web/src/tabs/redflags/ (Hero, Exhibit, Caveats, Heatmap, Reasons, FlagTable) read the summary, redflags and results shapes; frontend/web/src/lib/source.ts (getShape: GET /api/dashboard/<shape> live, the snapshot when recorded). orchestrator/dashboard/shapes.py builds the shapes from the named dash_* queries in database/queries/ (dash_summary, dash_flag_heatmap, dash_flag_reasons, dash_flag_windows, dash_top_flags, dash_exhibit) and the committed evaluation results. database/queries.py (FLAG_MIN_SCORE = 0.5: flagged = score at least 0.5, latest model version). frontend/web/src/components/Mark.tsx (Σ "Summed by a read-only database query", ✓ "Recomputed by python verify.py", § "Read from a committed results file"). -->
+<!-- Screenshot: docs/report/screenshots/red-flags-heatmap-and-reasons.png (1920x1080), the Red flags tab live from the local API and database, the same image report section 5.12 shows; the export needs --allow-local-files, as for the other local images. -->
+<!-- source: frontend/web/src/tabs/RedFlags.tsx and frontend/web/src/tabs/redflags/ (Heatmap, Reasons, FlagTable) read the redflags shape; frontend/web/src/lib/source.ts (getShape: GET /api/dashboard/<shape> live, the snapshot when recorded). orchestrator/dashboard/shapes.py builds it from the named queries dash_flag_heatmap, dash_flag_reasons and dash_flag_windows (the training, validation and held-out bands) in database/queries/. database/queries.py (FLAG_MIN_SCORE = 0.5: flagged = score at least 0.5, latest model version). frontend/web/src/components/Mark.tsx (Σ "Summed by a read-only database query"). The counts on screen (flags per company, such as 69 for NKE, and flagged invoices per reason, 746 to 104) equal the committed snapshot, frontend/web/src/data/snapshot.json (redflags.heatmap rows summed per ticker; redflags.reasons invoice_count). -->
 
 ---
 

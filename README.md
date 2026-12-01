@@ -15,7 +15,7 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Em
 
 Run these from the repository root of a fresh clone. Steps 1 to 4 need no API key, no Docker and no GPU.
 
-1. **Check the headline numbers.** Any Python 3.11 or newer; standard library only, so no install, no network and no keys; about 1 s:
+1. **Check the headline numbers.** Only `verify.py` runs on any Python 3.11 or newer (the rest of the repository's Python code needs Python 3.13, see step 2); standard library only, so no install, no network and no keys; about 1 s:
 
    ```bash
    python verify.py          # recomputes the 72 headline claims from committed per-row files, PASS/FAIL per claim, exit 0 only if all pass

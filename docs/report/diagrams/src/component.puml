@@ -1,0 +1,67 @@
+@startuml component
+!include style.iuml
+title Component diagram (run time)
+left to right direction
+skinparam ComponentFontSize 12
+skinparam InterfaceFontSize 11
+
+package "Clients" {
+  [App page\nfrontend/web] as Web
+  [Fallback dashboard\nfrontend/fallback] as Fallback
+}
+
+package "orchestrator (FastAPI on 127.0.0.1:8000)" {
+  () "Ask API" as IAsk
+  () "Dashboard API" as IDash
+  [API: /ask, /ask/stream, /health\napp.py, http_guards.py,\nstream.py, startup.py] as App
+  [Dashboard: /api/dashboard/*, /app\ndashboard/routes.py,\nshapes.py] as Dash
+  [Supervisor graph\ngraph.py, nodes.py,\nrouting.py, safety.py,\nguard_out.py] as Graph
+  [LLM client\nllm.py] as LLM
+}
+
+package "Engines" {
+  [Retrieval\nrag_engine] as Rag
+  [Named queries\ndatabase/queries.py] as Queries
+  [Anomaly scores\nrdl_engine] as Rdl
+  [Knowledge graph\natlas_kv] as KG
+  [SQL guard\ndatabase/charts] as Guard
+}
+
+package "Stores and services" {
+  database "Qdrant" as Qdrant
+  database "PostgreSQL" as PG
+  artifact "data/kg" as KGFiles
+  artifact "data/checkpoints" as Ckpt
+  cloud "LLM provider\n(NVIDIA build API)" as NV
+}
+
+Web ..> IAsk
+Web ..> IDash
+Fallback ..> IAsk
+IAsk -- App
+IDash -- Dash
+App --> Graph
+App --> Ckpt
+Graph --> LLM
+Graph --> Rag
+Graph --> Queries
+Graph --> Rdl
+Graph --> KG
+Dash --> Queries
+Dash --> Rdl
+Dash --> KG
+LLM --> NV : HTTPS
+Rag --> Qdrant
+Queries --> PG : read only
+Rdl --> PG
+KG --> KGFiles
+KG --> Rag : embedder
+
+legend right
+  Arrows: "uses" (the import or call is in the code).
+  SQL guard: not imported by the API; the app's
+  SQL safety is the read-only role plus named queries.
+  Explorer (frontend/explorer) is a static page
+  with recorded answers and uses no component.
+endlegend
+@enduml

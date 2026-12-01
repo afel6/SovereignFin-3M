@@ -1,0 +1,72 @@
+@startuml er
+!include style.iuml
+title Entity-relationship diagram: the ERP database (database/init.sql)
+hide circle
+hide empty methods
+skinparam ClassFontSize 13
+skinparam ClassAttributeFontSize 12
+
+package "PostgreSQL 16.16, schema public (owner sf_owner)" as public {
+  entity "companies" as companies {
+    company_id : smallint <<PK>>
+    --
+    ticker : text <<UQ>>
+    company_name : text
+    sector : text
+    size_tier : text
+  }
+
+  entity "vendors" as vendors {
+    vendor_id : integer <<PK>>
+    --
+    vendor_name : text <<UQ>>
+    country : text
+    category : text
+    onboarded_on : date
+    payment_terms_days : smallint
+  }
+
+  entity "transactions" as transactions {
+    txn_id : bigint <<PK>>
+    --
+    company_id : smallint <<FK>>
+    vendor_id : integer <<FK>>
+    invoice_number : text
+    invoice_date : date
+    due_date : date
+    paid_on : date <<NULL>>
+    amount : numeric(14, 2)
+    payment_method : text
+    ..
+    UNIQUE (vendor_id, invoice_number)
+  }
+
+  entity "anomaly_scores" as anomaly_scores {
+    txn_id : bigint <<PK>> <<FK>>
+    model_version : text <<PK>>
+    --
+    score : real
+    reasons : text[]
+    data_snapshot : bigint
+    scored_at : timestamptz
+  }
+}
+
+companies ||--o{ transactions : company_id
+vendors ||--o{ transactions : vendor_id
+transactions ||-right-o{ anomaly_scores : txn_id
+
+legend right
+  <b>Read-only role sf_reader</b>
+  USAGE on schema public; SELECT on every table,
+  also on tables created later (default privileges).
+  Its SQL transactions are read-only by default;
+  its statements stop after 5 s.
+  No INSERT, UPDATE or DELETE grant.
+  ----
+  Every column is NOT NULL except paid_on (NULL while unpaid).
+  PK primary key, FK foreign key, UQ unique
+  One company or vendor: 0..n transactions.
+  One transaction: 0..n scores, one per model_version.
+endlegend
+@enduml

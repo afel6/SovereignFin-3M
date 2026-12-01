@@ -1,0 +1,79 @@
+@startuml sequence-redflags
+!include style.iuml
+title Sequence: the Red flags tab and GET /api/dashboard/redflags
+hide footbox
+skinparam SequenceMessageAlignment left
+skinparam maxMessageSize 150
+skinparam defaultFontSize 14
+skinparam ArrowFontSize 13
+skinparam NoteFontSize 13
+skinparam SequenceGroupFontSize 11
+autonumber "<b>0."
+
+actor "Risk reviewer\n(ACT-2)" as A
+participant "App page\nfrontend/web/src" as RF
+participant "frontend/web\napp/useShape.ts" as US
+participant "frontend/web\nlib/source.ts" as SRC
+participant "FastAPI app\norchestrator/\napp.py" as App
+participant "orchestrator/\ndashboard/\nroutes.py" as R
+participant "orchestrator/\ndashboard/\nshapes.py" as SH
+participant "database/\nqueries.py" as Q
+database "PostgreSQL\n16.16" as PG
+
+A -> R : opens 127.0.0.1:8000/app
+R --> RF : app_page(): dist/index.html
+RF -> SRC : app/App.tsx: probeHealth()
+SRC -> App : GET /health
+alt health reply
+  App --> SRC : status, components
+  SRC --> RF : mode live
+else no reply, or opened from disk
+  SRC --> RF : mode recorded
+end
+RF -> US : tabs/RedFlags.tsx: useShape("redflags"), also "summary", "results" and "kg" (company names)
+alt this mode and shape already asked for
+  US -> US : reuse the cached request (pending or done)
+else not asked for yet
+  US -> SRC : getShape("redflags", mode)
+  alt mode live
+    SRC -> R : GET /api/dashboard/redflags
+    alt shape in the route cache
+      R --> SRC : 200, cached JSON
+    else first request
+      R -> SH : build_shape("redflags")
+      SH -> SH : test window: rdl_engine.data.WINDOWS
+      SH -> Q : _panel("dash_exhibit")
+      Q -> PG : as sf_reader, read only
+      PG --> Q : anchor invoice and cluster
+      SH -> Q : dash_flag_heatmap, dash_top_flags, dash_flag_reasons, dash_flag_windows
+      Q -> PG : named queries, min_score 0.5 bound in each
+      PG --> Q : rows
+      Q --> SH : rows
+      SH --> R : heatmap, top_flags, reasons, windows, top_by_kind, exhibit
+      R -> R : cache the JSON bytes
+      R --> SRC : 200 application/json
+    else QueryError
+      R --> SRC : 503 "Postgres unavailable"
+      SRC -> SRC : fall back to the snapshot, keep the error
+    end
+  else mode recorded
+    SRC -> SRC : SNAPSHOT.redflags from src/data/snapshot.json
+  end
+  SRC --> US : data, origin (live or recorded), error
+  opt live mode fell back to the snapshot
+    US -> US : drop the request from the cache, so the next mount asks again
+  end
+end
+US --> RF : data, origin, error
+RF --> A : counts, exhibit, company x month heatmap, reasons, flag table
+
+opt the reviewer opens a company
+  RF -> SRC : components/CompanyDrawer.tsx: getCompany(ticker, mode)
+  SRC -> R : GET /api/dashboard/company/{ticker}
+  R -> SH : build_company(ticker)
+  SH -> Q : dash_company, dash_top_flags, late_payments, vendor_payments
+  Q -> PG : named queries
+  R --> SRC : 200, or 404 "Unknown company"
+  SRC --> RF : company drawer data
+end
+@enduml

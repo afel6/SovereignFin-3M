@@ -1,0 +1,78 @@
+{
+  "scale": "scores 1 (poor) to 5 (best) for each criterion; a higher score is always better, so a low cost scores high",
+  "criteria": [
+    {"id": "coverage", "name": "Requirement coverage", "weight": 0.25, "reason": "team estimate: the system must answer free-text questions on 10-K filings and the ledger, flag anomalies and answer relation questions"},
+    {"id": "accuracy", "name": "Answer accuracy and citations", "weight": 0.2, "reason": "team estimate: a financial answer is only useful when it is right and can be checked"},
+    {"id": "privacy", "name": "Data privacy and KVKK", "weight": 0.2, "reason": "team estimate: supplier records hold personal data under KVKK (Law No. 6698)"},
+    {"id": "cost", "name": "Five-year cost", "weight": 0.15, "reason": "team estimate: a small team must be able to run it"},
+    {"id": "effort", "name": "Development effort", "weight": 0.1, "reason": "team estimate: a fixed term deadline"},
+    {"id": "maintainability", "name": "Maintainability", "weight": 0.05, "reason": "team estimate: data and models change after delivery"},
+    {"id": "scalability", "name": "Scalability", "weight": 0.05, "reason": "team estimate: one team, so growth matters least"}
+  ],
+  "options": [
+    {
+      "id": "hybrid",
+      "name": "Local-first hybrid (chosen)",
+      "summary": "PostgreSQL, Qdrant, the anomaly model and the knowledge graph run on one local PC; a hosted LLM only plans and words the answer, and a local LLM mode is defined in the contract but not configured in the tested setup",
+      "advantages": ["Covers every question type: filings, ledger, anomalies and relations", "Answers cite the passages, rows and scores they use", "Company data stays local; only the question and selected evidence reach the hosted LLM", "Runs on one PC with a free LLM tier"],
+      "disadvantages": ["Four engines and an orchestrator are the most work to build and test", "One PC limits the number of users", "Depends on a hosted LLM unless local mode is set up"],
+      "scores": {
+        "coverage": {"score": 5, "reason": "retrieval, named SQL, stored anomaly scores and knowledge-graph look-ups cover every requirement"},
+        "accuracy": {"score": 4, "reason": "answers are grounded in cited evidence and numbers are checked against it, but the hosted model can still word an answer poorly"},
+        "privacy": {"score": 4, "reason": "data stays local except the question and the selected evidence sent to the hosted LLM"},
+        "cost": {"score": 4, "reason": "one PC and a free LLM tier; a paid tier costs a few hundred USD a year"},
+        "effort": {"score": 2, "reason": "the most components to build, connect and test"},
+        "maintainability": {"score": 4, "reason": "each engine sits behind one api.py with written contracts and tests"},
+        "scalability": {"score": 3, "reason": "fits a team on one PC; more users need more hardware"}
+      }
+    },
+    {
+      "id": "cloud",
+      "name": "Fully hosted cloud",
+      "summary": "a commercial LLM API, a managed vector database and a managed cloud SQL database",
+      "advantages": ["Least infrastructure to run", "Scales with demand", "Strongest hosted models available"],
+      "disadvantages": ["All ledgers and filings leave the organisation, which needs KVKK transfer safeguards", "Pay-per-use fees for the LLM, the vector database and the SQL database", "Vendor lock-in and API changes"],
+      "scores": {
+        "coverage": {"score": 5, "reason": "the same design can run on managed services"},
+        "accuracy": {"score": 4, "reason": "same grounding design with strong hosted models"},
+        "privacy": {"score": 2, "reason": "every record is stored and processed by third parties, possibly abroad"},
+        "cost": {"score": 2, "reason": "monthly fees for three managed services plus per-token charges"},
+        "effort": {"score": 4, "reason": "managed services remove most setup work"},
+        "maintainability": {"score": 3, "reason": "the vendors run the infrastructure, but their API and price changes must be followed"},
+        "scalability": {"score": 5, "reason": "managed services scale on demand"}
+      }
+    },
+    {
+      "id": "rules",
+      "name": "Rules-only BI and audit",
+      "summary": "fixed SQL reports and hand-written fraud rules over the ledger, with no LLM and no text retrieval",
+      "advantages": ["Cheapest and simplest to build", "Exact, repeatable numbers", "Nothing leaves the organisation"],
+      "disadvantages": ["Cannot answer free-text questions or search the 10-K filings", "Fixed rules miss new fraud patterns that a learned model scores", "Every new question needs a new report"],
+      "scores": {
+        "coverage": {"score": 2, "reason": "only the ledger reports and rules that were written in advance"},
+        "accuracy": {"score": 3, "reason": "exact for the reports it has, but no answers or citations for filing questions"},
+        "privacy": {"score": 5, "reason": "fully local with no outside calls"},
+        "cost": {"score": 5, "reason": "a database and a report tool only"},
+        "effort": {"score": 5, "reason": "SQL and rules only"},
+        "maintainability": {"score": 3, "reason": "the rule list grows and needs manual tuning"},
+        "scalability": {"score": 4, "reason": "SQL reports scale well"}
+      }
+    },
+    {
+      "id": "longcontext",
+      "name": "One LLM over whole documents, no retrieval",
+      "summary": "a long-context or fine-tuned LLM reads whole filings and ledger extracts and answers directly",
+      "advantages": ["Simple pipeline: one model call per question", "Handles free-text questions on filings"],
+      "disadvantages": ["Ledger totals and counts are not computed but guessed by the model", "Weak or no citations, so answers cannot be checked", "Long prompts or fine-tuning are expensive and must be redone when data changes", "Whole documents go to the hosted model"],
+      "scores": {
+        "coverage": {"score": 3, "reason": "filing questions yes; ledger aggregates and anomaly scores are unreliable"},
+        "accuracy": {"score": 2, "reason": "no grounding to rows, so numbers can be invented and are hard to check"},
+        "privacy": {"score": 2, "reason": "whole documents and ledger extracts are sent to the hosted model"},
+        "cost": {"score": 2, "reason": "long prompts on every question, or fine-tuning compute"},
+        "effort": {"score": 3, "reason": "little code, but prompt and fine-tune work"},
+        "maintainability": {"score": 2, "reason": "re-tuning or re-prompting whenever data change"},
+        "scalability": {"score": 2, "reason": "limited by the context window and per-token cost"}
+      }
+    }
+  ]
+}

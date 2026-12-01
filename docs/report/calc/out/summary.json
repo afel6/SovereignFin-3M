@@ -1,0 +1,81 @@
+{
+  "ufp": 133,
+  "tdi": 39,
+  "vaf": 1.04,
+  "afp": 138.32,
+  "cocomo_mode": "semi-detached",
+  "kloc": {
+    "fpa": 3.3197,
+    "measured": 9.674
+  },
+  "eaf": 1.5412,
+  "effort": {
+    "basic": {
+      "fpa": 11.5014,
+      "measured": 38.1066
+    },
+    "intermediate": {
+      "fpa": 17.7263,
+      "measured": 58.7312
+    }
+  },
+  "tdev": {
+    "basic": {
+      "fpa": 5.8776,
+      "measured": 8.939
+    },
+    "intermediate": {
+      "fpa": 6.8384,
+      "measured": 10.4003
+    }
+  },
+  "staff": {
+    "basic": {
+      "fpa": 1.9568,
+      "measured": 4.2629
+    },
+    "intermediate": {
+      "fpa": 2.5922,
+      "measured": 5.6471
+    }
+  },
+  "critical_path": [
+    "A",
+    "C",
+    "H",
+    "M1",
+    "N",
+    "P",
+    "R",
+    "S",
+    "T",
+    "U"
+  ],
+  "critical_path_length_days": 11.4333,
+  "deadline_working_day": 12,
+  "project_variance": 0.1537,
+  "z": 1.4452,
+  "probability": 0.9258,
+  "cost_basis": "fpa",
+  "development_cost": 200868.3266,
+  "npv": 83242.0037,
+  "roi": 0.5047,
+  "roi_pv": 0.2602,
+  "payback_years": 2.9687,
+  "break_even_cases": 1.3876,
+  "benefit_stress_factor": 0.7,
+  "npv_benefit_stress": -37690.3187,
+  "other_basis": "measured",
+  "npv_other_basis": -650138.1607,
+  "matrix_winner": "hybrid",
+  "matrix_totals": {
+    "hybrid": 4.0,
+    "rules": 3.7,
+    "cloud": 3.55,
+    "longcontext": 2.35
+  },
+  "decision_tables": {
+    "DT-1": 5,
+    "DT-2": 4
+  }
+}

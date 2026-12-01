@@ -1,0 +1,66 @@
+@startuml sequence-ask
+!include style.iuml
+title Sequence: a question through POST /ask/stream (POST /ask runs the same steps and replies once)
+hide footbox
+skinparam SequenceMessageAlignment left
+skinparam maxMessageSize 150
+skinparam defaultFontSize 14
+skinparam ArrowFontSize 13
+skinparam NoteFontSize 13
+skinparam SequenceGroupFontSize 11
+autonumber "<b>0."
+
+actor "Financial analyst\n(ACT-1)" as A
+participant "App page\nfrontend/web\nlib/stream.ts" as Web
+participant "FastAPI app\norchestrator/\napp.py" as App
+participant "orchestrator/\nguard_out.py" as GO
+participant "Supervisor\norchestrator/\ngraph.py,\nnodes.py" as G
+participant "Tool engines\nover local\nstores" as T
+participant "orchestrator/\nllm.py" as LLM
+participant "LLM provider\n(ACT-5):\nNVIDIA\nbuild API" as NV
+
+A -> Web : question
+Web -> App : POST /ask/stream {question, mode, thread_id}
+note right of App : body over 32 KiB: 413;\nbad body: 422
+App -> App : llm.ensure_configured(mode); deadline = now + 88 s
+App -> G : graph.answer() on a worker thread
+G -> G : guard_in_node: join pending_question when followup.answers_clarify; safety.screen() (a match ends the run as refused, with no LLM call)
+G -> LLM : plan_node: complete_json(Plan, tier "fast")
+LLM -> NV : chat/completions
+NV --> LLM : plan JSON
+LLM --> G : Plan
+G -> G : entities.link(); routing.decide()
+note over App, G : each trace step: on_step() -> SSE event "step" to the page
+
+alt plan.harmful (refused), clarify, or period not covered
+  G -> G : finish_node (clarify keeps pending_question for the thread_id)
+else Decision.routes chosen
+  par rag
+    G -> T : rag_node: rag_engine.api.search(), dense + BM25 query to Qdrant
+  else sql
+    G -> T : sql_node: database.queries.run_named(), PostgreSQL as sf_reader, read only
+  else anomaly
+    G -> T : anomaly_node: rdl_engine.api.top_anomalies(), anomaly_scores table
+  else kg
+    G -> T : kg_node: atlas_kv.api.lookup(), data/kg triples and vectors
+  end
+  T --> G : ToolResult per route
+  G -> G : synthesize_node: no evidence -> not_found
+  alt only sql or anomaly ran
+    G -> G : answer.template(): no LLM call
+  else rag or kg ran
+    G -> LLM : complete_json(evidence [E1].., Draft, tier "strong")
+    LLM -> NV : chat/completions
+    NV --> LLM : draft JSON
+    LLM --> G : Draft
+  end
+  G -> GO : guard_out_node: check(draft, labels, question)
+  GO -> GO : drop a sentence whose figures its cited evidence lacks
+  GO --> G : Result: answered with citations, not_found, or refused when the text leaks a secret
+  G -> G : chart_node: chart.build(); finish_node: seal()
+end
+
+G --> App : AskResponse
+App --> Web : SSE event "answer" (or "error": LLM, Qdrant or Postgres unavailable)
+Web --> A : answer, citations, chart, trace
+@enduml
