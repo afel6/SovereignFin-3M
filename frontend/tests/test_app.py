@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 import subprocess
@@ -193,6 +194,22 @@ def test_invalid_input(dashboard, question):
     assert not requests
 
 
+def after_form(at):
+    types = [node.type for node in at.main.children.values()]
+    return types[types.index("form") + 1 :]
+
+
+def test_refusal_is_cleared_before_a_question_waits(dashboard, api):
+    # Streamlit fades the last run's elements until this run draws over them: the refusal sits
+    # in a slot drawn before the question waits, so it never stays under an accepted question.
+    at, _, _ = dashboard
+    submit(at.run(), "x" * 2001)
+    assert after_form(at) == ["error"]
+    api.in_flight["/ask"] = stop_this_run
+    submit(at)
+    assert after_form(at) == ["empty"]
+
+
 def test_invalid_api_configuration_is_safe(monkeypatch):
     monkeypatch.setenv("SF_API_BASE", "http://localhost:not-a-port")
     at = submit(AppTest.from_file(str(APP), default_timeout=RUN_TIMEOUT_SECONDS).run())
@@ -268,6 +285,10 @@ def sidebar_text(at):
     return [item.value for item in at.sidebar.text]
 
 
+def refresh(at):
+    return next(button for button in at.button if button.label == "Refresh connection").click()
+
+
 @pytest.mark.parametrize(
     ("outcome", "words"),
     [
@@ -311,9 +332,27 @@ def test_refresh_connection_reads_health_again(dashboard, api):
     api.health = OK_HEALTH
     at.run()
     assert "Status: degraded" in sidebar_text(at) and api.health_checks == 1
-    next(button for button in at.button if button.label == "Refresh connection").click().run()
+    refresh(at).run()
     assert {"Status: ok", "llm: up", "qdrant: up", "postgres: up"} <= set(sidebar_text(at))
     assert api.health_checks == 2
+
+
+def health_slots(at):
+    panel = list(at.sidebar.children.values())[-1]
+    return [
+        [line.value for line in getattr(slot, "children", {}).values()]
+        for slot in panel.children.values()
+    ]
+
+
+def test_health_panel_is_replaced_as_one_slot(dashboard):
+    # Streamlit fades old lines until a run draws over each of them; one slot is replaced
+    # whole, so a slow check leaves no old line on screen.
+    at, _, _ = dashboard
+    lines = ["API connection", "Status: degraded", "llm: down", "qdrant: up", "postgres: up"]
+    assert health_slots(at.run()) == [lines]  # checked in this run
+    assert health_slots(at.run()) == [lines]  # drawn from the stored check
+    assert health_slots(refresh(at).run()) == [lines]
 
 
 INTERRUPTED = "This question was interrupted. Ask it again."
@@ -380,21 +419,33 @@ def test_health_stays_drawn_while_a_question_waits(dashboard, api):
 
 
 @pytest.mark.parametrize(
-    ("health", "detail", "may_have_changed"),
+    ("mode", "health", "detail", "may_have_changed"),
     [
-        (OK_HEALTH, "Qdrant unavailable", True),
-        (DEGRADED_HEALTH, None, True),
-        (OK_HEALTH, None, False),
+        ("Cloud", OK_HEALTH, "Qdrant unavailable", True),
+        # /health reports llm down while Cloud mode is not configured.
+        ("Cloud", OK_HEALTH, "Cloud mode is not configured: set NVIDIA_API_KEY.", True),
+        ("Cloud", DEGRADED_HEALTH, None, True),
+        ("Cloud", OK_HEALTH, None, False),
+        # Local mode's "not configured" reply says nothing about llm, qdrant or postgres.
+        ("Local", OK_HEALTH, None, False),
     ],
 )
 def test_health_panel_notes_a_status_that_may_have_changed(
-    dashboard, api, health, detail, may_have_changed
+    dashboard, api, mode, health, detail, may_have_changed
 ):
     at, _, _ = dashboard
     api.health = health
     api.detail = detail
-    submit(at.run())
+    at.run().radio(key="mode").set_value(mode)
+    submit(at)
     assert (MAY_HAVE_CHANGED in sidebar_text(at)) is may_have_changed
-    next(button for button in at.button if button.label == "Refresh connection").click().run()
+    refresh(at).run()
     assert MAY_HAVE_CHANGED not in sidebar_text(at)
     assert api.health_checks == 2
+
+
+def test_every_dashboard_function_states_its_return_type():
+    for module in APP.parent.glob("*.py"):
+        tree = ast.parse(module.read_text(encoding="utf-8"))
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+        assert [node.name for node in functions if node.returns is None] == [], module.name

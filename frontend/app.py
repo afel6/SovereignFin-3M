@@ -30,6 +30,8 @@ MODES: dict[str, Mode] = {"Cloud": "cloud", "Local": "local"}
 INVALID_QUESTION = api_client.ApiError(api_client.INVALID_QUESTION)
 INTERRUPTED = api_client.ApiError("This question was interrupted. Ask it again.")
 HEALTH_MAY_HAVE_CHANGED = "Status may have changed; use Refresh connection"
+# The one 503 that says nothing about the llm, qdrant or postgres lines of the health panel.
+LOCAL_NOT_CONFIGURED = "Local mode is not configured on this machine."
 
 
 @dataclass(frozen=True)
@@ -106,7 +108,7 @@ def note_reply(reply: AskResponse | api_client.ApiError) -> None:
         set_health(reply)
     elif isinstance(health, api_client.ApiError):
         set_health(check_connection())
-    elif (failed and reply.status_code == 503) or (
+    elif (failed and reply.status_code == 503 and reply.message != LOCAL_NOT_CONFIGURED) or (
         not failed and isinstance(health, HealthResponse) and health.status == "degraded"
     ):
         st.session_state.health_may_have_changed = True
@@ -130,7 +132,9 @@ def finish_turn(waiting: Turn, turns: tuple[Turn, ...]) -> bool:
         return True
 
 
-def submit_question(question: str, mode: Mode, transcript: DeltaGenerator) -> None:
+def submit_question(
+    question: str, mode: Mode, transcript: DeltaGenerator, notice: DeltaGenerator
+) -> None:
     previous = st.session_state.turns
     waiting = Turn(question, mode)
     turns = (*previous, waiting)[-MAX_HISTORY_TURNS:]
@@ -144,14 +148,14 @@ def submit_question(question: str, mode: Mode, transcript: DeltaGenerator) -> No
     if reply == INVALID_QUESTION:
         slot.empty()
         finish_turn(waiting, previous)
-        st.error(INVALID_QUESTION.message)
+        notice.error(INVALID_QUESTION.message)
     elif finish_turn(waiting, (*turns[:-1], replace(waiting, response=reply))):
         st.session_state.clear_question = True
         note_reply(reply)
         st.rerun()
 
 
-def render_sidebar():
+def render_sidebar() -> tuple[Mode, bool, DeltaGenerator]:
     with st.sidebar:
         st.header("SovereignFin")
         st.caption("Financial intelligence")
@@ -161,7 +165,8 @@ def render_sidebar():
             st.session_state.thread_id = uuid4().hex
         st.divider()
         refresh = st.button("Refresh connection", width="stretch")
-        health_panel = st.container(key="api_status")
+        # One slot, replaced whole, so no old line stays on screen while a check waits.
+        health_panel = st.container(key="api_status").empty()
     return mode, refresh, health_panel
 
 
@@ -182,7 +187,7 @@ def main() -> None:
     mode, refresh, health_panel = render_sidebar()
     check_due = refresh or "api_health" not in st.session_state
     if not check_due:
-        with health_panel:
+        with health_panel.container():
             render_health(st.session_state.api_health, st.session_state.health_may_have_changed)
 
     st.title("Financial intelligence")
@@ -203,14 +208,16 @@ def main() -> None:
     with st.form("ask", clear_on_submit=False):
         question = st.text_input("Financial question", key="question")
         submitted = st.form_submit_button("Send", type="primary")
+    # Drawn before a question waits, so an earlier refusal leaves the screen at once.
+    notice = st.empty()
     if submitted:
-        submit_question(question, mode, transcript)
+        submit_question(question, mode, transcript, notice)
 
     # Checked last, so a slow API never hides the conversation or the question input.
     if check_due:
         with health_panel, st.spinner("Checking API connection…"):
             set_health(check_connection())
-        with health_panel:
+        with health_panel.container():
             render_health(st.session_state.api_health, st.session_state.health_may_have_changed)
 
 
