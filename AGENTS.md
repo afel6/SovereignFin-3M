@@ -10,6 +10,7 @@ Run these from the repository root. The claims table and details are in [README.
 - Offline test suite: `pip install uv`, then `uv sync --all-groups --locked`, then `uv run pytest`. It needs Python 3.13 (uv downloads it when it is missing) and installs PyTorch CPU wheels; the tests take about 6 minutes on a quiet machine after the install. The LLM is stubbed, so no key, Docker or database is needed.
 - Recorded answers: open [frontend/explorer/index.html](frontend/explorer/index.html) in a browser (no server). It replays answers recorded from the live system and does not call the API.
 - App page: open [frontend/web/dist/index.html](frontend/web/dist/index.html) in a browser (no server). It shows the recorded snapshot.
+- Online demo: <https://afel6.github.io/SovereignFin-3M/> serves these two pages, with recorded answers only and no server behind them.
 - The live system is optional and needs Docker and a free NVIDIA build API key: see [Run it from scratch](README.md#run-it-from-scratch).
 
 ## All agents
