@@ -67,7 +67,7 @@ question -> POST /ask
 - **Numeric match rate** (numeric rows): the share of answers with at least one number close to the known number. The other numbers in the answer are not checked.
 - **Mean token F1**: how many words the answer shares with the known answer, a short sentence. Extra words lower it, and the source markers in the system's answers count as words.
 - **Latency p50 and p95** in ms, over every row: the whole POST for the system, the search plus the LLM call for the baseline. The pause between calls is not counted.
-- **Errors**: rows that end in a timeout, a failed connection or request, an HTTP error, an unreadable reply, a failed search or an LLM error. Such a row has an empty answer, numeric match 0 and token F1 0.0.
+- **Errors**: rows that end in a timeout, a failed connection or request, an HTTP error, an unreadable reply, a failed search or an LLM error. Such a row has an empty answer, token F1 0.0 and, on a numeric row, numeric match 0.
 
 <!-- source: evaluation/benchmark/results/comparison.md (Notes: latency and error rows); evaluation/benchmark/metrics.py and evaluation/benchmark/run_benchmark.py (definitions) -->
 
