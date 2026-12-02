@@ -15,6 +15,8 @@ The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Em
 
 Run these from the repository root of a fresh clone. Steps 1 to 4 need no API key, no Docker and no GPU.
 
+**Online demo, recorded answers only:** <https://afel6.github.io/SovereignFin-3M/> serves the pages of steps 3 and 4 in the browser. It is a static copy of recorded answers with no server behind it: no question reaches a model, and the system itself is not deployed.
+
 1. **Check the headline numbers.** Only `verify.py` runs on any Python 3.11 or newer (the rest of the repository's Python code needs Python 3.13, see step 2); standard library only, so no install, no network and no keys; about 1 s:
 
    ```bash
@@ -199,7 +201,7 @@ Measured on the real data with the free hosted LLM. The benchmark and knowledge-
 - **Small benchmark.** 120 10-K questions, 80 of them numeric, and 15 of each database kind; the numeric match difference (+0.050) is within noise, on citation correct (+0.075) the paired bootstrap and McNemar readings disagree, and the anomaly 15/15 is in-sample.
 - **AtlasKV not yet run.** The Colab notebook is ready; there is no AtlasKV result yet.
 - **One free LLM provider.** Every question goes to the NVIDIA build API's free tier, and its latency varies from run to run. The `local` mode (an Ollama model on this machine) is a future option.
-- **Local-only demo.** The API, with its app page at `/app`, and the Streamlit dashboard listen on 127.0.0.1; nothing is deployed.
+- **Live system on one machine.** The API, with its app page at `/app`, and the Streamlit dashboard listen on 127.0.0.1; the published demo is a static page of recorded answers, with no server behind it.
 - **"Across all years" shows only on template answers.** A question answered from the database alone gets a template answer that states the period of each query, "across all years" for a query with no dates (company_overview, anomaly_summary), even when the question names a year. When the model writes the answer from mixed evidence, it may leave that out.
 - **KG lists can be partial.** The fact lookup returns the 8 closest facts, so a list such as a company's suppliers can be incomplete. An answer that cites at least 2 of them when the lookup returned all 8 ends by saying the list may be incomplete; it gives no total.
 - **The dev retrieval table does not reproduce to the third decimal.** A re-run with the same code, data, models and index moved some dev-split values in the third decimal, and the cause is not found; the test-split table reproduced byte for byte on its last re-run.
