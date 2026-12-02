@@ -143,8 +143,9 @@ Target: real system. In this run:
 - **Size**: 30 questions, one run. There is no repeat and no confidence interval, so a small difference may be chance.
 - **Rate limit**: no published free-tier limit was found. The pause between calls is based on a community-reported, unofficial figure.
 - **Measures**: no measure checks that a database answer is correct. Token F1 measures wording. Numeric match accepts any close number in the answer. Citations are not scored.
+- **Known answers**: the 10-K ones are copied from the dataset. For the Dollar Tree store count and the Eli Lilly financing cash flow, the source passage alone does not clearly give the known answer. Neither system matched them.
 
-<!-- source: evaluation/benchmark/results/comparison.md (Questions); evaluation/benchmark/run_benchmark.py (rate limit comment); evaluation/benchmark/metrics.py; README.md (Known limitations); docs/tasks/M8-benchmark-and-presentation.md (Questions: dataset) -->
+<!-- source: evaluation/benchmark/results/comparison.md (Questions); evaluation/benchmark/questions.csv; evaluation/benchmark/results/results.csv; evaluation/benchmark/run_benchmark.py (rate limit comment); evaluation/benchmark/metrics.py; README.md (Known limitations); docs/tasks/M8-benchmark-and-presentation.md (Questions: dataset) -->
 
 ---
 
