@@ -1,0 +1,13 @@
+head,relation,tail,ticker,source,source_id,confidence,extractor
+NVIDIA Corporation,uses_technology,CUDA programming model,NVDA,tenk,0004-1657b98ca370,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,transportation industry,NVDA,tenk,0005-ae783428bc49,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,healthcare industry,NVDA,tenk,0005-ae783428bc49,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,financial services industry,NVDA,tenk,0005-ae783428bc49,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,Data Center,NVDA,tenk,0008-0a9cabcd921c,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,Data Center,NVDA,tenk,0009-87db47823594,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,NVIDIA AI cloud services,NVDA,tenk,0011-0e641477f3e5,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,NVIDIA Bluefield DPU,NVDA,tenk,0012-000674480cd8,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,NVIDIA GPU Cloud registry,NVDA,tenk,0013-bc1c04eff134,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,Professional Visualization market,NVDA,tenk,0016-167acdc3d077,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,Omniverse,NVDA,tenk,0018-8559aa24ea01,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,DRIVE Chauffeur for autonomous driving,NVDA,tenk,0019-9fdb2b9d3183,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
