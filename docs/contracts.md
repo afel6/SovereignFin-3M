@@ -163,8 +163,8 @@ Alternative implementations (rag_engine/contrib/rag_search.py) implement the sam
 build_index signatures and return rag_engine.api.Passage.
 ```
 
-Contributor deliverable, not yet merged (task M3): `rag_engine/contrib/rag_search.py`. The
-`rag_engine/api.py` module above is in the repository.
+Contributor deliverable (task M3), merged with pull request #6: `rag_engine/contrib/rag_search.py`.
+The `rag_engine/api.py` module above is in the repository.
 
 ### RDL engine API
 
@@ -659,7 +659,8 @@ def ensure_read_only(sql: str, allowed_tables: frozenset[str], max_rows: int = 5
   - return the SQL to run; otherwise raise UnsafeSQLError(reason)
 ```
 
-Contributor deliverable, not yet merged (task M4): `database/charts/sql_guard.py`.
+Contributor deliverable (task M4), merged with pull requests #4 and #12:
+`database/charts/sql_guard.py`.
 
 ### Chart conversion
 
@@ -674,7 +675,7 @@ Decimal, int or float and never a bool. A bool column is never numeric and never
 With chart_type None, a list or dict cell anywhere in the frame gives "table".
 ```
 
-Contributor deliverable, not yet merged (task M4): `database/charts/sql_to_chart.py`.
+Contributor deliverable (task M4), merged with pull request #4: `database/charts/sql_to_chart.py`.
 
 ## 6. Environment variables
 
