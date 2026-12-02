@@ -29,12 +29,12 @@ def test_page_has_no_banned_token(page_text: str, token: str) -> None:
 
 
 def test_page_loads_only_allowed_hosts(page_text: str) -> None:
-    # catches a script, image or stylesheet from any other host
+    # catches a script, image or stylesheet from any other host, or any data: URL but the empty icon
     body = without_data(page_text)
     urls = re.findall(r'(?:src|href)\s*=\s*"([^"]*)"', body)
     urls += re.findall(r"url\(\s*['\"]?([^)'\"]*)", body)
     urls += re.findall(r"@import\s+(?:url\()?['\"]?([^)'\";\s]*)", body)
-    for url in (u for u in urls if not u.startswith(("#", "data:"))):
+    for url in (u for u in urls if not u.startswith("#") and u != "data:,"):
         host = re.sub(r"^https?://", "", url).split("/")[0]
         assert host in ALLOWED_HOSTS, url
 

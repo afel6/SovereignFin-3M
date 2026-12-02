@@ -75,6 +75,7 @@ def _blocks(key: str) -> list[tuple[str, list[str]]]:
 
 
 def test_landing_names_the_explorer_recording() -> None:
+    # catches the two commits given to each other's answers, or a wrong number of replies
     item = _item("explorer/")
     data = read_data(_read(EXPLORER))
     replies = [entry for entry in data["items"] if entry["origin"] == "reply"]
@@ -82,7 +83,8 @@ def test_landing_names_the_explorer_recording() -> None:
     pairs = [(recorded["commit"], day) for day in recorded["dates"]]
     pairs += [(reply["commit"], reply["recorded_at"]) for reply in replies]
     assert _named_recordings(item) == _recordings(pairs)
-    assert f"{len(replies)} full replies" in item
+    (commit,) = {reply["commit"] for reply in replies}
+    assert f"and {len(replies)} full replies recorded at commit {commit} on " in item
 
 
 def test_landing_names_the_app_recordings() -> None:
@@ -116,6 +118,14 @@ def test_site_is_exactly_the_three_pages() -> None:
     assert _blocks("run") == [("|", ASSEMBLE)]
     assert _blocks("path") == [("_site/", [])]
     assert all((ROOT / source).is_file() for source in SITE_COPIES)
+
+
+def test_workflow_runs_for_main_and_one_deployment_at_a_time() -> None:
+    # catches another trigger or branch, and another concurrency group, setting or level
+    assert _blocks("on") == [("", ["push:", "branches: [main]", "workflow_dispatch:"])]
+    assert _blocks("push") == [("", ["branches: [main]"])]
+    assert _blocks("concurrency") == [("", ["group: pages", "cancel-in-progress: false"])]
+    assert "\nconcurrency:\n" in _read(WORKFLOW)
 
 
 def test_workflow_pins_actions_and_keeps_least_privilege() -> None:
