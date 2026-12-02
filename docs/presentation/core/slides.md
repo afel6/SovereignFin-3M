@@ -535,7 +535,7 @@ System only (the baseline has no database access):
 - **Small benchmark**: 80 numeric questions; numeric match +0.050 is within noise; on citation +0.075 the bootstrap and McNemar readings disagree (see the 10-K slide); the core anomaly 15/15 is in-sample
 - **AtlasKV is not run yet**
 - **One free LLM provider** (NVIDIA build API, free tier), whose latency varies from run to run; a local model (Ollama) is a future option
-- **Live system on one machine**: the API, with its app page at `/app`, and the Streamlit dashboard listen on 127.0.0.1; the published demo is a static page of recorded answers, with no server behind it
+- **Local-only demo**: the server binds 127.0.0.1; nothing is deployed
 
 <!-- source: evaluation/rdl/results.md (-0.025, CI; 68% of 149286) -->
 <!-- source: evaluation/kg/results.md (live sample size 20; AtlasKV not run); docs/contracts.md (knowledge-api: lookup k = 8) -->
