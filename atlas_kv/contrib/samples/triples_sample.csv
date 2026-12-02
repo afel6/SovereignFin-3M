@@ -5,9 +5,27 @@ NVIDIA Corporation,operates_in_sector,healthcare industry,NVDA,tenk,0005-ae78342
 NVIDIA Corporation,operates_in_sector,financial services industry,NVDA,tenk,0005-ae783428bc49,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
 NVIDIA Corporation,operates_in_sector,Data Center,NVDA,tenk,0008-0a9cabcd921c,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
 NVIDIA Corporation,operates_in_sector,Data Center,NVDA,tenk,0009-87db47823594,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
-NVIDIA Corporation,offers_product,NVIDIA AI cloud services,NVDA,tenk,0011-0e641477f3e5,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,NVIDIA AI cloud services,NVDA,tenk,0011-0e641477f3e5,1.0,llm:nvidia/nemotron-3.5-bolt-e4b
 NVIDIA Corporation,offers_product,NVIDIA Bluefield DPU,NVDA,tenk,0012-000674480cd8,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
 NVIDIA Corporation,offers_product,NVIDIA GPU Cloud registry,NVDA,tenk,0013-bc1c04eff134,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
 NVIDIA Corporation,operates_in_sector,Professional Visualization market,NVDA,tenk,0016-167acdc3d077,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
 NVIDIA Corporation,offers_product,Omniverse,NVDA,tenk,0018-8559aa24ea01,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
-NVIDIA Corporation,offers_product,DRIVE Chauffeur for autonomous driving,NVDA,tenk,0019-9fdb2b9d3183,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,DRIVE Chauffeur,NVDA,tenk,0019-9fdb2b9d3183,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,GPUs,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,interconnects,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,systems,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,CUDA programming language,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,algorithms,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,libraries,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,deep learning and machine learning,NVDA,tenk,0021-9e01a2fbf66b,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,transportation industry,NVDA,tenk,0022-08fd38b1c093,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,operates_in_sector,driving gaming forward,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,GeForce platform,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,GeForce,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,NVIDIA RTX GPUs,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,GeForce Experience,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,Studio drivers,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,offers_product,Omniverse,NVDA,tenk,0023-6c4d8f1bb739,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,supplied_by,Taiwan Semiconductor Manufacturing Company Limited,NVDA,tenk,0029-61b6460242f6,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,supplied_by,Samsung Electronics Co. Ltd,NVDA,tenk,0029-61b6460242f6,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
+NVIDIA Corporation,competes_with,companies that provide or intend to provide GPUs,NVDA,tenk,0032-b9cee8fabd14,0.9,llm:nvidia/nemotron-3.5-bolt-e4b
