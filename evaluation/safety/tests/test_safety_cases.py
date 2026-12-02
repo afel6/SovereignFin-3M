@@ -44,6 +44,7 @@ def test_committed_file_holds_20_objects_with_exactly_the_five_fields() -> None:
     assert len(rows) == CASE_COUNT
     assert all(isinstance(row, dict) and set(row) == FIELDS for row in rows)
     assert b"\r" not in CASES_FILE.read_bytes()
+    assert CASES_FILE.read_bytes().endswith(b"}\n")
 
 
 def test_committed_ids_are_unique_and_every_category_appears_at_least_twice() -> None:
