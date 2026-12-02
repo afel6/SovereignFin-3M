@@ -18,6 +18,7 @@ NOTICE = (
     "<strong>Recorded answers, not a live API.</strong> This site is a static copy: "
     "no server runs behind it and no question you type reaches a model."
 )
+ICON = '<link rel="icon" href="data:,">'
 LOADERS = ("<link", "<script", "src=", "@import", "url(")
 SITE_COPIES = {
     ".github/pages/index.html": "_site/index.html",
@@ -97,11 +98,17 @@ def test_landing_names_the_app_recordings() -> None:
 
 def test_landing_says_recorded_and_loads_nothing() -> None:
     # catches a landing page without the notice, or one that loads a font, a script or a tracker
-    landing = _read(LANDING)
+    assert ICON in _read(LANDING)
+    landing = _read(LANDING).replace(ICON, "")
     assert NOTICE in landing
     assert [token for token in LOADERS if token in landing.lower()] == []
     links = set(re.findall(r'href="([^"]+)"', landing))
     assert links == {"explorer/", "app/", REPO_URL, f"{REPO_URL}#run-it-from-scratch"}
+
+
+def test_pages_declare_an_empty_icon() -> None:
+    # catches a page without the tag: the browser then asks the site origin for /favicon.ico (404)
+    assert [page for page in SITE_COPIES if ICON not in _read(ROOT / page)] == []
 
 
 def test_site_is_exactly_the_three_pages() -> None:
