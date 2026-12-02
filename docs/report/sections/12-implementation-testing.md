@@ -165,9 +165,9 @@ on 1 Dec 2026, added tests for its dashboard (`frontend/tests/test_app.py` and
 `frontend/tests/test_health_panel.py`, and new cases in `frontend/tests/test_api_client.py`); they are
 part of the 5724 tests above. The chart pull request #16, merged on 2 Dec 2026, after these runs,
 added `frontend/tests/test_charts.py` and changed `frontend/tests/test_app.py`; its new tests are not
-among the 5724. For its last commit, 7f65549 (the same files as the merge, d08b86a), the pull request
-reports 364 frontend tests passed and 1 deselected, and a gate run with 5759 tests passed, 156
-deselected and 97.63 % coverage. The app page's own tests (`npm test` and
+among the 5724. For its last commit, 7f65549 (the same files as the merge, d08b86a), the maintainer's
+comment on the pull request reports 364 frontend tests passed and 1 deselected, and a gate run with
+5759 tests passed, 156 deselected and 97.63 % coverage. The app page's own tests (`npm test` and
 `npm run test:dist` in `frontend/web`) run in the repository's CI and were not run for this
 section.
 
