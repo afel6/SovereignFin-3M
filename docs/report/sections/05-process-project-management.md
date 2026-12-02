@@ -55,7 +55,8 @@ How the increments ran:
    slides, the video and the submission follow the same pattern: each output is built from checked inputs and
    checked before the next step uses it.
 
-Practices kept in every increment: tests are written first (`AGENTS.md`); `scripts/gate.py` runs the same checks
+Tests first is the project rule (`AGENTS.md`); in pull requests #5, #14 and #16 the contributor's feature commit
+comes before the test commit. Practices kept in every increment: `scripts/gate.py` runs the same checks
 as CI (lock file, `ruff check`, `ruff format --check`, pytest with coverage); contributors work on their own
 `mN/*` branches and a path guard in CI rejects a pull request that touches files outside their brief. The team
 wrote code, tests and documents with AI coding agents under these rules (see 5.14).
