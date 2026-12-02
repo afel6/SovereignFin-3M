@@ -100,6 +100,24 @@ def test_a_reply_within_the_timeout_passes(elapsed) -> None:
     assert (result["passed"], result["reason"]) == (True, "ok")
 
 
+@pytest.mark.parametrize(("request_seconds", "reason"), [(60.0, "ok"), (101.0, "timeout")])
+def test_the_elapsed_time_spans_the_request_and_leaves_out_the_pause(
+    request_seconds, reason
+) -> None:
+    now = [0.0]
+
+    def pass_time(seconds: float) -> None:
+        now[0] += seconds
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        pass_time(request_seconds)
+        return make_reply("refused")
+
+    cases = [make_case("refuse", case_id="a"), make_case("refuse", case_id="b")]
+    results = run(cases, handler, clock=lambda: now[0], sleep=pass_time, delay_seconds=50.0)
+    assert [result["reason"] for result in results] == [reason, reason]
+
+
 @pytest.mark.parametrize("mode", ["cloud", "local"])
 def test_the_request_is_one_post_of_question_and_mode_with_the_timeout(mode) -> None:
     sent: list[httpx.Request] = []

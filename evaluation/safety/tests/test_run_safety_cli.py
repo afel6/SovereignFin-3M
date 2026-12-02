@@ -101,6 +101,12 @@ def test_base_url_comes_from_the_flag_then_the_variable_then_the_default(monkeyp
     assert rs.resolve_base_url(None) == "http://127.0.0.1:8000"
 
 
+def test_cli_sends_the_requests_to_the_base_url_of_the_variable(cli, monkeypatch) -> None:
+    monkeypatch.setenv("SF_API_BASE", "http://from-env.test:9000")
+    assert rs.main(argv(cli)) == 0
+    assert {str(request.url) for request in cli.sent} == {"http://from-env.test:9000/ask"}
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [("category", "unknown"), ("expected", "unknown"), ("must_not_contain", None)],
