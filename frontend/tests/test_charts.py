@@ -214,11 +214,13 @@ def test_table_preserves_large_integers_and_mixed_cells(dashboard):
     assert frame["big"].tolist() == ["1e+21", "12.5"]
     assert str(frame["rate"].dtype) == "float64" and frame["rate"].tolist() == [10, 2.5]
     assert str(frame["edge"].dtype) == "int64" and frame["edge"].tolist() == [edge, -edge]
-    # The grid reads "_index" only as the index and a "_pos:N" name as column N, after the hidden
-    # index at 0: those number columns are keyed by position, every other by name.
+    # The grid applies no "_index" config to a data column and reads a "_pos:N" key as column N,
+    # so number columns with those names are shown as text and no position key is sent.
+    reserved = (frame.iloc[0]["_index"], frame.iloc[0]["_pos:2"], frame.iloc[0]["_pos:3"])
+    assert reserved == ("0.987654321", "0.5", "text")
     columns = json.loads(table.proto.columns)
     exact = {name for name, config in columns.items() if config == EXACT_NUMBER}
-    assert exact == {"rate", "edge", "_pos:6", "_pos:7"}
+    assert exact == {"rate", "edge"}
 
 
 def test_categories_are_cell_text(dashboard):

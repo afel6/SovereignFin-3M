@@ -47,27 +47,30 @@ def beyond_browser_precision(value: ChartValue) -> bool:
     return isinstance(value, (int, float)) and abs(value) > MAX_SAFE_BROWSER_INTEGER
 
 
-def config_key(position: int, name: str) -> int | str:
-    """The grid's column config key: the name, or the position for a name the grid reserves."""
-    # The grid applies no "_index" key to a data column and reads a "_pos:N" key as column N
-    # (the hidden index is 0). Known limit: a text column named "_pos:N" still takes the
-    # format when column N is a number column with such a reserved name.
-    return position if name == INDEX_KEY or name.startswith(POSITION_KEY_PREFIX) else name
+def grid_reserved(name: str) -> bool:
+    """Whether the table grid reads a column config key of this name as another column's."""
+    # The grid applies no "_index" key to a data column and reads a "_pos:N" key as column N.
+    return name == INDEX_KEY or name.startswith(POSITION_KEY_PREFIX)
 
 
 def show_table(rows: list[dict[str, ChartValue]]) -> None:
     frame = pd.DataFrame(rows, dtype=object)
     numbers = {}
-    for position, (name, column) in enumerate(frame.items(), start=1):
+    for name, column in frame.items():
         values = column.dropna()
         types = {type(value) for value in values}
         mixes_text = str in types and len(types) > 1
-        if mixes_text or any(beyond_browser_precision(value) for value in values):
-            # Keep mixed cells and exact large numbers readable through Arrow and the grid.
+        if (
+            mixes_text
+            or grid_reserved(name)
+            or any(beyond_browser_precision(value) for value in values)
+        ):
+            # Keep mixed cells, exact large numbers and numbers the grid cannot format by name
+            # readable through Arrow and the grid.
             frame[name] = column.astype("string")
         elif types and str not in types:
             # Show the number as sent, not the grid's default of 4 decimals.
-            numbers[config_key(position, name)] = st.column_config.NumberColumn(format=EXACT_NUMBER)
+            numbers[name] = st.column_config.NumberColumn(format=EXACT_NUMBER)
     st.dataframe(frame, hide_index=True, width="stretch", column_config=numbers)
 
 
