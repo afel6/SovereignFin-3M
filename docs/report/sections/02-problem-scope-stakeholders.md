@@ -44,7 +44,7 @@ Each objective has a measurable target. The requirements that carry it are liste
 |---|---|---|---|
 | O1 | Answer questions over 10-K text and ERP data in one place, with a source for every answer. | Every answered reply has at least one citation. | FR-03, FR-08, FR-10 to FR-13 |
 | O2 | Never state a figure that the evidence does not hold. | Sentences with unsupported numbers are removed; strict numeric match on 10-K questions at least 0.6. | FR-14, NFR-09 |
-| O3 | Keep the data on the user's machine. | Only the question and its evidence leave the machine; all services listen on 127.0.0.1. | NFR-04, NFR-15 |
+| O3 | Keep the data on the user's machine. | The question and its evidence are the only data that leave the machine; all services listen on 127.0.0.1. | NFR-04, NFR-15 |
 | O4 | Rank invoices by anomaly risk, with reasons, better than fixed rules. | Test AUPRC of the stored model above the rule baseline (measured 0.999 against 0.168, on synthetic data). | FR-12, FR-15, FR-24 |
 | O5 | Reply fast enough for interactive use. | /ask p95 at most 15 s, without rate-limit backoff. | NFR-01, NFR-02 |
 | O6 | Let any reader recompute the headline numbers. | `python verify.py` checks 72 claims in about 1 s with no install. | FR-19, NFR-12 |

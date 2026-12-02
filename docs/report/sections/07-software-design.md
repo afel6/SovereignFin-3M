@@ -174,7 +174,8 @@ is an import or a call in the code.
   calls the four engines and the LLM client.
 - **Engines.** Retrieval uses Qdrant. Named queries and anomaly scores use PostgreSQL. The
   knowledge graph reads `data/kg` and borrows the retrieval embedder. The LLM client is the only
-  component that calls a service outside the machine (HTTPS).
+  server component that calls a service outside the machine (HTTPS); in the browser, the app page
+  also loads its fonts from Google Fonts.
 - **SQL guard.** It is a component with no incoming arrow, because no run-time component
   imports it.
 - The explorer page (`frontend/explorer`) is not drawn. It is a static file with recorded
@@ -201,9 +202,9 @@ project runs behind it; both pages load their fonts from Google Fonts, and the a
   127.0.0.1:5432 with the volume `pgdata`, and `qdrant/qdrant:v1.20.2` on 127.0.0.1:6333 with
   the volume `qdrant_storage`.
 - **LLM provider (ACT-5).** The NVIDIA build API at `https://integrate.api.nvidia.com/v1`
-  (`orchestrator/llm.py:34`) is the only node outside the machine. The default fast model, which
-  writes the plan, is `nvidia/nemotron-3.5-bolt-e4b`. The default strong model, which writes the
-  answer, is `nvidia/nemotron-3-ultra-550b-a55b` (`orchestrator/llm.py:38` to `:41`). The
+  (`orchestrator/llm.py:34`) is the only node outside the machine in this diagram. The default fast
+  model, which writes the plan, is `nvidia/nemotron-3.5-bolt-e4b`. The default strong model, which
+  writes the answer, is `nvidia/nemotron-3-ultra-550b-a55b` (`orchestrator/llm.py:38` to `:41`). The
   variables `SF_LLM_FAST_MODEL` and `SF_LLM_STRONG_MODEL` can replace them. Only the question and
   the evidence chosen for it are sent there.
 
