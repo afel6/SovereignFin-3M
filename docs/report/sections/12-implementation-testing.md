@@ -29,7 +29,8 @@ citation (UC-01).
 The end of the reply to the database question "Which vendors invoiced Hilton Worldwide Holdings
 Inc. the largest total amounts in 2023?" (the question and answer text are above the frame): the
 citations of the named read-only query `vendor_payments` and its bar chart. The bars are the
-totals of the invoices dated 2023, paid or not; the app titles this chart "Payments by vendor".
+totals of the invoices dated 2023, paid or not; the app titles this chart "Payments by vendor
+(synthetic ERP data)".
 
 ![Agent tab: a sector question answered from a knowledge-graph fact and a 10-K passage](../screenshots/agent-knowledge-graph-answer.png)
 
@@ -167,9 +168,38 @@ part of the 5724 tests above. The chart pull request #16, merged on 2 Dec 2026, 
 added `frontend/tests/test_charts.py` and changed `frontend/tests/test_app.py`; its new tests are not
 among the 5724. For its last commit, 7f65549 (the same files as the merge, d08b86a), the maintainer's
 comment on the pull request reports 364 frontend tests passed and 1 deselected, and a gate run with
-5759 tests passed, 156 deselected and 97.63 % coverage. The app page's own tests (`npm test` and
+5759 tests passed, 156 deselected and 97.63 % coverage. Pull requests #17, #18 and #19, merged after
+#16 on the same day, added `tests/test_pages_site.py` and the tests in `evaluation/benchmark/tests/`,
+which are not among the 5724 either; #19 reports a gate run at its last commit, 783649d (a branch
+without #16 and #17), with 5813 tests passed and 97.61 % coverage. The app page's own tests (`npm test` and
 `npm run test:dist` in `frontend/web`) run in the repository's CI and were not run for this
 section.
+
+### Benchmark against plain RAG (`evaluation/benchmark`)
+
+Task M8 compares the system (`POST /ask`) with plain RAG on 30 questions with known answers: 12 numeric
+and 10 text questions on the 10-K data, 4 SQL and 4 anomaly questions on the synthetic ERP data. Plain
+RAG is a search over the 10-K passages and one call to the same strong model; it has no database access.
+This benchmark is separate from the core benchmark (`evaluation/core`). It was built by the maintainer
+(afel6) with Claude Code, not by the M8 contributor (pull requests #18, #19 and #20, merged on 2 Dec
+2026, each stating that nothing in it was verified by hand). The figures are from one run on the live system on
+2 Dec 2026 (`evaluation/benchmark/results/comparison.md`), with 82 model calls (as #20 reports).
+
+| Measure | System | Plain RAG |
+|---|---|---|
+| Numeric match rate (12 numeric questions) | 0.83 | 0.67 |
+| Mean token F1 (10 text questions) | 0.734 | 0.958 |
+| Latency p50 (ms) | 3951.9 | 3103.9 |
+| Latency p95 (ms) | 8042.3 | 6929.1 |
+| Errors | 0 | 0 |
+
+The system is ahead on numeric match. Plain RAG is ahead on text token F1 and is faster. Main limits
+(the full list is in `docs/presentation/benchmark-slides.md`): 30 questions and one run, with no
+confidence interval, so a small difference may be chance; token F1 measures wording, and no measure checks that a database answer
+is correct (in the late-payments answer the system states another day threshold than the question); for
+two numeric questions (num-11 and num-12) the source passage alone does not clearly give the known
+answer, and neither system matched them; no published rate limit was found, so the pause between calls
+rests on an unofficial, community-reported figure; and other models can give other results.
 
 ## Source code repository link and instructions for running the application
 
@@ -205,6 +235,9 @@ Full text: [README, "For graders"](https://github.com/afel6/SovereignFin-3M#for-
 3. Browse recorded answers: open `frontend/explorer/index.html` in a browser; it needs no server.
 4. Browse the app page: open `frontend/web/dist/index.html` in a browser; it needs no server and
    shows the recorded snapshot.
+
+The pages of steps 3 and 4 are also online, as a static copy of recorded answers with no server behind
+it: <https://afel6.github.io/SovereignFin-3M/> (5.7).
 
 ### Run it from scratch
 
@@ -263,5 +296,5 @@ steps in this order.
    `http://127.0.0.1:8501`.
 
 The evaluations (step 6 of the README) re-measure retrieval, the anomaly models, the knowledge
-graph and the benchmark; each writes its report over the committed one, so `git diff` shows any
+graph and the core benchmark; each writes its report over the committed one, so `git diff` shows any
 difference.
