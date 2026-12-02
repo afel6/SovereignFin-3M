@@ -22,6 +22,11 @@ SETTING_VARIABLES = (
     ("Fast model", "SF_LLM_FAST_MODEL"),
     ("LLM provider", "SF_LLM_PROVIDER"),
 )
+# Decimals of the numbers in comparison.md and above the chart bars.
+RATE_DIGITS = 2
+F1_DIGITS = 3
+LATENCY_DIGITS = 1
+SCORE_BAR_DIGITS = 2
 UNSET = "default"
 NOT_APPLICABLE = "n/a"
 CHART_SIZE_INCHES = (7.0, 4.5)
@@ -96,10 +101,15 @@ def _header(rows: Sequence[Row], target: str, run_date: date) -> list[str]:
 def _overall_table(summaries: dict[str, Summary]) -> list[str]:
     system, baseline = summaries["system"], summaries["baseline"]
     measures = (
-        ("Numeric match rate (numeric rows)", system.numeric_rate, baseline.numeric_rate, 2),
-        ("Mean token F1 (text rows)", system.text_f1, baseline.text_f1, 3),
-        ("Latency p50 (ms)", system.p50_ms, baseline.p50_ms, 1),
-        ("Latency p95 (ms)", system.p95_ms, baseline.p95_ms, 1),
+        (
+            "Numeric match rate (numeric rows)",
+            system.numeric_rate,
+            baseline.numeric_rate,
+            RATE_DIGITS,
+        ),
+        ("Mean token F1 (text rows)", system.text_f1, baseline.text_f1, F1_DIGITS),
+        ("Latency p50 (ms)", system.p50_ms, baseline.p50_ms, LATENCY_DIGITS),
+        ("Latency p95 (ms)", system.p95_ms, baseline.p95_ms, LATENCY_DIGITS),
     )
     lines = ["| Measure | System | Baseline |", "|---|---|---|"]
     for name, mine, theirs, digits in measures:
@@ -121,8 +131,8 @@ def _category_table(rows: Sequence[Row]) -> list[str]:
         }
         if not by_system["system"]:
             continue
-        f1s = [_fmt(_f1(by_system[s], category), 3) for s in SYSTEMS]
-        rates = [_fmt(_rate(by_system[s]), 2) for s in SYSTEMS]
+        f1s = [_fmt(_f1(by_system[s], category), F1_DIGITS) for s in SYSTEMS]
+        rates = [_fmt(_rate(by_system[s]), RATE_DIGITS) for s in SYSTEMS]
         cells = [category, str(len(by_system["system"])), *f1s, *rates]
         lines.append("| " + " | ".join(cells) + " |")
     return lines
@@ -178,14 +188,14 @@ LATENCY_CHART = Chart(
     "Percentile",
     "Latency in milliseconds",
     ("p50 (median)", "p95"),
-    digits=1,
+    digits=LATENCY_DIGITS,
 )
 ACCURACY_CHART = Chart(
     "Answer accuracy",
     "Measure",
     "Score from 0 to 1",
     ("Numeric match rate", "Mean token F1 on text questions"),
-    digits=2,
+    digits=SCORE_BAR_DIGITS,
     y_range=SCORE_RANGE,
 )
 

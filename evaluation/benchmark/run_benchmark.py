@@ -30,6 +30,7 @@ from orchestrator import llm
 ASK_PATH = "/ask"
 ASK_MODE = "cloud"
 HTTP_OK = 200
+URL_SCHEMES = ("http", "https")
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 BASE_URL_VARIABLE = "SF_API_BASE"
 DEFAULT_TIMEOUT_SECONDS = 100.0  # per /ask request, above the server's 90 s cap
@@ -44,6 +45,8 @@ DEFAULT_SEARCH = "rag_engine.contrib.rag_search:search"
 MS_PER_SECOND = 1000
 LATENCY_DECIMALS = 1
 F1_DECIMALS = 4
+MAX_DELAY_SECONDS = (2**63 - 1) // 10**9  # time.sleep counts nanoseconds in 64 bits
+MAX_TIMEOUT_SECONDS = (2**31 - 1) // 10**3  # a socket timeout is a C int of milliseconds
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 TARGETS = ("mock", "real")
@@ -65,6 +68,8 @@ SYSTEM_PROMPT = (
 )
 NO_COLON = "--baseline-search must look like module:function, for example " + DEFAULT_SEARCH
 BAD_BASE_URL = "The base URL is not a valid URL."
+# No path in it: stdout may be unable to encode the folder name.
+WROTE_OUTPUTS = "run_benchmark: wrote results.csv, comparison.md, latency.png and accuracy.png"
 DESCRIPTION = "Benchmark the full system (POST /ask) against a plain RAG baseline."
 
 Search = Callable[..., Sequence[Any]]
@@ -73,6 +78,10 @@ Complete = Callable[..., str]
 
 class SearchLoadError(Exception):
     """--baseline-search names no importable function; the message is one friendly line."""
+
+
+class BaseUrlError(Exception):
+    """The base URL cannot be called; the message is one friendly line."""
 
 
 class QuestionsError(Exception):
@@ -192,10 +201,11 @@ def ask_baseline(search: Search, complete: Complete, question: str) -> Outcome:
     start = time.perf_counter()
     try:
         passages = list(search(question, tickers=None, k=TOP_K))[:TOP_K]
+        prompt = baseline_prompt(question, passages)
     except Exception as err:  # recorded on the row by type only; the run goes on
         return Outcome("", _elapsed_ms(start), f"search {type(err).__name__}")
     try:
-        answer = complete(SYSTEM_PROMPT, baseline_prompt(question, passages), tier=BASELINE_TIER)
+        answer = complete(SYSTEM_PROMPT, prompt, tier=BASELINE_TIER)
     except llm.LLMError as err:
         return Outcome("", _elapsed_ms(start), f"llm {err.kind}")
     return Outcome(answer, _elapsed_ms(start), "")
@@ -221,7 +231,8 @@ def result_row(question: Question, system_name: str, outcome: Outcome) -> dict[s
 
 
 def write_results(rows: list[dict[str, str]], path: Path) -> None:
-    with path.open("w", encoding="utf-8", newline="") as handle:
+    # An answer may hold a lone surrogate, which UTF-8 cannot encode; it is written as its escape.
+    with path.open("w", encoding="utf-8", errors="backslashreplace", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=RESULT_COLUMNS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
@@ -264,15 +275,28 @@ def resolve_base_url(flag: str | None) -> str:
     return os.environ.get(BASE_URL_VARIABLE) or DEFAULT_BASE_URL
 
 
-def _seconds(minimum_exclusive: bool) -> Callable[[str], float]:
+def open_client(base_url: str) -> httpx.Client:
+    """A client for the API that reads no proxy, certificate or login from the environment."""
+    try:
+        url = httpx.URL(base_url)
+        url.raw_host.decode("ascii").encode("idna")  # as the socket does when it looks the host up
+    except (httpx.InvalidURL, UnicodeError):
+        raise BaseUrlError(BAD_BASE_URL) from None
+    if url.scheme not in URL_SCHEMES or not url.host:
+        raise BaseUrlError(BAD_BASE_URL)
+    return httpx.Client(base_url=url, trust_env=False)
+
+
+def _seconds(minimum_exclusive: bool, maximum: int) -> Callable[[str], float]:
     def parse(text: str) -> float:
         try:
             value = float(text)
         except ValueError:
             value = math.nan
-        if not math.isfinite(value) or value < 0 or (minimum_exclusive and value == 0):
+        if not 0 <= value <= maximum or (minimum_exclusive and value == 0):  # nan fails too
             bound = "above 0" if minimum_exclusive else "0 or more"
-            raise argparse.ArgumentTypeError(f"must be a number of seconds {bound}")
+            limit = f"must be a number of seconds {bound}, at most {maximum}"
+            raise argparse.ArgumentTypeError(limit)
         return value
 
     return parse
@@ -289,8 +313,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--base-url")
     parser.add_argument("--baseline-search", default=DEFAULT_SEARCH)
-    parser.add_argument("--delay-seconds", type=_seconds(False), default=DEFAULT_DELAY_SECONDS)
-    parser.add_argument("--timeout-seconds", type=_seconds(True), default=DEFAULT_TIMEOUT_SECONDS)
+    delay, timeout = _seconds(False, MAX_DELAY_SECONDS), _seconds(True, MAX_TIMEOUT_SECONDS)
+    parser.add_argument("--delay-seconds", type=delay, default=DEFAULT_DELAY_SECONDS)
+    parser.add_argument("--timeout-seconds", type=timeout, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--target", choices=TARGETS, default="real")
     return parser
 
@@ -304,11 +329,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         search = load_search(args.baseline_search)
-        client = httpx.Client(base_url=resolve_base_url(args.base_url))
-    except SearchLoadError as err:
+        client = open_client(resolve_base_url(args.base_url))
+    except (SearchLoadError, BaseUrlError) as err:
         return _fail(str(err))
-    except httpx.InvalidURL:
-        return _fail(BAD_BASE_URL)
     options = {"delay_seconds": args.delay_seconds, "timeout_seconds": args.timeout_seconds}
     try:
         with client:
@@ -327,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(str(err))
     except OSError as err:
         return _fail(f"cannot write the results ({err.strerror})")
-    print(f"run_benchmark: wrote the results to {args.out_dir}")
+    print(WROTE_OUTPUTS)
     return 0
 
 
