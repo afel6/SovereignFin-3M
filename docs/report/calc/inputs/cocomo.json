@@ -49,7 +49,7 @@
     {"id": "PCAP", "name": "Programmer capability", "rating": "Nominal", "reason": "team estimate: undergraduate programmers"},
     {"id": "VEXP", "name": "Virtual machine experience", "rating": "Low", "reason": "Docker, PostgreSQL roles, Qdrant and LangGraph were new to most members"},
     {"id": "LEXP", "name": "Programming language experience", "rating": "Nominal", "reason": "Python was familiar"},
-    {"id": "MODP", "name": "Modern programming practices", "rating": "High", "reason": "tests first, a CI gate, written contracts and pull-request checks"},
+    {"id": "MODP", "name": "Modern programming practices", "rating": "High", "reason": "a tests-first rule, a CI gate, written contracts and pull-request checks"},
     {"id": "TOOL", "name": "Use of software tools", "rating": "Very High", "reason": "AI coding agents, CI, lint, format and coverage gates"},
     {"id": "SCED", "name": "Required development schedule", "rating": "Very Low", "reason": "13 calendar days against a nominal schedule of months: below 75 % of nominal, the table's lowest band"}
   ]

@@ -322,7 +322,7 @@ Staff = E / TDEV = 38.11 / 8.94 = 4.26 people
 | PCAP | Programmer capability | Nominal | 1.00 | team estimate: undergraduate programmers |
 | VEXP | Virtual machine experience | Low | 1.10 | Docker, PostgreSQL roles, Qdrant and LangGraph were new to most members |
 | LEXP | Programming language experience | Nominal | 1.00 | Python was familiar |
-| MODP | Modern programming practices | High | 0.91 | tests first, a CI gate, written contracts and pull-request checks |
+| MODP | Modern programming practices | High | 0.91 | a tests-first rule, a CI gate, written contracts and pull-request checks |
 | TOOL | Use of software tools | Very High | 0.83 | AI coding agents, CI, lint, format and coverage gates |
 | SCED | Required development schedule | Very Low | 1.23 | 13 calendar days against a nominal schedule of months: below 75 % of nominal, the table's lowest band |
 
