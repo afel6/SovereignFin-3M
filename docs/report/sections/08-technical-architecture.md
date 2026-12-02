@@ -185,8 +185,9 @@ cancelled)`. It returns a validated pydantic object or raises `LLMError` with on
 ### Local-first design: what leaves the machine
 
 Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on the machine
-(README, NFR-04). One thing leaves it: the call to the LLM provider over HTTPS. The plan call
-sends only the question (`orchestrator/prompts.py:62`). The answer call sends the question and
+(README, NFR-04). Questions and evidence leave it only in the calls to the LLM provider over
+HTTPS. The plan call sends only the question (`orchestrator/prompts.py:62`). The answer call
+sends the question and
 the evidence chosen for it (`orchestrator/prompts.py:80`). When only SQL rows or anomaly scores
 answer the question, a code template writes the answer, so no evidence leaves the machine
 (`orchestrator/nodes.py:309` to `:312`). The whole database is never sent. The app page and the
