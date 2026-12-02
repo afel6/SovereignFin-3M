@@ -67,7 +67,7 @@ question -> POST /ask
 - **Numeric match rate** (numeric rows): the share of answers with at least one number close to the known number. The other numbers in the answer are not checked.
 - **Mean token F1**: how many words the answer shares with the known answer, a short sentence. Extra words lower it, and the source markers in the system's answers count as words.
 - **Latency p50 and p95** in ms, over every row: the whole POST for the system, the search plus the LLM call for the baseline. The pause between calls is not counted.
-- **Errors**: rows that end in a timeout, a failed connection, an HTTP error or an LLM error. Such a row has an empty answer, numeric match 0 and token F1 0.0.
+- **Errors**: rows that end in a timeout, a failed connection or request, an HTTP error, an unreadable reply, a failed search or an LLM error. Such a row has an empty answer, numeric match 0 and token F1 0.0.
 
 <!-- source: evaluation/benchmark/results/comparison.md (Notes: latency and error rows); evaluation/benchmark/metrics.py and evaluation/benchmark/run_benchmark.py (definitions) -->
 
@@ -143,7 +143,7 @@ Target: real system. In this run:
 - **Size**: 30 questions, one run. There is no repeat and no confidence interval, so a small difference may be chance.
 - **Rate limit**: no published free-tier limit was found. The pause between calls is based on a community-reported, unofficial figure.
 - **Measures**: no measure checks that a database answer is correct. Token F1 measures wording. Numeric match accepts any close number in the answer. Citations are not scored.
-- **Known answers**: the 10-K ones are copied from the dataset. For the Dollar Tree store count and the Eli Lilly financing cash flow, the source passage alone does not clearly give the known answer. Neither system matched them.
+- **Known answers**: the 10-K ones come from the dataset; some restate its figure in a short sentence. For the Dollar Tree store count and the Eli Lilly financing cash flow, the source passage alone does not clearly give the known answer. Neither system matched them.
 
 <!-- source: evaluation/benchmark/results/comparison.md (Questions); evaluation/benchmark/questions.csv; evaluation/benchmark/results/results.csv; evaluation/benchmark/run_benchmark.py (rate limit comment); evaluation/benchmark/metrics.py; README.md (Known limitations); docs/tasks/M8-benchmark-and-presentation.md (Questions: dataset) -->
 
