@@ -256,7 +256,7 @@ State machine of one question, with clarify turns.
 
 ![h:560](../../report/diagrams/out/deployment.png)
 
-Deployment on one machine with every service on 127.0.0.1 and the LLM provider as the only outside service.
+One machine, every service on 127.0.0.1; the LLM provider is the only outside service the server calls.
 
 <!-- source: docs/report/diagrams/out/deployment.png; docs/report/sections/07-software-design.md -->
 

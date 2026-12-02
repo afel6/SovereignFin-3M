@@ -9,8 +9,8 @@ specification of the interfaces: the code builds to it, and tests check it. Data
 ![Architecture: layers of SovereignFin-3M](../diagrams/out/architecture.png)
 
 SovereignFin-3M is a layered system that runs on one machine. One Python process serves the
-API and runs the supervisor and the engines. Two containers hold the databases. One hosted
-service, the LLM provider, is the only part outside the machine. Every service listens on
+API and runs the supervisor and the engines. Two containers hold the databases. The server
+calls one service outside the machine, the hosted LLM provider. Every service listens on
 127.0.0.1 only (`docker-compose.yml`, `orchestrator/__main__.py:11`).
 
 | Layer | Parts | Files | Responsibility |
@@ -185,11 +185,14 @@ cancelled)`. It returns a validated pydantic object or raises `LLMError` with on
 ### Local-first design: what leaves the machine
 
 Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on the machine
-(README, NFR-04). One thing leaves it: the call to the LLM provider over HTTPS. The plan call
-sends only the question (`orchestrator/prompts.py:62`). The answer call sends the question and
+(README, NFR-04). Questions and evidence leave it only in the calls to the LLM provider over
+HTTPS. The plan call sends only the question (`orchestrator/prompts.py:62`). The answer call
+sends the question and
 the evidence chosen for it (`orchestrator/prompts.py:80`). When only SQL rows or anomaly scores
 answer the question, a code template writes the answer, so no evidence leaves the machine
-(`orchestrator/nodes.py:309` to `:312`). The whole database is never sent. The `local` mode,
+(`orchestrator/nodes.py:309` to `:312`). The whole database is never sent. The app page and the
+explorer load their fonts from Google Fonts; these requests hold no question and no evidence
+(`frontend/web/index.html`, `frontend/explorer/index.html`). The `local` mode,
 an Ollama model on the same machine, would keep the question on the machine too. It is a future
 option: until it is configured, a `local` request gets 503 "Local mode is not configured on this
 machine." (`orchestrator/llm.py:59`).
@@ -204,11 +207,11 @@ organisation (SH-3, the data controller) could load its own records:
 - **Article 4: processing that is limited and proportionate to its purpose.** A question reads
   only the columns and rows its named queries select (three of the five have a row limit), and
   the LLM receives only the question and that evidence, never the database.
-- **Article 9: transfer abroad.** The call to the hosted LLM provider is the only transfer out of
-  the machine. With synthetic data no personal data are transferred. With real invoice and
-  payment records, which can hold personal data, that call becomes a transfer that the adopter
-  must cover under Article 9 before using a provider outside Turkey. The alternative is the
-  local mode, which is not configured today.
+- **Article 9: transfer abroad.** The call to the hosted LLM provider is the only transfer of
+  questions and evidence out of the machine. With synthetic data no personal data are transferred.
+  With real invoice and payment records, which can hold personal data, that call becomes a
+  transfer that the adopter must cover under Article 9 before using a provider outside Turkey.
+  The alternative is the local mode, which is not configured today.
 - **Article 12: security measures.** The controls in the table above are the technical
   measures: the read-only role and named queries, services bound to 127.0.0.1, secrets kept out
   of replies and logs, and keys only in a git-ignored `.env`.

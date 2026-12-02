@@ -115,8 +115,8 @@ This diagram shows UC-06 (Review red flags) for the risk reviewer (ACT-2).
 1. The reviewer opens `http://127.0.0.1:8000/app`, and the server returns the built page
    (`orchestrator/dashboard/routes.py:84`).
 2. The page calls `probeHealth()` (`frontend/web/src/lib/source.ts:62`). If `GET /health`
-   answers, the page runs in live mode. If there is no reply, or the page was opened from disk,
-   it runs in recorded mode.
+   answers, the page runs in live mode. If there is no health reply (on GitHub Pages the request
+   gets a 404), or the page was opened from disk, it runs in recorded mode.
 3. In live mode the tab asks for `GET /api/dashboard/redflags`. On the first request the route
    builds the shape from the dashboard's named queries under the read-only role. Each of these
    queries binds the flag threshold 0.5 itself. The route then keeps the JSON bytes in memory
@@ -174,7 +174,8 @@ is an import or a call in the code.
   calls the four engines and the LLM client.
 - **Engines.** Retrieval uses Qdrant. Named queries and anomaly scores use PostgreSQL. The
   knowledge graph reads `data/kg` and borrows the retrieval embedder. The LLM client is the only
-  component that calls a service outside the machine (HTTPS).
+  server component that calls a service outside the machine (HTTPS); in the browser, the app page
+  also loads its fonts from Google Fonts.
 - **SQL guard.** It is a component with no incoming arrow, because no run-time component
   imports it.
 - The explorer page (`frontend/explorer`) is not drawn. It is a static file with recorded
@@ -184,7 +185,11 @@ is an import or a call in the code.
 
 ![Deployment diagram: one machine, services on 127.0.0.1](../diagrams/out/deployment.png)
 
-The system is deployed on one machine. Every service listens on 127.0.0.1 only.
+The live system runs on one machine. Every service listens on 127.0.0.1 only. Outside this diagram,
+GitHub Pages serves a static copy of the explorer and of the app page with its recorded snapshot
+(<https://afel6.github.io/SovereignFin-3M/>, pull request #17, 2 December 2026). No server of the
+project runs behind it; both pages load their fonts from Google Fonts, and the app page's
+`GET /health` gets a 404 there.
 
 - **Browser.** It shows the app page from `http://127.0.0.1:8000/app`, or the explorer opened
   from disk.
@@ -197,9 +202,9 @@ The system is deployed on one machine. Every service listens on 127.0.0.1 only.
   127.0.0.1:5432 with the volume `pgdata`, and `qdrant/qdrant:v1.20.2` on 127.0.0.1:6333 with
   the volume `qdrant_storage`.
 - **LLM provider (ACT-5).** The NVIDIA build API at `https://integrate.api.nvidia.com/v1`
-  (`orchestrator/llm.py:34`) is the only node outside the machine. The default fast model, which
-  writes the plan, is `nvidia/nemotron-3.5-bolt-e4b`. The default strong model, which writes the
-  answer, is `nvidia/nemotron-3-ultra-550b-a55b` (`orchestrator/llm.py:38` to `:41`). The
+  (`orchestrator/llm.py:34`) is the only node outside the machine in this diagram. The default fast
+  model, which writes the plan, is `nvidia/nemotron-3.5-bolt-e4b`. The default strong model, which
+  writes the answer, is `nvidia/nemotron-3-ultra-550b-a55b` (`orchestrator/llm.py:38` to `:41`). The
   variables `SF_LLM_FAST_MODEL` and `SF_LLM_STRONG_MODEL` can replace them. Only the question and
   the evidence chosen for it are sent there.
 

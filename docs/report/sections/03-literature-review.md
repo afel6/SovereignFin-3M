@@ -199,6 +199,7 @@ differently is how it treats data, evidence and its own claims:
    bootstrap interval finds significant at the 95% level and the exact McNemar test does not (p = 0.064)
    (`evaluation/core/results.md`).
 
-These differences come with limits that the comparison must keep in view: the ERP data are synthetic, the
+These differences come with limits that the comparison must keep in view: the ERP data are synthetic, the core
 benchmark is small (120 10-K questions and 15 of each database kind), every question goes to one free hosted LLM
-provider, and the system runs as a local demonstration only.
+provider, and the live system runs on one machine only (the public site replays recorded answers, 5.7). In the separate
+M8 benchmark (5.12) the system is ahead on numeric match, and plain RAG on text token F1 and latency.

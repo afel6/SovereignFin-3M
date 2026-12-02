@@ -54,11 +54,11 @@ Technical risks that remain:
   project (the first default ids returned HTTP 410, `cocomo.md`, driver VIRT). The client is OpenAI-compatible,
   so another provider is a configuration change; the local LLM mode is defined in the API contract but not yet
   configured or evaluated.
-- **Synthetic and small evaluation data.** The ERP data are synthetic, and the benchmark has 120 10-K questions
-  and 15 of each database kind (5.3). `evaluation/core/results.md` lists the answers that were wrong, among them
+- **Synthetic and small evaluation data.** The ERP data are synthetic, and the core benchmark has 120 10-K questions
+  and 15 of each database kind (5.3); the separate M8 benchmark has 30 questions and one run with each of two strong models (5.12). `evaluation/core/results.md` lists the answers that were wrong, among them
   several held-out questions about unpaid invoices.
 
-**Verdict: feasible.** The system exists, meets its measured targets on the benchmark and runs from the documented
+**Verdict: feasible.** The system exists, meets its measured targets on the core benchmark and runs from the documented
 commands; the main risk is the dependence on one hosted LLM provider.
 
 ## Legal feasibility
