@@ -49,7 +49,8 @@ How the increments ran:
 3. **Integration increments (activities H, I, J).** Evaluation re-runs, the benchmark and `verify.py`; the
    dashboard, the app UI and the answer stream, which were added as a new increment on 28 and 29 November; and the
    contributor modules, merged through pull requests #4, #5, #6, #11 and #12 on 30 November (merge commits
-   2053e4e, aa24b9e, 1186c67, 6f16549 and e174bfd). Milestone M1, "system complete", closed the software part.
+   2053e4e, aa24b9e, 1186c67, 6f16549 and e174bfd). Milestone M1, "system complete", closed the software part,
+   except the M6 Streamlit dashboard, which was merged later: pull request #14 on 1 December and #16 on 2 December.
 4. **Report increments (activities K to U).** The calculations, diagrams, analysis models, this report, the
    slides, the video and the submission follow the same pattern: each output is built from checked inputs and
    checked before the next step uses it.

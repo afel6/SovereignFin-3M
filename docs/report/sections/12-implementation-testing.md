@@ -69,7 +69,9 @@ a recorded 10-K answer with its cited passage (UC-10).
 The M6 Streamlit dashboard (`frontend/app.py`, added by pull request #14) with its chat, its Cloud or
 Local mode choice and its health panel, taken on 2026-12-01 at commit 43b4dbb (1280 × 800 pixels)
 against the project's mock API server, so the answer shown is the mock's sample text, not an answer of
-the live system.
+the live system. Pull request #16, merged on 2 December 2026, after the screenshot, added the chart
+panel (`frontend/charts.py`): the dashboard now also draws an answer's bar, line, pie or table chart,
+each with its rows in a data table.
 
 ## Test cases and test results
 
@@ -161,7 +163,11 @@ The gate's test step ran 12 min 56 s in the clone, with browser checks running o
 same time; the README gives about 6 minutes on a quiet machine. The dashboard pull request #14, merged
 on 1 Dec 2026, added tests for its dashboard (`frontend/tests/test_app.py` and
 `frontend/tests/test_health_panel.py`, and new cases in `frontend/tests/test_api_client.py`); they are
-part of the 5724 tests above. The app page's own tests (`npm test` and
+part of the 5724 tests above. The chart pull request #16, merged on 2 Dec 2026, after these runs,
+added `frontend/tests/test_charts.py` and changed `frontend/tests/test_app.py`; its new tests are not
+among the 5724. For its last commit, 7f65549 (the same files as the merge, d08b86a), the pull request
+reports 364 frontend tests passed and 1 deselected, and a gate run with 5759 tests passed, 156
+deselected and 97.63 % coverage. The app page's own tests (`npm test` and
 `npm run test:dist` in `frontend/web`) run in the repository's CI and were not run for this
 section.
 
