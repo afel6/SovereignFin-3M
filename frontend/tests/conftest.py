@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 from streamlit.testing.v1 import AppTest
 
@@ -110,3 +111,30 @@ def stop_this_run():
     # What a widget event does to a run that waits on the API: Streamlit stops it and
     # starts a new run at once.
     get_script_run_ctx().script_requests.request_stop()
+
+
+def chart_views(at):
+    """Each chart's Vega-Lite spec with the rows it plots, in page order."""
+    views = []
+    for chart in at.get("vega_lite_chart"):
+        # Streamlit sends the plotted rows as Arrow: a named dataset, or unnamed data.
+        tables = [dataset.data.data for dataset in chart.proto.datasets] or [chart.proto.data.data]
+        rows = [
+            row
+            for table in tables
+            for row in convert_arrow_bytes_to_pandas_df(table).to_dict("records")
+        ]
+        views.append((json.loads(chart.proto.spec), rows))
+    return views
+
+
+def luminance(colour):
+    """Relative luminance of a #rrggbb colour (WCAG 2)."""
+    channels = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(first, second):
+    high, low = sorted((luminance(first), luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
