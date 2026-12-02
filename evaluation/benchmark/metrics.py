@@ -12,9 +12,11 @@ P50, P95 = 50, 95
 ARTICLES = frozenset({"a", "an", "the"})
 
 # A number with optional "$" and "," groups; a full stop with no digit after it is not part of it.
-# It may carry a trailing "%" or be followed by a scale word.
+# It may start with its decimal point (not one that ends a word or a number, as in "No.5"), carry a
+# trailing "%" or be followed by a scale word.
 NUMBER = re.compile(
-    r"\$?(?P<value>\d[\d,]*(?:\.\d+)?)(?:\s*%|\s+(?P<scale>thousand|million|billion)\b)?",
+    r"\$?(?P<value>\d[\d,]*(?:\.\d+)?|(?<![\w.])\.\d+)"
+    r"(?:\s*%|\s+(?P<scale>thousand|million|billion)\b)?",
     re.IGNORECASE,
 )
 PUNCTUATION = str.maketrans("", "", string.punctuation)

@@ -23,6 +23,11 @@ BILLION_AND_A_FIFTH = 1_200_000_000
         ("3 and 12 and 40", 12, True),
         ("1.2 BILLION", BILLION_AND_A_FIFTH, True),
         ("12 thousand", 12_000, True),
+        ("101", 100, True),
+        (".5", 0.5, True),
+        (".5", 5, False),
+        ("$.50", 0.5, True),
+        ("No.5", 5, True),
     ],
 )
 def test_numeric_match(answer: str, gold: float, expected: bool) -> None:
