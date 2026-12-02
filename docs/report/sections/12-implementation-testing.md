@@ -171,10 +171,11 @@ comment on the pull request reports 364 frontend tests passed and 1 deselected, 
 5759 tests passed, 156 deselected and 97.63 % coverage. Pull requests #17, #18 and #19, merged after
 #16 on the same day, added `tests/test_pages_site.py` and the tests in `evaluation/benchmark/tests/`,
 which are not among the 5724 either; #19 reports a gate run at its last commit, 783649d (a branch
-without #16 and #17), with 5813 tests passed and 97.61 % coverage. Pull requests #21 and #23
-(`atlas_kv/contrib/tests/test_triples_sample.py`) and #24 to #26 (`evaluation/safety/tests/`), merged later
-that day, added tests that are not among the 5724 either; #23 reports a gate run on its branch (without #24
-to #26) with 5858 tests passed, 157 deselected and 97.63 % coverage. The app page's own tests (`npm test` and
+without #16 and #17), with 5813 tests passed and 97.61 % coverage. Pull requests #21
+(`atlas_kv/contrib/tests/test_triples_sample.py`; #23 changed one of its tests) and #24 to #26
+(`evaluation/safety/tests/`), merged later that day, added tests that are not among the 5724 either; #23
+reports a gate run on its branch (without #24 to #26) with 5858 tests passed, 157 deselected and 97.63 %
+coverage. The app page's own tests (`npm test` and
 `npm run test:dist` in `frontend/web`) run in the repository's CI and were not run for this
 section.
 
