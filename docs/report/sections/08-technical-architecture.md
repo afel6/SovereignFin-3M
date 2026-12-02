@@ -189,7 +189,9 @@ Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on
 sends only the question (`orchestrator/prompts.py:62`). The answer call sends the question and
 the evidence chosen for it (`orchestrator/prompts.py:80`). When only SQL rows or anomaly scores
 answer the question, a code template writes the answer, so no evidence leaves the machine
-(`orchestrator/nodes.py:309` to `:312`). The whole database is never sent. The `local` mode,
+(`orchestrator/nodes.py:309` to `:312`). The whole database is never sent. The app page and the
+explorer load their fonts from Google Fonts; these requests hold no question and no evidence
+(`frontend/web/index.html`, `frontend/explorer/index.html`). The `local` mode,
 an Ollama model on the same machine, would keep the question on the machine too. It is a future
 option: until it is configured, a `local` request gets 503 "Local mode is not configured on this
 machine." (`orchestrator/llm.py:59`).

@@ -75,7 +75,7 @@ Each objective has a measurable target. The requirements that carry it are liste
 | Real company ERP data and connectors to ERP products | Real records hold personal and confidential data (KVKK). The project uses a seeded synthetic generator instead. |
 | User accounts, log-in and roles | The system runs for one user on one machine and listens on 127.0.0.1 only. |
 | Writing to the ERP data | Every question is read-only by design (NFR-05). |
-| Hosting on a server or in the cloud | Local-first is a core objective (O3). Nothing is deployed. |
+| Hosting on a server or in the cloud | Local-first is a core objective (O3). The live system runs on one machine and is not deployed; the public GitHub Pages site is a static copy of recorded answers with no server behind it (5.7). |
 | A local language model ("local" mode) | Planned as a future option. Until it is configured, a "local" request gets 503 "Local mode is not configured on this machine." |
 | Serving scores from the graph neural network | It scored lower than the gradient-boosted trees, so it stays an evaluated alternative. |
 | AtlasKV inside the live system | Its training needs a large GPU. It is a separate notebook study and has not been run yet. |

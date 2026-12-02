@@ -50,7 +50,10 @@ How the increments ran:
    dashboard, the app UI and the answer stream, which were added as a new increment on 28 and 29 November; and the
    contributor modules, merged through pull requests #4, #5, #6, #11 and #12 on 30 November (merge commits
    2053e4e, aa24b9e, 1186c67, 6f16549 and e174bfd). Milestone M1, "system complete", closed the software part,
-   except the M6 Streamlit dashboard, which was merged later: pull request #14 on 1 December and #16 on 2 December.
+   except three parts merged later: the M6 Streamlit dashboard (pull request #14 on 1 December and #16 on
+   2 December), the static GitHub Pages copy of the recorded pages (#17, 2 December) and the M8 benchmark against
+   plain RAG (#18, #19 and #20, 2 December). The maintainer (afel6) built the last two with Claude Code; the
+   M8 contributor did not build M8.
 4. **Report increments (activities K to U).** The calculations, diagrams, analysis models, this report, the
    slides, the video and the submission follow the same pattern: each output is built from checked inputs and
    checked before the next step uses it.
@@ -176,11 +179,11 @@ RET/FTR = record element types for ILF/EIF, file types referenced for EI/EO/EQ.
 | ILF-8 | ILF | Conversation threads (answering checkpoints per thread_id) | `orchestrator/startup.py:17`<br>`docs/contracts.md#ask-request` | 1 | 5 | Low | 7 |
 | EIF-1 | EIF | Company reference list (`tickers.csv`) | `data_pipeline/reference/tickers.csv`<br>`docs/contracts.md#cleaned-output-schema` | 1 | 4 | Low | 5 |
 | EIF-2 | EIF | Evaluation results and `verify.py` claims | `docs/contracts.md#dashboard-shapes` | 2 | 10 | Low | 5 |
-| EI-1 | EI | Download and clean the 10-K dataset | `README.md:101`<br>`data_pipeline/contract/build_reference.py`<br>`docs/contracts.md#raw-input` | 2 | 7 | Average | 4 |
-| EI-2 | EI | Generate and load the ERP data | `README.md:102`<br>`README.md:108`<br>`data_pipeline/synth/__main__.py`<br>`database/rebuild.py` | 3 | 20 | High | 6 |
-| EI-3 | EI | Build the passage index | `rag_engine/api.py:294`<br>`README.md:118` | 2 | 7 | Average | 4 |
-| EI-4 | EI | Train the anomaly model and store scores | `rdl_engine/api.py:59`<br>`README.md:109` | 4 | 8 | High | 6 |
-| EI-5 | EI | Build the knowledge graph | `atlas_kv/build.py:327`<br>`README.md:119` | 6 | 10 | High | 6 |
+| EI-1 | EI | Download and clean the 10-K dataset | `README.md:103`<br>`data_pipeline/contract/build_reference.py`<br>`docs/contracts.md#raw-input` | 2 | 7 | Average | 4 |
+| EI-2 | EI | Generate and load the ERP data | `README.md:104`<br>`README.md:110`<br>`data_pipeline/synth/__main__.py`<br>`database/rebuild.py` | 3 | 20 | High | 6 |
+| EI-3 | EI | Build the passage index | `rag_engine/api.py:294`<br>`README.md:120` | 2 | 7 | Average | 4 |
+| EI-4 | EI | Train the anomaly model and store scores | `rdl_engine/api.py:59`<br>`README.md:111` | 4 | 8 | High | 6 |
+| EI-5 | EI | Build the knowledge graph | `atlas_kv/build.py:327`<br>`README.md:121` | 6 | 10 | High | 6 |
 | EO-1 | EO | Answer a question with citations and a chart (POST /ask, also sent as events by POST /ask/stream) | `docs/contracts.md#ask-request`<br>`docs/contracts.md#ask-response`<br>`docs/contracts.md#ask-trace`<br>`docs/contracts.md#chart-spec`<br>`docs/contracts.md#ask-stream` | 9 | 21 | High | 7 |
 | EO-2 | EO | Dashboard summary totals | `docs/contracts.md#dashboard-shapes`<br>`database/queries/dash_summary.sql` | 3 | 13 | Average | 5 |
 | EO-3 | EO | Red-flags panel (heatmap, top flags, reasons, windows, exhibit) | `docs/contracts.md#dashboard-shapes`<br>`database/queries/dash_top_flags.sql`<br>`database/queries/dash_exhibit.sql` | 4 | 30 | High | 7 |

@@ -34,7 +34,7 @@ marked in 5.11 as a team estimate or with its source.
 |---|---|---|
 | Size and effort | 138.32 adjusted function points; 17.73 person-months by intermediate COCOMO, which models a conventional team without AI tools | `calc/out/fpa.md`, `cocomo.md` (5.5) |
 | Schedule | Critical path 11.433 of 12 working days; P(finish by 6 Dec) = 92.6 %, for the real schedule worked with AI coding agents | `calc/out/schedule.md` (5.5) |
-| Cited 10-K answers | Strict numeric match 0.920 on the benchmark (target at least 0.6) | `evaluation/core/results.md` |
+| Cited 10-K answers | Strict numeric match 0.920 on the core benchmark (target at least 0.6) | `evaluation/core/results.md` |
 | Response time | p95 without rate-limit backoff 7.1 s over the 150 core questions and 6.5 s over all 260 system questions (target at most 15 s) | 7.1 s: `evaluation/core/runs.csv`, claim `core.system.p95_excl_429_s` of `python verify.py`; 6.5 s: `evaluation/core/results.md` |
 | Retrieval | Recall@5 0.911 with the company filter, 0.868 without, on 1782 test questions that name the company | `evaluation/retrieval/results_test.md` |
 | Anomaly ranking | Test AUPRC 0.999 for the gradient-boosted trees against 0.168 for fixed rules, on anomalies injected into the synthetic data | `evaluation/rdl/results.md` |

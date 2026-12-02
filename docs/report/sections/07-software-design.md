@@ -115,8 +115,8 @@ This diagram shows UC-06 (Review red flags) for the risk reviewer (ACT-2).
 1. The reviewer opens `http://127.0.0.1:8000/app`, and the server returns the built page
    (`orchestrator/dashboard/routes.py:84`).
 2. The page calls `probeHealth()` (`frontend/web/src/lib/source.ts:62`). If `GET /health`
-   answers, the page runs in live mode. If there is no reply, or the page was opened from disk,
-   it runs in recorded mode.
+   answers, the page runs in live mode. If there is no health reply (on GitHub Pages the request
+   gets a 404), or the page was opened from disk, it runs in recorded mode.
 3. In live mode the tab asks for `GET /api/dashboard/redflags`. On the first request the route
    builds the shape from the dashboard's named queries under the read-only role. Each of these
    queries binds the flag threshold 0.5 itself. The route then keeps the JSON bytes in memory
@@ -184,7 +184,11 @@ is an import or a call in the code.
 
 ![Deployment diagram: one machine, services on 127.0.0.1](../diagrams/out/deployment.png)
 
-The system is deployed on one machine. Every service listens on 127.0.0.1 only.
+The live system runs on one machine. Every service listens on 127.0.0.1 only. Outside this diagram,
+GitHub Pages serves a static copy of the explorer and of the app page with its recorded snapshot
+(<https://afel6.github.io/SovereignFin-3M/>, pull request #17, 2 December 2026). No server of the
+project runs behind it; both pages load their fonts from Google Fonts, and the app page's
+`GET /health` gets a 404 there.
 
 - **Browser.** It shows the app page from `http://127.0.0.1:8000/app`, or the explorer opened
   from disk.
