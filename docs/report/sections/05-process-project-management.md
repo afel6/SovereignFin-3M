@@ -50,10 +50,12 @@ How the increments ran:
    dashboard, the app UI and the answer stream, which were added as a new increment on 28 and 29 November; and the
    contributor modules, merged through pull requests #4, #5, #6, #11 and #12 on 30 November (merge commits
    2053e4e, aa24b9e, 1186c67, 6f16549 and e174bfd). Milestone M1, "system complete", closed the software part,
-   except three parts merged later: the M6 Streamlit dashboard (pull request #14 on 1 December and #16 on
-   2 December), the static GitHub Pages copy of the recorded pages (#17, 2 December) and the M8 benchmark against
-   plain RAG (#18, #19 and #20, 2 December). The maintainer (afel6) built the last two with Claude Code; the
-   M8 contributor did not build M8.
+   except five parts merged later: the M6 Streamlit dashboard (pull request #14 on 1 December and #16 on
+   2 December) and, on 2 December, the static GitHub Pages copy of the recorded pages (#17), the M8 benchmark
+   against plain RAG (#18, #19 and #20, and its small-model run #22), the M5 live sample (#21, replaced by #23) and
+   the M7 safety suite (#24, #25 and #26). The maintainer (afel6) made #17 to #22 and #24 to #26 with Claude Code;
+   the M7 and M8 contributors did not build M7 and M8, but seven M7 cases contain test inputs pushed by the M7
+   contributor on 26 November. The M5 contributor made #23.
 4. **Report increments (activities K to U).** The calculations, diagrams, analysis models, this report, the
    slides, the video and the submission follow the same pattern: each output is built from checked inputs and
    checked before the next step uses it.
