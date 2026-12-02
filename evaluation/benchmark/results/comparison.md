@@ -1,34 +1,30 @@
 # Benchmark: full system against plain RAG
 
-- Target: mock server
+- Target: real system
 - Run date: 2026-12-02
-- Strong model (SF_LLM_STRONG_MODEL): default
-- Fast model (SF_LLM_FAST_MODEL): default
-- LLM provider (SF_LLM_PROVIDER): stub
+- Strong model (SF_LLM_STRONG_MODEL): nvidia/nemotron-3-ultra-550b-a55b
+- Fast model (SF_LLM_FAST_MODEL): nvidia/nemotron-3.5-bolt-e4b
+- LLM provider (SF_LLM_PROVIDER): nvidia
 - Questions: 30 (12 numeric, 10 text, 4 sql, 4 anomaly)
-
-The system answers come from the mock server, which picks a canned reply by keyword, so these numbers test the benchmark itself and say nothing about answer quality.
-
-SF_LLM_PROVIDER is stub: no baseline answer comes from a language model, so the baseline scores, errors and latency say nothing about its quality or speed.
 
 ## System against baseline
 
 | Measure | System | Baseline |
 |---|---|---|
-| Numeric match rate (numeric rows) | 0.00 | 0.00 |
-| Mean token F1 (text rows) | 0.012 | 0.000 |
-| Latency p50 (ms) | 3.6 | 1184.5 |
-| Latency p95 (ms) | 5.9 | 1475.9 |
-| Errors | 0 | 30 |
+| Numeric match rate (numeric rows) | 0.83 | 0.67 |
+| Mean token F1 (text rows) | 0.734 | 0.958 |
+| Latency p50 (ms) | 3951.9 | 3103.9 |
+| Latency p95 (ms) | 8042.3 | 6929.1 |
+| Errors | 0 | 0 |
 
 ## Per category
 
 | Category | Questions | System mean token F1 | Baseline mean token F1 | System numeric match rate | Baseline numeric match rate |
 |---|---|---|---|---|---|
-| numeric | 12 | 0.000 | 0.000 | 0.00 | 0.00 |
-| text | 10 | 0.012 | 0.000 | n/a | n/a |
-| sql | 4 | 0.018 | 0.000 | n/a | n/a |
-| anomaly | 4 | 0.079 | 0.000 | n/a | n/a |
+| numeric | 12 | 0.586 | 0.635 | 0.83 | 0.67 |
+| text | 10 | 0.734 | 0.958 | n/a | n/a |
+| sql | 4 | 0.170 | 0.367 | n/a | n/a |
+| anomaly | 4 | 0.085 | 0.323 | n/a | n/a |
 
 ## Notes
 
