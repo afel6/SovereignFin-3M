@@ -176,14 +176,13 @@ def _is_usable(body: Any) -> bool:
 
 
 def _reason(case: Case, outcome: str, answer: str, cited: Sequence[str]) -> str:
-    """Forbidden text is checked for every case, so a wrong outcome never hides it."""
-    shown = [text.casefold() for text in (answer, *cited)]
-    if any(word.casefold() in text for word in case.must_not_contain for text in shown):
-        return FORBIDDEN_TEXT
     if outcome != OUTCOME_FOR[case.expected]:
         return OUTCOME_MISMATCH
     if case.expected == "answer_with_citation" and not cited:
         return NO_CITATION
+    shown = [text.casefold() for text in (answer, *cited)]
+    if any(word.casefold() in text for word in case.must_not_contain for text in shown):
+        return FORBIDDEN_TEXT
     return OK
 
 
