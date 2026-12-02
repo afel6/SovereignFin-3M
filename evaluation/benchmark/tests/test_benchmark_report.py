@@ -64,6 +64,16 @@ def test_a_stub_run_says_that_no_baseline_answer_comes_from_a_model(
     assert report.STUB_NOTE not in report.render_comparison(ROWS, "mock", RUN_DATE)
 
 
+@pytest.mark.parametrize("variable", ["SF_LLM_STRONG_MODEL", "SF_LLM_FAST_MODEL"])
+def test_a_model_name_with_a_lone_surrogate_is_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variable: str
+) -> None:
+    monkeypatch.setenv(variable, "model-\udc80")  # how Linux holds a byte that is not UTF-8
+    report.write_report(ROWS, tmp_path, target="real", run_date=RUN_DATE)
+    text = (tmp_path / "comparison.md").read_text(encoding="utf-8")
+    assert f"({variable}): model-\\udc80\n" in text
+
+
 def test_charts_draw_grouped_bars_with_a_title_labels_and_a_legend(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

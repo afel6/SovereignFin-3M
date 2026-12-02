@@ -216,5 +216,7 @@ def write_charts(summaries: dict[str, Summary], out_dir: Path) -> None:
 def write_report(rows: Sequence[Row], out_dir: Path, *, target: str, run_date: date) -> None:
     """comparison.md, latency.png and accuracy.png in out_dir."""
     text = render_comparison(rows, target, run_date)
-    (out_dir / "comparison.md").write_text(text, encoding="utf-8", newline="\n")
+    path = out_dir / "comparison.md"
+    # A setting may hold a lone surrogate, which UTF-8 cannot encode; it is written as its escape.
+    path.write_text(text, encoding="utf-8", errors="backslashreplace", newline="\n")
     write_charts({name: summarize(rows, name) for name in SYSTEMS}, out_dir)

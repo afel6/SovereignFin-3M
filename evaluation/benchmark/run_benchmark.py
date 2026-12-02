@@ -280,9 +280,10 @@ def open_client(base_url: str) -> httpx.Client:
     try:
         url = httpx.URL(base_url)
         url.raw_host.decode("ascii").encode("idna")  # as the socket does when it looks the host up
+        usable = url.scheme in URL_SCHEMES and url.host != ""  # reading host decodes punycode
     except (httpx.InvalidURL, UnicodeError):
-        raise BaseUrlError(BAD_BASE_URL) from None
-    if url.scheme not in URL_SCHEMES or not url.host:
+        usable = False
+    if not usable:
         raise BaseUrlError(BAD_BASE_URL)
     return httpx.Client(base_url=url, trust_env=False)
 

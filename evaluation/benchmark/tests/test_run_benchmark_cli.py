@@ -45,29 +45,29 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return SimpleNamespace(recorder=recorder, stub=stub, sent=sent)
 
 
-def arguments(questions: Path, out_dir: Path, *flags: str) -> list[str]:
+def arguments(
+    questions: Path, out_dir: Path, *flags: str, search: str = "fake_search:search"
+) -> list[str]:
     required = ["--questions", str(questions), "--out-dir", str(out_dir)]
-    return [*required, "--baseline-search", "fake_search:search", *flags]
+    return [*required, "--baseline-search", search, *flags]
 
 
 def test_cli_rejects_a_baseline_search_without_a_colon(questions, tmp_path, capsys) -> None:
-    argv = ["--questions", str(questions), "--out-dir", str(tmp_path / "out")]
-    assert rb.main([*argv, "--baseline-search", "nocolon"]) == 1
+    assert rb.main(arguments(questions, tmp_path / "out", search="nocolon")) == 1
     captured = capsys.readouterr()
     assert len((captured.out + captured.err).strip().splitlines()) == 1
     assert not (tmp_path / "out").exists()
 
 
 def test_cli_rejects_a_function_that_cannot_be_imported(questions, tmp_path, capsys) -> None:
-    argv = ["--questions", str(questions), "--out-dir", str(tmp_path / "out")]
-    assert rb.main([*argv, "--baseline-search", "json:no_such_function"]) == 1
+    assert rb.main(arguments(questions, tmp_path / "out", search="json:no_such_function")) == 1
     captured = capsys.readouterr()
     assert len((captured.out + captured.err).strip().splitlines()) == 1
 
 
 def test_cli_reports_a_missing_questions_file_in_one_line(tmp_path, capsys) -> None:
-    argv = ["--questions", str(tmp_path / "missing.csv"), "--out-dir", str(tmp_path / "out")]
-    assert rb.main([*argv, "--baseline-search", "json:dumps"]) == 1
+    argv = arguments(tmp_path / "missing.csv", tmp_path / "out", search="json:dumps")
+    assert rb.main(argv) == 1
     captured = capsys.readouterr()
     assert len((captured.out + captured.err).strip().splitlines()) == 1
 
@@ -96,8 +96,7 @@ def test_cli_reports_a_missing_questions_file_in_one_line(tmp_path, capsys) -> N
 def test_cli_reports_an_unusable_questions_file_in_one_line(tmp_path, capsys, lines) -> None:
     path = tmp_path / "questions.csv"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    argv = ["--questions", str(path), "--out-dir", str(tmp_path / "out")]
-    assert rb.main([*argv, "--baseline-search", "json:dumps"]) == 1
+    assert rb.main(arguments(path, tmp_path / "out", search="json:dumps")) == 1
     captured = capsys.readouterr()
     assert len((captured.out + captured.err).strip().splitlines()) == 1
     assert not (tmp_path / "out").exists()
@@ -180,11 +179,12 @@ def test_cli_success_line_prints_on_a_stdout_that_cannot_encode_the_folder(
     [
         "http://host:x",
         "http://a..b",
+        "http://xn--zz",
         "http://host/\ud83d",
         "http://",
         "localhost:8059",
     ],
-    ids=["bad-port", "empty-label", "lone-surrogate", "no-host", "no-scheme"],
+    ids=["bad-port", "empty-label", "bad-punycode", "lone-surrogate", "no-host", "no-scheme"],
 )
 def test_cli_rejects_a_base_url_that_is_not_a_url(
     cli, questions, tmp_path, capsys, base_url
