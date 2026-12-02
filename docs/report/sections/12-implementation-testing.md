@@ -259,7 +259,8 @@ question back are expected.
 
 Task M5's extractor takes knowledge triples from 10-K passages with a language model; the measured system does
 not import it. Its first live sample was 12 triples from 20 rows (pull request #21, afel6 with Claude Code).
-Pull request #23 by the M5 contributor (mohammeddf503-beep), merged on 2 Dec 2026, replaced it with 30 triples
+Pull request #23 by the M5 contributor (mohammeddf503-beep), which states that a coding agent ran the extractor
+and drew the 20 rows, merged on 2 Dec 2026, replaced it with 30 triples
 from the first 40 rows of the cleaned file, with one row-level HTTP error
 (`atlas_kv/contrib/samples/triples_sample.csv`). Its precision is contributor-reported: the contributor judged
 by hand 20 rows drawn at random and found 14 correct (14 of 20, 70 %). The pull request does not name the 20
