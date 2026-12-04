@@ -1,6 +1,6 @@
 # SovereignFin-3M
 
-Local-first financial question answering (university team project). A LangGraph supervisor routes an analyst's question to:
+Local-first financial question answering. A LangGraph supervisor routes an analyst's question to:
 
 - **Retrieval** over SEC 10-K question/answer snippets (Qdrant, dense + BM25)
 - **Named read-only SQL** over a synthetic ERP database (PostgreSQL)
