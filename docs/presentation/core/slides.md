@@ -83,15 +83,25 @@ question -> POST /ask (FastAPI, bound to 127.0.0.1)
 
 ---
 
-# Analysis models: activity diagram of UC-01
+# Analysis models: activity diagram of UC-01 (1 of 2)
 
-<style scoped>section { font-size: 20px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+<style scoped>section { font-size: 20px; padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
 
-![h:560](../../report/diagrams/out/activity-uc01-ask.png)
+![h:620](img/activity-uc01-ask-top.png)
+
+<!-- source: img/activity-uc01-ask-top.png = rows 0-2251 (top half, down to the join bar of the parallel tools) of docs/report/diagrams/out/activity-uc01-ask.png; docs/report/sections/06-analysis-models.md -->
+
+---
+
+# Analysis models: activity diagram of UC-01 (2 of 2)
+
+<style scoped>section { font-size: 20px; padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:580](img/activity-uc01-ask-bottom.png)
 
 Screen, route, run the chosen tools in parallel, write, check, chart.
 
-<!-- source: docs/report/diagrams/out/activity-uc01-ask.png; docs/report/sections/06-analysis-models.md -->
+<!-- source: img/activity-uc01-ask-bottom.png = rows 2252-4441 (bottom half) of docs/report/diagrams/out/activity-uc01-ask.png; docs/report/sections/06-analysis-models.md -->
 
 ---
 
@@ -201,21 +211,27 @@ Whether a question is refused, not found, sent back for clarification or answere
 
 ---
 
-# Design: class diagram of the engines
+# Design: class diagram of the engines (1 of 2)
 
-<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+<style scoped>section { padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
 
-![h:590](../../report/diagrams/out/class-engines.png)
+![h:620](img/class-engines-top.png)
 
-<!-- source: docs/report/diagrams/out/class-engines.png (retrieval, SQL, anomaly scores, knowledge graph); docs/report/sections/07-software-design.md -->
+<!-- source: img/class-engines-top.png = rows 0-1073 (top part, above the rag_engine package) of docs/report/diagrams/out/class-engines.png (retrieval, SQL, anomaly scores, knowledge graph); docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: class diagram of the engines (2 of 2)
+
+<style scoped>section { padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:620](img/class-engines-bottom.png)
+
+<!-- source: img/class-engines-bottom.png = rows 1074-2581 (bottom part, from the rag_engine package) of docs/report/diagrams/out/class-engines.png; docs/report/sections/07-software-design.md -->
 
 ---
 
 # Design: one question in sequence
-
-<style scoped>section { font-size: 21px; }</style>
-
-![bg right:42% 78%](../../report/diagrams/out/sequence-ask.png)
 
 1. The page sends `POST /ask/stream`; the API checks the body and starts the graph
 2. Screen the question, then the fast model plans the route
@@ -224,7 +240,29 @@ Whether a question is refused, not found, sent back for clarification or answere
 5. The check removes sentences whose figures the evidence does not hold
 6. Each step is streamed to the page as it starts and ends, then the answer
 
+The next two slides show the sequence diagram in two parts.
+
 <!-- source: docs/report/diagrams/out/sequence-ask.png; docs/report/sections/07-software-design.md (Sequence diagram: a question through POST /ask/stream) -->
+
+---
+
+# Design: one question in sequence (1 of 2)
+
+<style scoped>section { padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:620](img/sequence-ask-top.png)
+
+<!-- source: img/sequence-ask-top.png = rows 0-1583 (top part, up to the "Decision.routes chosen" branch) of docs/report/diagrams/out/sequence-ask.png; docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: one question in sequence (2 of 2)
+
+<style scoped>section { padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:620](img/sequence-ask-bottom.png)
+
+<!-- source: img/sequence-ask-bottom.png = rows 1584-3772 (bottom part, from the "Decision.routes chosen" branch) of docs/report/diagrams/out/sequence-ask.png; docs/report/sections/07-software-design.md -->
 
 ---
 
@@ -309,7 +347,7 @@ Scores 1 (poor) to 5 (best) for each criterion; a higher score is always better,
 
 - Local-first hybrid (chosen): 0.25 × 5 + 0.2 × 4 + 0.2 × 4 + 0.15 × 4 + 0.1 × 2 + 0.05 × 4 + 0.05 × 3 = 4.00
 - Ranking: 1. Local-first hybrid (chosen) 4.00; 2. Rules-only BI and audit 3.70; 3. Fully hosted cloud 3.55; 4. One LLM over whole documents, no retrieval 2.35
-- The hybrid answers filing and ledger questions with cited evidence and keeps the data on the machine; rules-only gives no answers for filing questions, the hosted cloud sends all ledgers and filings out of the organisation, one LLM over whole documents has no grounding to rows
+- The hybrid answers filing and ledger questions with citations and keeps the data on the machine; rules-only cannot answer filing questions, the hosted cloud sends ledgers and filings out of the organisation, one LLM over whole documents has no grounding to rows
 
 <!-- source: docs/report/calc/out/matrix.md, written by `uv run --no-sync python -m docs.report.calc.build`; advantages and disadvantages: docs/report/sections/09-alternative-approaches.md -->
 
@@ -477,7 +515,7 @@ System vs **plain dense RAG** (dense-only top 5, one strong-model call, no check
 - Citation correct difference +0.075, and the two paired tests disagree: the bootstrap 95% CI +0.008 to +0.142 excludes zero (**significant at the 95% level**); exact McNemar on the 14 vs 5 questions only one arm got right gives **p = 0.064, not significant**
 - The system is slower (2 calls vs 1). Latency leaves out pacing waits, and no ask here waited after a rate-limit reply. p50 about 16% (system) and 33% (baseline) above the previous run (688a60a); the code changed between the runs, and the free service's latency varies from run to run
 
-![bg right:30% fit](../../../evaluation/core/accuracy.png)
+![bg right:30% 90%](../../../evaluation/core/accuracy.png)
 
 <!-- source: evaluation/core/results.md (run at a009cad; "10-K questions" table: lenient match for numeric match (n=80), cite correct, not found, wrong, p50/p95; Method: the baseline makes one model call with no answer check; "Paired comparisons on 10-K questions", system minus baseline: numeric_match +0.053, CI -0.013 to +0.133, p 0.289; citation_correct +0.075, CI +0.008 to +0.142, 14 / 5, McNemar p 0.064, verdict "significant at the 95% level" from the CI; Method: "Latency excludes the harness's own pacing waits"). evaluation/core/arms.py (BASELINE_K = 5: dense top 5). evaluation/core/runs.csv (backoff_429_ms is 0 on the latest row of every 10-K system and baseline ask). Previous run: evaluation/core/results.md at be55c15 (results of 688a60a; commits of the development history), "10-K questions" table p50; the rise is this run's p50 over that one, rounded. -->
 
