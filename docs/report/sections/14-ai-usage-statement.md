@@ -31,7 +31,10 @@ the lint and coverage gate, `python verify.py`, the calculation tests that pin e
 calculation outputs, never retyped), and a DOI or official-page lookup for every reference. Then
 by the student named in the last column, who reviewed and verified that part. Pull requests #17 to #22
 and #24 to #26 (2 December 2026) are the exception: each states that nothing in it was verified by hand;
-separate AI review agents checked them. Pull request #23 is an exception in part: the only hand check it
+separate AI review agents checked them. After the merges, a group member (tahaelsanfaz) reviewed #17 and #20
+and left comments on those pull requests on 3 December 2026 that report the checks (member-reported): on #17,
+the three published demo pages checked in Chrome; on #20, 10 of the 30 benchmark questions reviewed
+independently (7 pass, 1 inconclusive, 2 fail; see 5.12). Pull request #23 is an exception in part: the only hand check it
 states is its contributor's reading of 20 sample rows, which is contributor-reported and not an AI check.
 An AI agent also checked #23 before its merge.
 
