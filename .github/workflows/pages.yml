@@ -1,6 +1,7 @@
 name: pages
-# Publishes the two offline pages (recorded answers explorer, app page on its recorded snapshot) and a
-# landing page as a static GitHub Pages site. No server and no keys: the pages replay recorded answers.
+# Publishes the two offline pages (recorded answers explorer, app page on its recorded snapshot), the
+# finance dashboards preview and a landing page as a static GitHub Pages site. No server and no keys:
+# the first two pages replay recorded answers; the preview shows figures read once from the demo database.
 on:
   push:
     branches: [main]
@@ -25,13 +26,14 @@ jobs:
           persist-credentials: false
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Assemble the site
-        # Each page inlines its scripts and data and loads no other file from this site, so these three copies are the whole site.
+        # Each page inlines its scripts and data and loads no other file from this site, so these four copies are the whole site.
         run: |
           set -euo pipefail
-          mkdir -p _site/explorer _site/app
+          mkdir -p _site/explorer _site/app _site/finance
           cp .github/pages/index.html _site/index.html
           cp frontend/explorer/index.html _site/explorer/index.html
           cp frontend/web/dist/index.html _site/app/index.html
+          cp frontend/finance-preview/index.html _site/finance/index.html
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site/

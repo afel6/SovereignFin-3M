@@ -24,10 +24,11 @@ SITE_COPIES = {
     ".github/pages/index.html": "_site/index.html",
     "frontend/explorer/index.html": "_site/explorer/index.html",
     "frontend/web/dist/index.html": "_site/app/index.html",
+    "frontend/finance-preview/index.html": "_site/finance/index.html",
 }
 ASSEMBLE = [
     "set -euo pipefail",
-    "mkdir -p _site/explorer _site/app",
+    "mkdir -p _site/explorer _site/app _site/finance",
     *(f"cp {source} {target}" for source, target in SITE_COPIES.items()),
 ]
 ACTIONS = ["checkout", "configure-pages", "upload-pages-artifact", "deploy-pages"]
@@ -105,7 +106,7 @@ def test_landing_says_recorded_and_loads_nothing() -> None:
     assert NOTICE in landing
     assert [token for token in LOADERS if token in landing.lower()] == []
     links = set(re.findall(r'href="([^"]+)"', landing))
-    assert links == {"explorer/", "app/", REPO_URL, f"{REPO_URL}#run-it-from-scratch"}
+    assert links == {"explorer/", "app/", "finance/", REPO_URL, f"{REPO_URL}#run-it-from-scratch"}
 
 
 def test_pages_declare_an_empty_icon() -> None:
@@ -113,7 +114,7 @@ def test_pages_declare_an_empty_icon() -> None:
     assert [page for page in SITE_COPIES if ICON not in _read(ROOT / page)] == []
 
 
-def test_site_is_exactly_the_three_pages() -> None:
+def test_site_is_exactly_the_four_pages() -> None:
     # catches any other command (cp -r, rsync, a second run step) and an upload of another folder
     assert _blocks("run") == [("|", ASSEMBLE)]
     assert _blocks("path") == [("_site/", [])]
