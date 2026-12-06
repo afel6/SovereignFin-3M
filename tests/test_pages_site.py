@@ -1,11 +1,16 @@
 """The demo site: the landing page names each page's recording; the site is only those pages."""
 
+import errno
 import importlib.util
 import json
 import re
+import shutil
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 from frontend.explorer.tests.conftest import read_data
 
@@ -152,7 +157,8 @@ PREVIEW_LABEL = (
     "Preview: figures read once from the demo database (synthetic payables, real company names) "
     "as of 31 Dec 2023; not connected to a server; the live dashboards are planned."
 )
-FIXED_SET = "answers a fixed set of questions"
+FIXED_SET = "This mock answers a fixed set of questions."
+COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 DATA_SCRIPT = re.compile(r'<script type="application/json" id="rows">(.*?)</script>', re.DOTALL)
 STYLE = re.compile(r"<style>(.*?)</style>", re.DOTALL)
 URL = re.compile(r"\b[a-z][\w+.-]*://[^\s\"'<>)`]*", re.IGNORECASE)
@@ -169,6 +175,14 @@ BANNED_WORDS = re.compile(
     r"|xgboost|lightgbm|catboost|graphsage|gnn)\b",
     re.IGNORECASE,
 )
+TIMING = re.compile(
+    r"latenc|elapsed|response time|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds?|milliseconds?)\b",
+    re.IGNORECASE,
+)
+# A rule naming the label's class (the bar above each page, the menu sheet's foot) that hides it
+RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+LABEL_CLASS = re.compile(r"\.(?:preview|foot)(?![\w-])")
+HIDE = ("display:none", "visibility:hidden")
 # A dollar amount (not "$1", a group in a script's replacement string), and a number of 1,000 or
 # more with or without separators that is not part of a name, a colour or a dollar amount.
 MONEY = re.compile(r"\$(?!\d\b)\d[\d,]*(?:\.\d+)?[KMB]?")
@@ -188,6 +202,27 @@ def _plain(figure: str) -> str:
     return figure.removeprefix("$").replace(",", "")
 
 
+def _says_fixed_set(page: str) -> bool:
+    """The answer to an unknown question and the status line both say it, outside comments."""
+    code = COMMENT.sub("", page)
+    return f"<p>{FIXED_SET}</p>" in code and f"'{FIXED_SET}'" in code
+
+
+def _timing(page: str) -> list[str]:
+    """Timing words and durations, outside the styles (they hold transition durations)."""
+    return TIMING.findall(STYLE.sub("", page))
+
+
+def _hidden_labels(css: str) -> list[str]:
+    """Selectors of innermost rules that name the label's class and hide what they match."""
+    return [
+        selector.strip()
+        for selector, body in RULE.findall(css)
+        if LABEL_CLASS.search(selector)
+        and any(hide in re.sub(r"\s", "", body).lower() for hide in HIDE)
+    ]
+
+
 def test_landing_lists_the_finance_preview() -> None:
     # catches the item missing or renamed, and a date other than the one its figures were read on
     item = _item("finance/")
@@ -196,9 +231,10 @@ def test_landing_lists_the_finance_preview() -> None:
 
 
 def test_finance_preview_says_it_is_a_preview_on_every_page() -> None:
-    # catches the label missing, changed or hidden, drawn inside the page area the scripts redraw or
-    # left out of the menu sheet that covers the page on a phone, a missing link back to the landing
-    # page, and a label date other than the data's
+    # catches the label missing or changed, hidden by a display:none or visibility:hidden rule that
+    # names .preview or .foot, drawn inside the page area the scripts redraw or left out of the menu
+    # sheet that covers the page on a phone, a missing link back to the landing page, and a label
+    # date other than the data's
     page = _read(FINANCE_PAGE)
     frame = page[page.index('<div class="app">') : page.index('<main id="main"')]
     sheet = page[page.index('<dialog id="sheet"') : page.index("</dialog>")]
@@ -206,7 +242,26 @@ def test_finance_preview_says_it_is_a_preview_on_every_page() -> None:
     assert f'<p class="preview">{linked}' in frame
     assert f'<p class="foot">{linked}' in sheet
     assert f"as of {_as_of()};" in PREVIEW_LABEL
-    assert FIXED_SET in page
+    assert [found for css in STYLE.findall(page) for found in _hidden_labels(css)] == []
+
+
+def test_finance_hidden_label_check_reads_each_rule() -> None:
+    # catches a check that misses a hiding rule inside @media, or one that blames another rule
+    css = "@media (max-width:350px){.synth svg{display:none}.top,.preview{display: none}}"
+    assert _hidden_labels(css) == [".top,.preview"]
+    assert _hidden_labels("dialog .foot{visibility:hidden}") == ["dialog .foot"]
+    assert _hidden_labels(".synth svg{display:none}.preview-x{display:none}") == []
+
+
+def test_finance_ask_says_it_answers_a_fixed_set() -> None:
+    # catches the sentence missing from the answer to an unknown question or from the status line,
+    # also when only a comment still holds it
+    assert _says_fixed_set(_read(FINANCE_PAGE))
+    answer, status = f"<p>{FIXED_SET}</p>", f"'{FIXED_SET}'"
+    assert _says_fixed_set(answer + status)
+    assert not _says_fixed_set(f"/* {answer} {status} */")
+    assert not _says_fixed_set(answer)
+    assert not _says_fixed_set(status)
 
 
 def test_finance_preview_makes_no_network_request() -> None:
@@ -218,13 +273,24 @@ def test_finance_preview_makes_no_network_request() -> None:
 
 
 def test_finance_preview_has_no_banned_word() -> None:
-    # catches an accuracy figure, a score, a confidence, "fraud" or a model name, in data too
-    assert BANNED_WORDS.findall(_read(FINANCE_PAGE)) == []
+    # catches an accuracy figure, a score, a confidence, "fraud" or a model name, in data too, and a
+    # timing word or a duration outside the styles
+    page = _read(FINANCE_PAGE)
+    assert BANNED_WORDS.findall(page) == []
+    assert _timing(page) == []
+
+
+def test_finance_timing_check_finds_durations() -> None:
+    # catches a timing check that misses a duration or a timing word, or reads the styles
+    for text in ("Answered in 1.2 s", "latency", "Response time", "250ms", "3 seconds"):
+        assert _timing(text) != [], text
+    assert _timing("<style>a{transition:opacity .2s}</style>") == []
 
 
 def test_finance_preview_figures_come_from_data_json() -> None:
-    # catches stale inlined data, and a figure typed into a script or the markup (such as $78.3M
-    # or a copied total) instead of read from data.json
+    # catches stale inlined data, a dollar amount or a number of 1,000 or more typed into a script
+    # or the markup (such as $78.3M or a copied total) instead of read from data.json, and the
+    # company count typed instead of counted
     page = _read(FINANCE_PAGE)
     inlined = DATA_SCRIPT.findall(page)
     assert len(inlined) == 1
@@ -233,12 +299,112 @@ def test_finance_preview_figures_come_from_data_json() -> None:
     figures = {_plain(figure) for figure in MONEY.findall(code) + LARGE.findall(code)}
     assert figures - YEARS <= NAMED_IN_DATA
     assert NAMED_IN_DATA <= {_plain(figure) for figure in LARGE.findall(_read(FINANCE_DATA))}
+    count = len(json.loads(_read(FINANCE_DATA))["companies"]["rows"])
+    typed = re.compile(rf"(?<![\w.#$,]){count}(?![\w.]|,\d)")
+    assert typed.findall(COMMENT.sub("", code)) == []
 
 
-def test_finance_preview_build_reproduces_the_page() -> None:
-    # catches a hand edit of index.html, and src/ or data.json changed without a rebuild
+def _build_module() -> ModuleType:
     spec = importlib.util.spec_from_file_location("finance_preview_build", FINANCE / "build.py")
     assert spec is not None and spec.loader is not None
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
-    assert build.page().encode("utf-8") == FINANCE_PAGE.read_bytes()
+    return build
+
+
+def _finance_copy(folder: Path) -> Path:
+    """A copy of what the build reads: src/ and data.json."""
+    shutil.copytree(FINANCE / "src", folder / "src")
+    shutil.copy2(FINANCE_DATA, folder / "data.json")
+    return folder
+
+
+def _error_line(capsys: pytest.CaptureFixture[str], folder: Path) -> str:
+    """The one line the build printed to stderr, with nothing on stdout."""
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.endswith("\n") and "\n" not in err[:-1]
+    assert "Traceback" not in err and str(folder) not in err
+    return err[:-1]
+
+
+def _no_kit(folder: Path) -> None:
+    (folder / "src" / "kit.js").unlink()
+
+
+def _kit_as_folder(folder: Path) -> None:
+    _no_kit(folder)
+    (folder / "src" / "kit.js").mkdir()
+
+
+def test_finance_preview_build_reproduces_the_page() -> None:
+    # catches a hand edit of index.html, and src/ or data.json changed without a rebuild
+    assert _build_module().page().encode("utf-8") == FINANCE_PAGE.read_bytes()
+
+
+def test_finance_build_writes_the_page_into_the_folder_it_is_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # catches main() building from the module's own folder, or writing another page than page()
+    build = _build_module()
+    folder = _finance_copy(tmp_path)
+    assert build.main(folder) == 0
+    out, err = capsys.readouterr()
+    assert (out.startswith("Wrote index.html: "), err) == (True, "")
+    assert (folder / "index.html").read_text(encoding="utf-8") == build.page(folder)
+
+
+@pytest.mark.parametrize(
+    ("breaks", "line"),
+    [(_no_kit, "build: src/kit.js not found"), (_kit_as_folder, "build: src/kit.js is a folder")],
+)
+def test_finance_build_names_a_src_file_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], breaks, line: str
+) -> None:
+    # catches a stack trace, a second line or a temp path instead of one line naming the file
+    folder = _finance_copy(tmp_path)
+    breaks(folder)
+    assert _build_module().main(folder) == 1
+    assert _error_line(capsys, folder) == line
+
+
+def test_finance_build_names_a_file_it_may_not_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # catches a stack trace when reading is denied, or the wrong reason for it
+    build = _build_module()
+    folder = _finance_copy(tmp_path)
+    read_text = Path.read_text
+
+    def denied(path: Path, *args: object, **kwargs: object) -> str:
+        if path.name == "kit.js":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    assert build.main(folder) == 1
+    assert _error_line(capsys, folder) == "build: src/kit.js permission denied"
+
+
+def test_finance_build_points_at_invalid_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # catches a stack trace for an edited data.json, or a message without its line and column
+    folder = _finance_copy(tmp_path)
+    bad = '{\n  "meta": ,\n}\n'
+    (folder / "data.json").write_text(bad, encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(bad)
+    where = f"{caught.value.msg} at line {caught.value.lineno}, column {caught.value.colno}"
+    assert _build_module().main(folder) == 1
+    assert _error_line(capsys, folder) == f"build: data.json is not valid JSON: {where}"
+
+
+def test_finance_build_names_a_page_it_cannot_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # catches a stack trace when index.html cannot be written (POSIX and Windows raise other errors)
+    folder = _finance_copy(tmp_path)
+    (folder / "index.html").mkdir()
+    assert _build_module().main(folder) == 1
+    assert _error_line(capsys, folder).startswith("build: index.html ")
