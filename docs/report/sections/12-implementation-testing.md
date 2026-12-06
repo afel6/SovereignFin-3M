@@ -204,7 +204,10 @@ is correct (in the late-payments answer the system states another day threshold 
 two numeric questions (num-11 and num-12) the source passage alone does not clearly give the known
 answer, and neither system matched them in this run; no published rate limit was found, so the pause between calls
 rests on an unofficial, community-reported figure; and other models can give other results, as the second
-run shows.
+run shows. After the merge, a group member (tahaelsanfaz) checked 10 of the 30 questions and reported in a
+comment on #20 (3 Dec 2026) that the known answer of num-12 says net cash from financing activities
+decreased, while the 10-K shows an increase of $8,902.3 million (the known figure is right), and confirmed
+the late-payments threshold slip above (sql-04).
 
 #### Second run with a small model
 
