@@ -620,9 +620,11 @@ details.sc td,details.sc th{overflow-wrap:anywhere}
 'use strict';
 /* The figures about the payables come from data.json (as of 2023-12-31): the query rows, and under measures the few
    totals the rows do not print; anything else drawn from them is a sum, a difference or a share. Numbers typed into the
-   scripts are of another kind: dates, the rules of the checks (the $10,000 approval limit, day windows, the minimum
-   invoices for a share), how many rows a list or chart shows, and the few counts the Ask answers about the Peloton and
-   Hilton cases state in words. */
+   scripts are dates, the rules of the checks (the $10,000 approval limit, day windows, the minimum invoices for a share)
+   and how many rows a list or chart shows. A few counts in the wording are typed too and hold for this data.json only:
+   the vendors and categories named in words, the Peloton and Hilton cases the Ask answers tell, the four vendors Hilton
+   pays late, the five cases drawn with every neighbour, the two worked examples in lane 3 and Hilton's groups of 8 to 12
+   shared vendors. */
 const R = JSON.parse(document.getElementById('rows').textContent);
 const table = t => t.rows.map(r => Object.fromEntries(t.columns.map((c, i) => [c, r[i]])));
 const sum = a => a.reduce((x, y) => x + y, 0), near = (a, b) => Math.abs(a - b) < 0.01;
