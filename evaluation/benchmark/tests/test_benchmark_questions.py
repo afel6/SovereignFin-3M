@@ -69,6 +69,15 @@ def test_tenk_rows_name_a_ticker_and_a_row_id_and_database_rows_no_ticker() -> N
             assert row["ticker"] == "", row["id"]
 
 
+def test_num_12_says_financing_cash_increased() -> None:
+    # Lilly 10-K: net cash from financing was (5,406.7) million in 2022 and 3,495.6 million in
+    # 2023, a rise of 8,902.3 million (review comment on PR #20).
+    row = next(row for row in _rows() if row["id"] == "num-12")
+    assert "increased by $8,902.3 million" in row["gold_answer"]
+    assert "decreased" not in row["gold_answer"]
+    assert row["gold_number"] == "8902300000"
+
+
 @pytest.mark.needs_data
 def test_tenk_gold_values_come_from_their_cleaned_rows() -> None:
     cleaned = pd.read_parquet(CLEANED).set_index("row_id")
