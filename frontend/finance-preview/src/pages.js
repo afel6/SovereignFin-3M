@@ -18,10 +18,10 @@ function balance(c) {
 function owedBars(c) {
   const all = S.co === 'ALL', top = companies.slice(0, 8), own = companies.find(x => x.ticker === S.co), list = own && !top.includes(own) ? [...top.slice(0, 7), own] : top, max = top[0].open_amount;
   const worst = [...companies].sort((a, b) => b.overdue_amount - a.overdue_amount)[0];
-  const title = all ? `${h(worst.name)} holds ${M(worst.overdue_amount)} of the ${M(c.late[1])} past due` : `${c.say} ranks ${companies.indexOf(own) + 1} of 69 by what it owes`;
-  return `<section class="panel"><h2>${title}</h2><p class="sub">Owed by company, largest first; ${own && !top.includes(own) ? `the first 7 and ${c.say}` : 'the first 8'} of 69, US dollars</p><div class="bars wide grow">${list.map(x => {
+  const title = all ? `${h(worst.name)} holds ${M(worst.overdue_amount)} of the ${M(c.late[1])} past due` : `${c.say} ranks ${companies.indexOf(own) + 1} of ${companies.length} by what it owes`;
+  return `<section class="panel"><h2>${title}</h2><p class="sub">Owed by company, largest first; ${own && !top.includes(own) ? `the first 7 and ${c.say}` : 'the first 8'} of ${companies.length}, US dollars</p><div class="bars wide grow">${list.map(x => {
     const dim = !all && x !== own; return row(h(x.name), seg(x.overdue_amount / max, dim ? 'm' : 'w') + seg((x.open_amount - x.overdue_amount) / max, dim ? 'm' : ''), M(x.open_amount), `${rate(x.overdue_amount, x.open_amount)} past due`, dim ? 'dim' : '', `${usd2.format(x.open_amount)}|${x.company_name}: ${inv(x.open_count)}, ${usd2.format(x.overdue_amount)} past due`); }).join('')}</div>
-  <p class="key"><span><i class="w"></i>Past due</span><span><i></i>Not due yet</span>${all ? '' : '<span><i class="m"></i>Other companies</span>'}</p>${nums('Owed by company', ['Company', 'Invoices', 'Owed', 'Past due'], [...companies.map(x => [h(x.company_name), num(x.open_count), cents(x.open_amount), cents(x.overdue_amount)]), ['All 69 companies', int.format(C.ALL.open[0]), usd2.format(C.ALL.open[1]), usd2.format(C.ALL.late[1])]], 'Show all 69 companies').replace('class="nums"', 'class="nums list fig"')}</section>`;
+  <p class="key"><span><i class="w"></i>Past due</span><span><i></i>Not due yet</span>${all ? '' : '<span><i class="m"></i>Other companies</span>'}</p>${nums('Owed by company', ['Company', 'Invoices', 'Owed', 'Past due'], [...companies.map(x => [h(x.company_name), num(x.open_count), cents(x.open_amount), cents(x.overdue_amount)]), [`All ${companies.length} companies`, int.format(C.ALL.open[0]), usd2.format(C.ALL.open[1]), usd2.format(C.ALL.late[1])]], `Show all ${companies.length} companies`).replace('class="nums"', 'class="nums list fig"')}</section>`;
 }
 const firstList = c => {
   const list = poolOf(c.key).filter(r => r.is_unpaid).slice(0, 5), rest = c.unp[0] - list.length;
@@ -56,7 +56,7 @@ function calendar(c) {
 /* the first week end by which half of what is owed will have fallen due */
 const halfWay = c => { let run = c.late[1]; for (const w of c.weeks) { run += w.amount; if (run >= c.open[1] / 2) return [w, run]; } return null; };
 function onTime(c) {
-  const pts = c.due.filter(d => !d.start_up).map(d => ({ m: d.month.slice(0, 7), name: month(d.month), v: d.due_count >= 30 ? d.on_time_count / d.due_count : null, partial: d.is_partial, note: `${int.format(d.on_time_count)} of ${int.format(d.due_count)}${d.is_partial ? ', month not complete' : ''}` }));
+  const pts = c.due.filter(d => !d.start_up).map(d => ({ m: d.month.slice(0, 7), name: month(d.month), v: d.due_count >= SHARE_MIN ? d.on_time_count / d.due_count : null, partial: d.is_partial, note: `${int.format(d.on_time_count)} of ${int.format(d.due_count)}${d.is_partial ? ', month not complete' : ''}` }));
   const last = c.due.at(-1), move = last.on_time_count / last.due_count - c.ot.on_time_count / c.ot.due_count;
   const p = v => Math.round(v * 100) + '%';
   return `<section class="panel"><h2>${move < -.1 ? `Only ${pct(last.on_time_count, last.due_count)} of invoices due in December were paid on time, against ${pct(c.ot.on_time_count, c.ot.due_count)} since 2022` : `${pct(c.ot.on_time_count, c.ot.due_count)} of invoices were paid on time; ${pct(c.ot.serious_late_count, c.ot.serious_due_count)} came more than 15 days late`}</h2><p class="sub">Share paid on or before the due date, by the month they were due</p>
@@ -74,7 +74,7 @@ function lateness(c) {
   const o = c.ot, max = o.due_count;
   const rows = [['On time', o.on_time_count, ''], ['Paid late', o.late_paid_count, 'w'], ['Past due, not paid', o.late_unpaid_count, 'w']];
   const sh = shares(rows.map(r => r[1]), 1);
-  return `<section class="panel"><h2>${o.unpaid_over_15_days_late_count ? `${inv(o.unpaid_over_15_days_late_count)} not paid ${o.unpaid_over_15_days_late_count === 1 ? 'is' : 'are'} more than 15 days late; the oldest is ${o.oldest_unpaid_days_late} days` : `No unpaid invoice is more than 15 days late; the oldest is ${o.oldest_unpaid_days_late} days`}</h2><p class="sub">Every invoice due before 31 Dec 2023 (${int.format(max)}), by how it was paid</p><div class="bars grow">${rows.map(([l, n, k], i) => row(l, seg(n / max, k), num(n), n ? (max >= 30 ? sh[i] : rate(n, max)) : '', '', `${int.format(n)} of ${int.format(max)}|${l}`)).join('')}</div>
+  return `<section class="panel"><h2>${o.unpaid_over_15_days_late_count ? `${inv(o.unpaid_over_15_days_late_count)} not paid ${o.unpaid_over_15_days_late_count === 1 ? 'is' : 'are'} more than 15 days late; the oldest is ${o.oldest_unpaid_days_late} days` : `No unpaid invoice is more than 15 days late; the oldest is ${o.oldest_unpaid_days_late} days`}</h2><p class="sub">Every invoice due before 31 Dec 2023 (${int.format(max)}), by how it was paid</p><div class="bars grow">${rows.map(([l, n, k], i) => row(l, seg(n / max, k), num(n), n ? (max >= SHARE_MIN ? sh[i] : rate(n, max)) : '', '', `${int.format(n)} of ${int.format(max)}|${l}`)).join('')}</div>
   <p class="sub gap">More than 15 days late, paid or not: ${int.format(o.serious_late_count)} of ${int.format(o.serious_due_count)} (${rate(o.serious_late_count, o.serious_due_count)}).${c.key === 'ALL' ? ` Most late payments were close: ${int.format(MEAS.lateUpTo7[0])} of ${int.format(MEAS.lateUpTo7[1])} came 1 to 7 days late.` : ''}</p></section>`;
 }
 const agingPanel = c => {
@@ -105,10 +105,10 @@ V.cash = c => {
     [`Set aside ${M(c.wa[pk])} for ${pk ? `the week of ${day(c.weeks[pk].from)}` : 'this week'}, the heaviest.`, 'See it on the overview', url('overview')],
     c.unp[0] ? [`Check the ${inv(c.unp[0])} selected for review before ${c.unp[0] === 1 ? 'it is' : 'they are'} paid.`, 'Open exceptions', url('exceptions')] : [`No unpaid ${c.say} invoice is selected for review.`, 'See what was already paid', url('exceptions')],
   ])}
-  ${notes([NOTE.due, NOTE.late, NOTE.run, NOTE.onTime, NOTE.serious, ['Days to pay', 'the middle value of days from invoice date to payment, over invoices paid in that month. Unpaid invoices are left out.'], ['First months', 'the data starts on 1 Jan 2022 with nothing owed, so the paid-on-time chart starts in Apr 2022 and the days-to-pay chart in May 2022.'], NOTE.thirty, ...(S.co === 'ALL' ? [NOTE.all] : [])])}`;
+  ${notes([NOTE.due, NOTE.late, NOTE.run, NOTE.onTime, NOTE.serious, ['Days to pay', 'the middle value of days from invoice date to payment, over invoices paid in that month. Unpaid invoices are left out.'], ['First months', 'the data starts on 1 Jan 2022 with nothing owed, so the paid-on-time chart starts in Apr 2022 and the days-to-pay chart in May 2022.'], NOTE.shares, ...(S.co === 'ALL' ? [NOTE.all] : [])])}`;
 };
 
-/* Vendors and spend: rows.json holds vendors for the group and NIKE; the other four have their largest vendor and top five */
+/* Vendors and spend: data.json holds vendors for the group and NIKE; the other four have their largest vendor and top five */
 function categories(c) {
   const cats = R.vendors.category_spend[c.key];
   if (cats) {
@@ -124,9 +124,16 @@ function largest(c) {
     const t = table(v.top), five = sum(t.slice(0, 5).map(x => x.spend_12m)), max = t[0].spend_12m, g = c.key === 'ALL';
     return `<section class="panel"><h2>${g ? `${h(t[0].vendor_name)} is the largest vendor: ${pct(max, all)} of what the group was invoiced in 2023` : `Five vendors sent ${pct(five, all)} of what ${c.say} was invoiced in 2023`}</h2><p class="sub">Invoiced in 2023 by vendor, the ten largest, US dollars</p><div class="bars wide grow">${t.map((x, i) => row(h(x.vendor_name), seg(x.spend_12m / max, g || i < 5 ? '' : 'm'), M(x.spend_12m), g ? `${x.company_count} ${x.company_count === 1 ? 'company' : 'companies'}` : pct1(x.spend_12m, all), '', `${usd2.format(x.spend_12m)}|${x.vendor_name}, ${inv(x.invoice_count_12m)}`)).join('')}</div>${g ? '' : '<p class="key"><span><i></i>First five</span><span><i class="m"></i>Next five</span></p>'}${nums('Ten largest vendors', ['Vendor', 'Invoiced 2023'], t.map(x => [h(x.vendor_name), usd2.format(x.spend_12m)]))}</section>`;
   }
-  const [n, one, five] = MEAS.top[c.key], rest = all - five, max = Math.max(one, five - one, rest), sh = shares([one, five - one, rest]);
-  return `<section class="panel"><h2>${h(n)} sent ${pct(one, all)} of what ${c.say} was invoiced in 2023</h2><p class="sub">Invoiced in 2023 by vendor, US dollars. Vendor rows in this mock cover the group and NIKE.</p><div class="bars wide grow">${row(h(n), seg(one / max), M(one), sh[0])}${row('Next four vendors', seg((five - one) / max, 'm'), M(five - one), sh[1])}${row('All other vendors', seg(rest / max, 'm'), M(rest), sh[2])}</div></section>`;
+  const t = topSplit(c, all);
+  return `<section class="panel"><h2>${h(t.name)} sent ${pct(t.one, all)} of what ${c.say} was invoiced in 2023</h2><p class="sub">Invoiced in 2023 by vendor, US dollars. Vendor rows in this mock cover the group and NIKE.</p><div class="bars wide grow">${topRows(t, ['Next four vendors', 'All other vendors'])}</div></section>`;
 }
+/* a company the vendor rows do not cover: its largest vendor, the next four and all others */
+function topSplit(c, all) {
+  const [name, one, five] = MEAS.top[c.key], parts = [one, five - one, all - five];
+  return { name, one, five, parts, max: Math.max(...parts), sh: shares(parts) };
+}
+const topRows = (t, [next, others]) => [h(t.name), next, others]
+  .map((label, i) => row(label, seg(t.parts[i] / t.max, i ? 'm' : ''), M(t.parts[i]), t.sh[i])).join('');
 function vendorTable(c) {
   const v = R.vendors[c.key]; if (!v) return `<section class="plainlist"><h2>The vendor table covers the group and NIKE in this mock</h2><p class="sub gap"><a href="${url('vendors', { co: 'NKE' })}">See NIKE’s ten largest vendors</a></p></section>`;
   const g = c.key === 'ALL', t = table(v.top), late = t.filter(x => x.overdue_count).length;
@@ -156,5 +163,5 @@ V.vendors = c => {
     nv ? [`Confirm the ${nv === 1 ? 'new vendor' : `${nv} new vendors`} before the next payment run.`, 'See what is open', url('cash')] : ['No new vendor to confirm.', 'See what is open', url('cash')],
     [`${c.say} has ${inv(c.rev[0])} selected for review since 1 Jan 2022, ${c.unp[0] ? `${int.format(c.unp[0])} not paid yet` : 'all paid'}.`, 'Open exceptions', url('exceptions')],
     ['See which companies share vendors and which vendors are paid late.', 'Open the knowledge graph', url('graph')],
-  ])}${notes([['Invoiced', 'the sum of invoices by their date, paid or not. 2023 means invoices dated 1 Jan to 31 Dec 2023.'], ['First months', `the data starts on 1 Jan 2022; January 2022 holds ${int.format(c.months[0].invoiced_count)} invoices against ${int.format(c.months[12].invoiced_count)} in January 2023, so part of the rise on 2022 is the start of the data.`], ['Vendors', 'every vendor with at least one invoice dated 2022 or 2023.'], ['New vendor', 'added 0 to 90 days before 31 Dec 2023. One vendor can be new to more than one company.'], ['Days to pay', 'the median for that vendor, with its payment terms in days and the number of invoices paid in 2023. The group has none: medians of different companies do not add up.'], ['Selected', 'how many of the vendor’s invoices since 1 Jan 2022 were selected for review, and how many of those are not paid.'], ...(S.co === 'ALL' ? [NOTE.all] : []), NOTE.thirty])}`;
+  ])}${notes([['Invoiced', 'the sum of invoices by their date, paid or not. 2023 means invoices dated 1 Jan to 31 Dec 2023.'], ['First months', `the data starts on 1 Jan 2022; January 2022 holds ${int.format(c.months[0].invoiced_count)} invoices against ${int.format(c.months[12].invoiced_count)} in January 2023, so part of the rise on 2022 is the start of the data.`], ['Vendors', 'every vendor with at least one invoice dated 2022 or 2023.'], ['New vendor', 'added 0 to 90 days before 31 Dec 2023. One vendor can be new to more than one company.'], ['Days to pay', 'the median for that vendor, with its payment terms in days and the number of invoices paid in 2023. The group has none: medians of different companies do not add up.'], ['Selected', 'how many of the vendor’s invoices since 1 Jan 2022 were selected for review, and how many of those are not paid.'], ...(S.co === 'ALL' ? [NOTE.all] : []), NOTE.shares])}`;
 };

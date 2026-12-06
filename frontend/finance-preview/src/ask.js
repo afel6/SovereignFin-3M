@@ -12,9 +12,9 @@ function vendorsAnswer(c) {
       big: [pct(five, all), `of what ${c.say} was invoiced in 2023 came from five vendors`], fig: t.map(x => row(h(x.vendor_name), seg(x.spend_12m / t[0].spend_12m), M(x.spend_12m), pct1(x.spend_12m, all))).join(''),
       src: [source('db', 'Invoices dated in 2023, five largest vendors', ['Vendor', 'Invoices', 'Invoiced'], t.map(x => [h(x.vendor_name), x.invoice_count_12m, usd2.format(x.spend_12m)]))], go };
   }
-  const [n, one, five] = MEAS.top[c.key], rest = all - five, mx = Math.max(one, five - one, rest), sh = shares([one, five - one, rest]);
+  const t = topSplit(c, all), [n, one, five] = [t.name, t.one, t.five], rest = t.parts[2];
   return { a: [`${h(n)} is ${c.say}’s largest vendor: ${M(one)} in 2023.`, `That is ${pct(one, all)} of the ${M(all)} ${c.say} was invoiced; the five largest sent ${pct(five, all)}.`, 'Next: open Vendors and spend.'],
-    big: [pct(one, all), `of what ${c.say} was invoiced in 2023 came from ${h(n)}`], fig: row(h(n), seg(one / mx), M(one), sh[0]) + row('Next four', seg((five - one) / mx, 'm'), M(five - one), sh[1]) + row('All others', seg(rest / mx, 'm'), M(rest), sh[2]),
+    big: [pct(one, all), `of what ${c.say} was invoiced in 2023 came from ${h(n)}`], fig: topRows(t, ['Next four', 'All others']),
     src: [source('db', 'Invoices dated in 2023', ['Vendors', 'Invoiced'], [[h(n), usd2.format(one)], ['Next four', usd2.format(five - one)], ['All others', usd2.format(rest)]])], go };
 }
 function pelotonAnswer() {
@@ -31,9 +31,9 @@ function hiltonAnswer() {
     src: [source('kg', 'Vendors in common with Hilton, first eight', ['Company', 'Vendors in common'], s.slice(0, 8).map(x => [h(x.company_name), x.shared_vendor_count]))], go: ['Open the knowledge graph', 'graph', 'ALL'] };
 }
 function lateAnswer() {
-  const t = [...HLT.late].sort((a, b) => b.invoice_count - a.invoice_count), mx = t[0].invoice_count;
+  const t = lateVendors(), mx = t[0].invoice_count;
   return { a: [`${t.length} of Hilton’s ${HLT.sup.length} suppliers.`, `For each, at least half of the invoices were paid more than 15 days after the due date. ${h(t[0].vendor_name)} has the most: ${t[0].paid_over_15_late_count} of ${t[0].invoice_count}.`, 'Next: open the picture for the rule behind it.'],
-    big: [t.length, `of ${HLT.sup.length} suppliers are paid late`], fig: t.map(x => row(h(x.vendor_name), seg(x.paid_over_15_late_count / mx, 'w') + seg((x.invoice_count - x.paid_over_15_late_count) / mx, 'm'), `${x.paid_over_15_late_count} of ${x.invoice_count}`)).join('') + '<p class="key"><span><i class="w"></i>Paid over 15 days late</span><span><i class="m"></i>Other invoices</span></p>',
+    big: [t.length, `of ${HLT.sup.length} suppliers are paid late`], fig: t.map(x => row(h(x.vendor_name), lateBar(x, mx), `${x.paid_over_15_late_count} of ${x.invoice_count}`)).join('') + '<p class="key"><span><i class="w"></i>Paid over 15 days late</span><span><i class="m"></i>Other invoices</span></p>',
     src: [source('kg', 'Vendors Hilton pays late', ['Vendor', 'Late', 'Invoices'], t.map(x => [h(x.vendor_name), x.paid_over_15_late_count, x.invoice_count]))], go: ['Open the knowledge graph', 'graph', 'ALL'] };
 }
 const QA = [

@@ -16,8 +16,9 @@ const pct = (a, b) => a / b < .005 ? 'Under 1%' : Math.round(a / b * 100) + '%';
 const pct1 = (a, b) => (a / b * 100).toFixed(1) + '%';
 /* shares of one whole: the fewest decimals, or the asked one, at which the rounded parts add up to 100 */
 const shares = (parts, first = 0) => { const all = sum(parts), at = d => parts.map(v => (v / all * 100).toFixed(d)); return at([first, 0, 1, 2].find(d => near(sum(at(d).map(Number)), 100)) ?? 1).map(x => x + '%'); };
-/* a rate needs 30 invoices; below that the count is shown */
-const rate = (a, b) => b >= 30 ? pct(a, b) : b ? `${a} of ${b}` : 'none';
+/* a rate needs SHARE_MIN invoices; below that the count is shown */
+const SHARE_MIN = 30;
+const rate = (a, b) => b >= SHARE_MIN ? pct(a, b) : b ? `${a} of ${b}` : 'none';
 const ic = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const h = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const beam = `<svg class="beam" viewBox="0 0 56 56" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M28 24v22M18 47h20"/><g class="arm"><path d="M9 24h38"/><circle cx="9" cy="24" r="6" fill="currentColor" stroke="none"/><circle cx="47" cy="24" r="6" fill="currentColor" stroke="none"/></g></svg>`;
@@ -43,11 +44,11 @@ const NOTE = {
   late: ['Past due', `the due date is before 31 Dec 2023. ${MEAS.dueOnTheDay[0]} group invoices (${M(MEAS.dueOnTheDay[1])}) due on that very day are not past due; they count in the first week.`],
   run: ['In all by then', 'what is past due plus every week up to that one. The last week equals what is owed.'],
   first: ['First months', 'the data starts on 1 Jan 2022 with nothing owed, so Jan to Apr 2022 fill up and are drawn grey.'],
-  all: ['All entities', '69 unrelated companies added up for this demo, not a real group.'],
+  all: ['All entities', `${companies.length} unrelated companies added up for this demo, not a real group.`],
   selected: ['Selected for review', 'someone should look at the invoice. It is not a finding against anyone.'],
   onTime: ['On time', 'paid on or before the due date, counted over invoices due before 31 Dec 2023. An unpaid one counts as late. December 2023 is not complete: invoices due on 31 Dec are left out.'],
   serious: ['More than 15 days late', 'counted over invoices that fell due more than 15 days ago.'],
-  thirty: ['Shares', 'a share needs at least 30 invoices; below that the counts are shown.'],
+  shares: ['Shares', `a share needs at least ${SHARE_MIN} invoices; below that the counts are shown.`],
   reason: ['Reasons', 'an invoice can have more than one. Amounts by reason use the first one in this order: duplicate, new vendor, split, spike, weekend.'],
 };
 const company = r => S.co === 'ALL' ? r.co : '';

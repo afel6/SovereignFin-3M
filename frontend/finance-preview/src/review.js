@@ -7,7 +7,7 @@ const LANES = [[1, 'hold', 'Hold and compare first'], [2, 'amount', 'Then confir
 function reasonBoard(c) {
   const r = unpaidByReason(c), [k, [n, v]] = r[0], max = v || 1;
   const title = !c.unp[0] ? 'Nothing selected for review is waiting for payment' : near(v, c.unp[1]) ? (n === 1 ? `The one unpaid invoice ${k === 'duplicate_invoice' ? 'looks like a duplicate' : `is ${k === 'amount_spike' ? 'an amount spike' : 'a split payment'}`}` : `All ${M(v)} is on ${KIND[k].plural}`) : `${KIND[k].plural[0].toUpperCase() + KIND[k].plural.slice(1)} hold ${M(v)} of the ${M(c.unp[1])}`;
-  return `<div><h2>${title}</h2><p class="note">Not paid yet, by first reason, US dollars</p><div class="bars grow">${r.map(([kk, [a, b]]) => row(kindName(kk), seg(b / max), amt(b), a ? inv(a) : '', a ? '' : 'none', a ? `${usd2.format(b)}|${kindName(kk)}, ${inv(a)}` : '')).join('')}</div>${c.key === 'ALL' ? '<p class="note">5 split payments are amount spikes too; they count once, as splits.</p>' : ''}</div>
+  return `<div><h2>${title}</h2><p class="note">Not paid yet, by first reason, US dollars</p><div class="bars grow">${r.map(([kk, [a, b]]) => row(kindName(kk), seg(b / max), amt(b), a ? inv(a) : '', a ? '' : 'none', a ? `${usd2.format(b)}|${kindName(kk)}, ${inv(a)}` : '')).join('')}</div>${c.key === 'ALL' ? `<p class="note">${MEAS.kinds.amount_spike[2] - (c.unp[0] - c.high[0])} split payments are amount spikes too; they count once, as splits.</p>` : ''}</div>
   ${nums('Not paid yet, by first reason', ['Reason', 'Invoices', 'Amount'], r.map(([kk, [a, b]]) => [kindName(kk), a || 'none', b ? usd2.format(b) : 'none']))}`;
 }
 function selectedPanel(c) {
@@ -22,7 +22,7 @@ function selectedPanel(c) {
 function unpaidByCompany(c) {
   const all = c.key === 'ALL', list = companies.filter(x => x.to_review_unpaid_count).sort((a, b) => b.to_review_unpaid_amount - a.to_review_unpaid_amount), top3 = sum(list.slice(0, 3).map(x => x.to_review_unpaid_amount)), own = list.find(x => x.ticker === c.key);
   const show = own && list.indexOf(own) > 7 ? [...list.slice(0, 7), own] : list.slice(0, 8), max = list[0].to_review_unpaid_amount;
-  const title = all ? `${list.slice(0, 3).map(x => h(x.name)).join(', ').replace(/, ([^,]*)$/, ' and $1')} hold ${pct(top3, C.ALL.unp[1])} of it` : own ? `${c.say} ranks ${list.indexOf(own) + 1} of the ${list.length} companies with something to check` : `${c.say} has nothing to check; ${list.length} of 69 companies do`;
+  const title = all ? `${list.slice(0, 3).map(x => h(x.name)).join(', ').replace(/, ([^,]*)$/, ' and $1')} hold ${pct(top3, C.ALL.unp[1])} of it` : own ? `${c.say} ranks ${list.indexOf(own) + 1} of the ${list.length} companies with something to check` : `${c.say} has nothing to check; ${list.length} of ${companies.length} companies do`;
   return `<section class="panel"><h2>${title}</h2><p class="sub">Not paid yet and selected for review, by company; ${show.includes(own) && list.indexOf(own) > 7 ? `the first 7 and ${c.say}` : 'the first 8'} of ${list.length} that have any, US dollars</p><div class="bars wide grow">${show.map(x => { const dim = !all && own && x !== own; return row(h(x.name), seg(x.to_review_unpaid_amount / max, dim ? 'm' : ''), M(x.to_review_unpaid_amount), inv(x.to_review_unpaid_count), dim ? 'dim' : '', `${usd2.format(x.to_review_unpaid_amount)}|${x.company_name}, ${inv(x.to_review_unpaid_count)}`); }).join('')}</div>${nums('Not paid yet and selected for review, by company', ['Company', 'Invoices', 'Amount'], list.map(x => [h(x.company_name), x.to_review_unpaid_count, usd2.format(x.to_review_unpaid_amount)]), `Show all ${list.length} companies`)}</section>`;
 }
 function lane(c, [n, icn, title], [cnt, v], cap) {
@@ -46,7 +46,7 @@ V.exceptions = c => {
   const all = S.co === 'ALL', paid = [c.rev[0] - c.unp[0], c.rev[1] - c.unp[1]], l2 = [c.unp[0] - c.high[0], c.unp[0] - c.high[0] ? c.unp[1] - c.high[1] : 0], first = poolOf(c.key, 1)[0], spike = poolOf(c.key, 2)[0];
   return `${lead(c.unp[0] ? `${inv(c.unp[0])} selected for review ${c.unp[0] === 1 ? 'is' : 'are'} not paid yet: ${M(c.unp[1])} can still be held.` : `No unpaid ${c.say} invoice is selected for review.`, jump('lanes', 'Go to the list'), `${inv(c.rev[0])} (${M(c.rev[1])}) were selected in total; ${c.unp[0] ? `${int.format(paid[0])} of them` : 'all'} are already paid. Selected for review means someone should look, nothing more.`)}
   <section class="board" aria-label="Not paid yet and selected for review">
-    <div><h2>Can still be held</h2><p class="hero">${c.unp[1] ? M(c.unp[1]) : 'none'}</p><p class="trend">${c.unp[1] ? c.rev[0] >= 30 ? `${pct(c.unp[1], c.rev[1])} of the ${M(c.rev[1])} selected for review` : `of the ${M(c.rev[1])} selected for review, ${c.unp[0]} of ${c.rev[0]} invoices` : `Everything selected (${M(c.rev[1])}) is already paid`}</p>
+    <div><h2>Can still be held</h2><p class="hero">${c.unp[1] ? M(c.unp[1]) : 'none'}</p><p class="trend">${c.unp[1] ? c.rev[0] >= SHARE_MIN ? `${pct(c.unp[1], c.rev[1])} of the ${M(c.rev[1])} selected for review` : `of the ${M(c.rev[1])} selected for review, ${c.unp[0]} of ${c.rev[0]} invoices` : `Everything selected (${M(c.rev[1])}) is already paid`}</p>
     <div class="meter" role="img" aria-label="${amt(c.unp[1])} unpaid of ${M(c.rev[1])} selected">${c.unp[1] ? `<i style="--v:${(c.unp[1] / c.rev[1]).toFixed(4)}"></i>` : ''}</div><dl class="facts">${fact('Duplicates and splits', amt(c.high[1]), c.high[0] ? inv(c.high[0]) : 'no invoice')}${fact('Amount spikes', amt(l2[1]), l2[0] ? inv(l2[0]) : 'no invoice')}${fact('Already paid', M(paid[1]), inv(paid[0]))}</dl></div>
     ${reasonBoard(c)}
   </section>
@@ -61,68 +61,213 @@ V.exceptions = c => {
 };
 
 const LIMIT = 10000;
+const MS_PER_DAY = 864e5;
 /* one case: the invoice beside its neighbours (same company, same vendor, 30 days either side) */
-const addDays = (s, n) => new Date(utc(s).getTime() + n * 864e5).toISOString().slice(0, 10);
-const bars = (rows, max, line) => `<div class="near${line ? ' lined' : ''}" style="${line ? `--l:${(line / max).toFixed(4)}` : ''}">${line ? `<p class="limit"><span>Approval limit ${usd0.format(line)}</span></p>` : ''}${rows.map(r => `<div class="row ${r.hit ? 'hit' : ''}" data-tip="${h(`${usd2.format(r.amount)}|${r.tip}`)}"><span class="lb">${r.label}${r.tag ? ` <em>${r.tag}</em>` : ''}</span><span class="tr" aria-hidden="true">${seg(r.amount / max, r.hit ? '' : 'm')}</span><span class="vl">${usd0.format(r.amount)}</span></div>`).join('')}</div>`;
-function caseView(r) {
-  const near2 = r.near ? [...r.near] : null, isSplit = r.first_kind === 'split_payment', isDup = r.first_kind === 'duplicate_invoice';
-  const mk = (x, hit, tag) => ({ amount: x.amount, hit, tag, label: day(x.invoice_date), tip: `${x.invoice_number ? 'Invoice ' + x.invoice_number + ', ' : ''}dated ${date(x.invoice_date)}` });
-  const line = x => [x.invoice_number ? `<span translate="no">${h(x.invoice_number)}</span>` : 'not in this mock', date(x.invoice_date), x.paid_on ? date(x.paid_on) : x.invoice_number ? 'not paid' : 'not in this mock', usd2.format(x.amount)];
-  if (near2) {
-    const group = near2.filter(x => isSplit ? x.reason_kinds.includes('split_payment') : isDup ? near(x.amount, r.amount) : x.is_case), rest = near2.filter(x => !group.includes(x)), days = (utc(group.at(-1).invoice_date) - utc(group[0].invoice_date)) / 864e5 + 1;
-    const title = isSplit ? `${group.length} invoices in ${days} days add up to ${usd0.format(sum(group.map(x => x.amount)))}, each just under the limit` : isDup ? `${group.length} of these ${near2.length} invoices have the same amount` : `The other ${rest.length} invoices are ${usd0.format(Math.min(...rest.map(x => x.amount)))} to ${usd0.format(Math.max(...rest.map(x => x.amount)))}`;
-    const max = isSplit ? LIMIT * 1.04 : Math.max(...near2.map(x => x.amount));
-    return { title, sub: `${inv(near2.length)} from ${h(r.vendor_name)} within 30 days of this one, this one included`, body: bars(near2.map(x => mk(x, group.includes(x), x.is_case ? 'this invoice' : group.includes(x) ? (isDup ? 'same amount' : 'selected too') : '')), max, isSplit ? LIMIT : 0), key: rest.length ? [isSplit ? 'Selected as one split' : isDup ? 'Same amount' : 'This invoice', 'Other invoices'] : null,
-      rows: near2.map(line) };
+const addDays = (s, n) => new Date(utc(s).getTime() + n * MS_PER_DAY).toISOString().slice(0, 10);
+const barRow = (r, max) => `<div class="row ${r.hit ? 'hit' : ''}" data-tip="${h(`${usd2.format(r.amount)}|${r.tip}`)}">`
+  + `<span class="lb">${r.label}${r.tag ? ` <em>${r.tag}</em>` : ''}</span><span class="tr" aria-hidden="true">${seg(r.amount / max, r.hit ? '' : 'm')}</span>`
+  + `<span class="vl">${usd0.format(r.amount)}</span></div>`;
+const bars = (rows, max, line) => `<div class="near${line ? ' lined' : ''}" style="${line ? `--l:${(line / max).toFixed(4)}` : ''}">`
+  + `${line ? `<p class="limit"><span>Approval limit ${usd0.format(line)}</span></p>` : ''}${rows.map(r => barRow(r, max)).join('')}</div>`;
+const caseBar = (x, hit, tag) => ({ amount: x.amount, hit, tag, label: day(x.invoice_date), tip: `${x.invoice_number ? 'Invoice ' + x.invoice_number + ', ' : ''}dated ${date(x.invoice_date)}` });
+const caseLine = x => [x.invoice_number ? `<span translate="no">${h(x.invoice_number)}</span>` : 'not in this mock', date(x.invoice_date),
+  x.paid_on ? date(x.paid_on) : x.invoice_number ? 'not paid' : 'not in this mock', usd2.format(x.amount)];
+
+/* a case drawn with every neighbour: the invoices its reason is about, against the others */
+function neighboursTitle(r, group, rest) {
+  if (r.first_kind === 'split_payment') {
+    const days = (utc(group.at(-1).invoice_date) - utc(group[0].invoice_date)) / MS_PER_DAY + 1;
+    return `${group.length} invoices in ${days} days add up to ${usd0.format(sum(group.map(x => x.amount)))}, each just under the limit`;
   }
+  if (r.first_kind === 'duplicate_invoice') return `${group.length} of these ${r.near.length} invoices have the same amount`;
+  const amounts = rest.map(x => x.amount);
+  return `The other ${rest.length} invoices are ${usd0.format(Math.min(...amounts))} to ${usd0.format(Math.max(...amounts))}`;
+}
+function neighboursView(r) {
+  const all = r.near, isSplit = r.first_kind === 'split_payment', isDup = r.first_kind === 'duplicate_invoice';
+  const group = all.filter(x => isSplit ? x.reason_kinds.includes('split_payment') : isDup ? near(x.amount, r.amount) : x.is_case);
+  const rest = all.filter(x => !group.includes(x)), max = isSplit ? LIMIT * 1.04 : Math.max(...all.map(x => x.amount));
+  const tag = x => x.is_case ? 'this invoice' : group.includes(x) ? (isDup ? 'same amount' : 'selected too') : '';
+  return {
+    title: neighboursTitle(r, group, rest),
+    sub: `${inv(all.length)} from ${h(r.vendor_name)} within 30 days of this one, this one included`,
+    body: bars(all.map(x => caseBar(x, group.includes(x), tag(x))), max, isSplit ? LIMIT : 0),
+    key: rest.length ? [isSplit ? 'Selected as one split' : isDup ? 'Same amount' : 'This invoice', 'Other invoices'] : null,
+    rows: all.map(caseLine),
+  };
+}
+
+/* a case drawn without its neighbours: the invoice beside what its reason compares it with */
+function twinView(r, gap) {
+  const was = addDays(r.invoice_date, -gap);
+  const twin = POOL.find(x => x.ticker === r.ticker && x.vendor_name === r.vendor_name && x.invoice_date === was && near(x.amount, r.amount))
+    || { amount: r.amount, invoice_date: was };
+  return {
+    title: `An invoice of the same amount came ${gap} ${gap === '1' ? 'day' : 'days'} earlier`, sub: 'The two invoices to compare, US dollars',
+    body: bars([caseBar(twin, true, 'same amount'), caseBar(r, true, 'this invoice')], r.amount), rows: [twin, r].map(caseLine),
+  };
+}
+function splitView(r, reason) {
+  const g = POOL.filter(x => x.ticker === r.ticker && x.vendor_name === r.vendor_name && x.first_kind === 'split_payment').sort((a, b) => a.txn_id - b.txn_id);
+  return {
+    title: reason.replace(/\.$/, ''), sub: `${g.length === 1 ? 'This invoice' : `The ${g.length} of them this mock holds`}, US dollars`,
+    body: bars(g.map(x => caseBar(x, true, x.id === r.id ? 'this invoice' : 'selected too')), LIMIT * 1.04, LIMIT), rows: g.map(caseLine),
+  };
+}
+function spikeView(r, times) {
+  const median = { amount: Math.round(r.amount / +times[1]), label: 'Median', tag: 'about', tip: 'Median of recent invoices, about' };
+  return {
+    title: `This invoice is ${times ? times[1] : 'many'} times the usual amount`,
+    sub: 'Beside the median of the vendor’s recent invoices, US dollars; the median is worked back from the multiple',
+    body: bars([caseBar(r, true, 'this invoice'), median], r.amount),
+  };
+}
+function caseView(r) {
+  if (r.near) return neighboursView(r);
   const t = why(r), m = t.match(/(\d+) days? earlier/), k = t.match(/^([\d.]+) times/);
-  if (isDup && m) { const was = addDays(r.invoice_date, -m[1]), twin = POOL.find(x => x.ticker === r.ticker && x.vendor_name === r.vendor_name && x.invoice_date === was && near(x.amount, r.amount)) || { amount: r.amount, invoice_date: was }; return { title: `An invoice of the same amount came ${m[1]} ${m[1] === '1' ? 'day' : 'days'} earlier`, sub: 'The two invoices to compare, US dollars', body: bars([mk(twin, true, 'same amount'), mk(r, true, 'this invoice')], r.amount), rows: [twin, r].map(line) }; }
-  if (isSplit) { const g = POOL.filter(x => x.ticker === r.ticker && x.vendor_name === r.vendor_name && x.first_kind === 'split_payment').sort((a, b) => a.txn_id - b.txn_id); return { title: t.replace(/\.$/, ''), sub: `${g.length === 1 ? 'This invoice' : `The ${g.length} of them this mock holds`}, US dollars`, body: bars(g.map(x => mk(x, true, x.id === r.id ? 'this invoice' : 'selected too')), LIMIT * 1.04, LIMIT), rows: g.map(line) }; }
-  return { title: `This invoice is ${k ? k[1] : 'many'} times the usual amount`, sub: 'Beside the median of the vendor’s recent invoices, US dollars; the median is worked back from the multiple', body: bars([{ ...mk(r, true, 'this invoice') }, { amount: Math.round(r.amount / +k[1]), label: 'Median', tag: 'about', tip: 'Median of recent invoices, about' }], r.amount) };
+  if (r.first_kind === 'duplicate_invoice' && m) return twinView(r, m[1]);
+  if (r.first_kind === 'split_payment') return splitView(r, t);
+  return spikeView(r, k);
+}
+
+/* the panels of a case page */
+const caseTitle = (r, n, who) => !r.is_unpaid ? `Invoice ${n} from ${who} was paid on ${date(r.paid_on)}; look back at it when there is time.`
+  : r.first_kind === 'amount_spike' ? `Confirm ${usd0.format(r.amount)} with ${who} before paying invoice ${n}.` : `Hold invoice ${n} from ${who} until it is compared with the others.`;
+const caseFacts = r => `<dl class="facts"><div><dt>Company</dt><dd class="t">${h(r.co)}</dd></div>`
+  + `<div><dt>${r.is_unpaid ? 'Due' : 'Paid'}</dt><dd class="t">${date(r.is_unpaid ? r.due_date : r.paid_on)}</dd></div></dl>`;
+function caseBoard(r) {
+  const v = caseView(r), key = v.key ? `<p class="key"><span><i></i>${v.key[0]}</span><span><i class="m"></i>${v.key[1]}</span></p>` : '';
+  const trend = r.is_unpaid ? `Not paid yet, so it can still be held` : 'Already paid';
+  return `<section class="board" aria-label="The invoice and its neighbours">
+    <div><h2>${kindName(r.first_kind)}</h2><p class="hero mid">${usd2.format(r.amount)}</p><p class="trend">${trend}</p>
+    ${caseFacts(r)}</div>
+    <div><h2>${v.title}</h2><p class="note">${v.sub}</p>${v.body}${key}</div>
+    ${v.rows ? nums('The invoice and its neighbours', ['Invoice', 'Dated', 'Paid', 'Amount'], v.rows) : ''}
+  </section>`;
+}
+function caseReasons(r, k) {
+  const title = r.reasons.length === 1 ? 'It was selected for one reason' : `It was selected for ${r.reasons.length} reasons`;
+  const items = r.reasons.map((t, i) => `<li><b>${kindName(r.reason_kinds[i])}</b>${reasonText(t)}</li>`).join('');
+  return `<section class="panel start"><h2>${title}</h2><ul class="whys">${items}</ul><p class="sub gap">${k.check}</p></section>`;
+}
+function caseRecords(r, n, who) {
+  const method = r.payment_method ? [['Payment method', METHOD[r.payment_method] || h(r.payment_method)]] : [];
+  const known = [['Company', h(r.company_name)], ['Vendor', who], ['Invoice', n], ['Dated', date(r.invoice_date)], ['Due', date(r.due_date)],
+    ['Payment', r.is_unpaid ? 'Not paid yet' : `Paid ${date(r.paid_on)}`], ...method, ['Not in the data', 'Orders, goods receipts and approvals']];
+  const items = known.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+  return `<section class="plainlist" aria-labelledby="cl"><h2 id="cl">This is what the records hold</h2><dl class="known">${items}</dl></section>`;
+}
+function caseNext(c, r, k) {
+  const mine = poolOf(c.key).filter(x => x.lane === r.lane), nx = mine.length > 1 ? mine[(mine.findIndex(x => x.id === r.id) + 1) % mine.length] : null;
+  const next = nx ? [`Next in this lane: ${h(nx.vendor_name)}, ${usd0.format(nx.amount)}.`, 'Open the next one', url('exceptions/' + nx.id)]
+    : [`This is the only one of its lane in this mock${S.co === 'ALL' ? '' : ' for ' + C[S.co].say}.`, 'See all entities', url('exceptions', { co: 'ALL' })];
+  return nextBox([
+    [k.check, r.is_unpaid ? 'See what falls due' : 'Back to the list', url(r.is_unpaid ? 'cash' : 'exceptions')],
+    [r.is_unpaid ? k.then : 'If it should not have been paid, ask the vendor for a credit note.', 'Back to the list', url('exceptions')],
+    next,
+  ]);
+}
+function caseNotes(r) {
+  const drawn = caseRows.map(x => `<a href="${url('exceptions/' + x.txn_id)}">${h(x.vendor_name)}</a>`).join(', ');
+  return notes([
+    NOTE.selected, ['Neighbours', 'invoices from the same vendor to the same company, dated up to 30 days before or after this one.'],
+    ...(r.near ? [] : [['This case', `the five cases drawn with every neighbour are ${drawn}.`]]),
+    ...(r.first_kind === 'split_payment' ? [['Approval limit', 'the $10,000 limit comes with the reason; who must approve above it is not in the data.']] : []),
+  ]);
 }
 V.case = c => {
   const r = byId(S.sub), back = `<a class="back" href="${url('exceptions')}">${ic('back')}Exceptions</a>`;
-  if (!r) return `${madeUp}${back}<h1>There is no case with this number.</h1><p class="sub">Go back to the list and choose an invoice.</p><p><a class="btn" href="${url('exceptions')}">Back to the list</a></p>`;
-  const v = caseView(r), n = `<span translate="no">${h(r.invoice_number)}</span>`, who = h(r.vendor_name), k = KIND[r.first_kind];
-  const title = !r.is_unpaid ? `Invoice ${n} from ${who} was paid on ${date(r.paid_on)}; look back at it when there is time.` : r.first_kind === 'amount_spike' ? `Confirm ${usd0.format(r.amount)} with ${who} before paying invoice ${n}.` : `Hold invoice ${n} from ${who} until it is compared with the others.`;
-  const mine = poolOf(c.key).filter(x => x.lane === r.lane), nx = mine.length > 1 ? mine[(mine.findIndex(x => x.id === r.id) + 1) % mine.length] : null, askable = r.vendor_name === 'Irwin-Wallace';
-  const known = [['Company', h(r.company_name)], ['Vendor', who], ['Invoice', n], ['Dated', date(r.invoice_date)], ['Due', date(r.due_date)], ['Payment', r.is_unpaid ? 'Not paid yet' : `Paid ${date(r.paid_on)}`], ...(r.payment_method ? [['Payment method', METHOD[r.payment_method] || h(r.payment_method)]] : []), ['Not in the data', 'Orders, goods receipts and approvals']];
-  return `${madeUp}${back}<div class="lead"><h1>${title}</h1><a class="btn" href="${url('ask', askable ? { q: 'peloton', co: 'PTON' } : { a: r.id })}">Ask about this</a></div>
-  <section class="board" aria-label="The invoice and its neighbours">
-    <div><h2>${kindName(r.first_kind)}</h2><p class="hero mid">${usd2.format(r.amount)}</p><p class="trend">${r.is_unpaid ? `Not paid yet, so it can still be held` : 'Already paid'}</p>
-    <dl class="facts"><div><dt>Company</dt><dd class="t">${h(r.co)}</dd></div><div><dt>${r.is_unpaid ? 'Due' : 'Paid'}</dt><dd class="t">${date(r.is_unpaid ? r.due_date : r.paid_on)}</dd></div></dl></div>
-    <div><h2>${v.title}</h2><p class="note">${v.sub}</p>${v.body}${v.key ? `<p class="key"><span><i></i>${v.key[0]}</span><span><i class="m"></i>${v.key[1]}</span></p>` : ''}</div>
-    ${v.rows ? nums('The invoice and its neighbours', ['Invoice', 'Dated', 'Paid', 'Amount'], v.rows) : ''}
-  </section>
+  if (!r) {
+    return `${madeUp}${back}<h1>There is no case with this number.</h1><p class="sub">Go back to the list and choose an invoice.</p>`
+      + `<p><a class="btn" href="${url('exceptions')}">Back to the list</a></p>`;
+  }
+  const n = `<span translate="no">${h(r.invoice_number)}</span>`, who = h(r.vendor_name), k = KIND[r.first_kind];
+  const ask = url('ask', r.vendor_name === 'Irwin-Wallace' ? { q: 'peloton', co: 'PTON' } : { a: r.id });
+  return `${madeUp}${back}<div class="lead"><h1>${caseTitle(r, n, who)}</h1><a class="btn" href="${ask}">Ask about this</a></div>
+  ${caseBoard(r)}
   <div class="two">
-    <section class="panel start"><h2>${r.reasons.length === 1 ? 'It was selected for one reason' : `It was selected for ${r.reasons.length} reasons`}</h2><ul class="whys">${r.reasons.map((t, i) => `<li><b>${kindName(r.reason_kinds[i])}</b>${reasonText(t)}</li>`).join('')}</ul><p class="sub gap">${k.check}</p></section>
-    <section class="plainlist" aria-labelledby="cl"><h2 id="cl">This is what the records hold</h2><dl class="known">${known.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl></section>
+    ${caseReasons(r, k)}
+    ${caseRecords(r, n, who)}
   </div>
-  ${nextBox([[k.check, r.is_unpaid ? 'See what falls due' : 'Back to the list', url(r.is_unpaid ? 'cash' : 'exceptions')], [r.is_unpaid ? k.then : 'If it should not have been paid, ask the vendor for a credit note.', 'Back to the list', url('exceptions')], nx ? [`Next in this lane: ${h(nx.vendor_name)}, ${usd0.format(nx.amount)}.`, 'Open the next one', url('exceptions/' + nx.id)] : [`This is the only one of its lane in this mock${S.co === 'ALL' ? '' : ' for ' + C[S.co].say}.`, 'See all entities', url('exceptions', { co: 'ALL' })]])}
-  ${notes([NOTE.selected, ['Neighbours', 'invoices from the same vendor to the same company, dated up to 30 days before or after this one.'], ...(r.near ? [] : [['This case', `the five cases drawn with every neighbour are ${caseRows.map(x => `<a href="${url('exceptions/' + x.txn_id)}">${h(x.vendor_name)}</a>`).join(', ')}.`]]), ...(r.first_kind === 'split_payment' ? [['Approval limit', 'the $10,000 limit comes with the reason; who must approve above it is not in the data.']] : [])])}`;
+  ${caseNext(c, r, k)}
+  ${caseNotes(r)}`;
 };
 
 /* Knowledge graph: a flat picture of one company, in words */
 const HLT = { shares: table(R.graph_hilton.shares_vendors_with), late: table(R.graph_hilton.paid_late_to), sup: table(R.graph_hilton.suppliers) };
-V.graph = () => {
-  const s = HLT.shares, top = s.filter(x => x.shared_vendor_count >= 12), grp = (lo, hi) => s.filter(x => x.shared_vendor_count >= lo && x.shared_vendor_count <= hi).length;
-  const left = [...top.map(x => [h(short(x.company_name)), `${x.shared_vendor_count} vendors in common`]), [`${grp(11, 11)} companies`, '11 in common with each'], [`${grp(10, 10)} companies`, '10 in common with each'], [`${grp(8, 9)} companies`, '8 or 9 in common with each']];
-  const late = [...HLT.late].sort((a, b) => b.invoice_count - a.invoice_count), other = HLT.sup.length - late.length;
-  const right = [...late.map(x => [h(x.vendor_name), `${x.paid_over_15_late_count} of ${x.invoice_count} invoices`, 'late']), [`${other} other suppliers`, 'not paid late by this rule', '']];
-  const wires = (n, flip) => `<svg class="wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${Array.from({ length: n }, (_, i) => { const y = ((i + .5) / n * 100).toFixed(2); return `<path d="${flip ? `M0 50C50 50 50 ${y} 100 ${y}` : `M0 ${y}C50 ${y} 50 50 100 50`}"/>`; }).join('')}</svg>`;
-  const ea = s[0], shared = ea.shared_vendor_ids.map(id => HLT.sup.find(x => x.vendor_id === id)).sort((a, b) => b.invoice_count - a.invoice_count), cats = Object.entries(HLT.sup.reduce((o, x) => ({ ...o, [x.category]: (o[x.category] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]), maxInv = late[0].invoice_count;
-  return `${lead(`Hilton shares vendors with ${s.length} companies and pays ${late.length} of its ${HLT.sup.length} suppliers late.`, `<a class="btn" href="${url('ask', { q: 'hilton' })}">Ask about Hilton</a>`, `Hilton is the one example drawn here; the company picker does not change this page. <span translate="no">${h(R.graph_hilton.company_name)}</span> is a real company; its vendors and payments are made up.`)}
-  <section class="board net" aria-label="Hilton, the companies it shares vendors with and the vendors it pays late">
-    <div class="side"><h2>Shares vendors with ${s.length} companies</h2><ul style="--n:${left.length}">${left.map(([a, b]) => `<li><b>${a}</b><span>${b}</span></li>`).join('')}</ul></div>
+/* Hilton's late vendors, most invoices first, and one bar of their late and other invoices */
+const lateVendors = () => [...HLT.late].sort((a, b) => b.invoice_count - a.invoice_count);
+const lateBar = (x, max) => seg(x.paid_over_15_late_count / max, 'w') + seg((x.invoice_count - x.paid_over_15_late_count) / max, 'm');
+const commonVendors = ea => ea.shared_vendor_ids.map(id => HLT.sup.find(x => x.vendor_id === id)).sort((a, b) => b.invoice_count - a.invoice_count);
+const wirePath = (y, flip) => `<path d="${flip ? `M0 50C50 50 50 ${y} 100 ${y}` : `M0 ${y}C50 ${y} 50 50 100 50`}"/>`;
+const wires = (n, flip) => '<svg class="wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
+  + Array.from({ length: n }, (_, i) => wirePath(((i + .5) / n * 100).toFixed(2), flip)).join('') + '</svg>';
+const GRAPH_RULES = '<section class="rules" aria-labelledby="ru"><h2 id="ru">A line is drawn only when one of these rules holds</h2><dl>'
+  + '<div><dt>Shares vendors with</dt><dd>At least 8 different vendors sent invoices to both companies.</dd></div>'
+  + '<div><dt>Pays late</dt><dd>At least half of Hilton’s invoices with that vendor were paid more than 15 days after the due date.'
+  + ' An unpaid invoice counts as an invoice, not as late.</dd></div>'
+  + '<div><dt>Supplier</dt><dd>The vendor sent Hilton at least one invoice, up to 31 Dec 2023.</dd></div></dl></section>';
+
+function netBoard(s, late) {
+  const top = s.filter(x => x.shared_vendor_count >= 12), grp = (lo, hi) => s.filter(x => x.shared_vendor_count >= lo && x.shared_vendor_count <= hi).length;
+  const left = [...top.map(x => [h(short(x.company_name)), `${x.shared_vendor_count} vendors in common`]), [`${grp(11, 11)} companies`, '11 in common with each'],
+    [`${grp(10, 10)} companies`, '10 in common with each'], [`${grp(8, 9)} companies`, '8 or 9 in common with each']];
+  const right = [...late.map(x => [h(x.vendor_name), `${x.paid_over_15_late_count} of ${x.invoice_count} invoices`, 'late']),
+    [`${HLT.sup.length - late.length} other suppliers`, 'not paid late by this rule', '']];
+  const leftItems = left.map(([a, b]) => `<li><b>${a}</b><span>${b}</span></li>`).join('');
+  const rightItems = right.map(([a, b, k]) => `<li class="${k}"><b>${k ? ic('late') : ''}${a}</b><span>${b}${k ? ' paid over 15 days late' : ''}</span></li>`).join('');
+  return `<section class="board net" aria-label="Hilton, the companies it shares vendors with and the vendors it pays late">
+    <div class="side"><h2>Shares vendors with ${s.length} companies</h2><ul style="--n:${left.length}">${leftItems}</ul></div>
     ${wires(left.length)}<p class="hub"><b>Hilton</b><span>${HLT.sup.length} suppliers</span></p>${wires(right.length, true)}
-    <div class="side"><h2>Pays ${late.length} suppliers late</h2><ul style="--n:${right.length}">${right.map(([a, b, k]) => `<li class="${k}"><b>${k ? ic('late') : ''}${a}</b><span>${b}${k ? ' paid over 15 days late' : ''}</span></li>`).join('')}</ul></div>
-  </section>
-  <section class="rules" aria-labelledby="ru"><h2 id="ru">A line is drawn only when one of these rules holds</h2><dl><div><dt>Shares vendors with</dt><dd>At least 8 different vendors sent invoices to both companies.</dd></div><div><dt>Pays late</dt><dd>At least half of Hilton’s invoices with that vendor were paid more than 15 days after the due date. An unpaid invoice counts as an invoice, not as late.</dd></div><div><dt>Supplier</dt><dd>The vendor sent Hilton at least one invoice, up to 31 Dec 2023.</dd></div></dl></section>
+    <div class="side"><h2>Pays ${late.length} suppliers late</h2><ul style="--n:${right.length}">${rightItems}</ul></div>
+  </section>`;
+}
+function latePanel(late) {
+  const [first] = late, max = first.invoice_count;
+  const share = x => x.invoice_count >= SHARE_MIN ? pct(x.paid_over_15_late_count, x.invoice_count) : `under ${SHARE_MIN} invoices`;
+  const tip = x => `${x.paid_over_15_late_count} of ${x.invoice_count}|${x.vendor_name}, ${CATEGORY[x.category].toLowerCase()}`;
+  const rows = late.map(x => row(h(x.vendor_name), lateBar(x, max), `${x.paid_over_15_late_count} of ${x.invoice_count}`, share(x), '', tip(x))).join('');
+  const figures = nums('Vendors Hilton pays late', ['Vendor', 'Category', 'Invoices', 'Paid over 15 days late'],
+    late.map(x => [h(x.vendor_name), CATEGORY[x.category], x.invoice_count, x.paid_over_15_late_count]));
+  return `<section class="panel"><h2>${h(first.vendor_name)} has the most late payments: ${first.paid_over_15_late_count} of ${first.invoice_count} invoices</h2>`
+    + `<p class="sub">Invoices from the four vendors paid late, number of invoices</p><div class="bars wide grow">${rows}</div>`
+    + `<p class="key"><span><i class="w"></i>Paid over 15 days late</span><span><i class="m"></i>Other invoices</span></p>${figures}</section>`;
+}
+function commonPanel(ea, shared) {
+  const items = shared.map(x => `<li><b>${h(x.vendor_name)}</b><span>${int.format(x.invoice_count)}${x.paid_late_to ? ', paid late' : ''}</span></li>`).join('');
+  return `<section class="panel"><h2>Hilton and ${h(short(ea.company_name))} have the most vendors in common: ${shared.length}</h2>`
+    + `<p class="sub">The vendors that invoiced both, with Hilton’s number of invoices</p><ul class="names">${items}</ul></section>`;
+}
+function categoryPanel(s) {
+  const counts = HLT.sup.reduce((o, x) => ({ ...o, [x.category]: (o[x.category] || 0) + 1 }), {}), cats = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const rows = cats.map(([k, n]) => row(CATEGORY[k], seg(n / cats[0][1]), n)).join('');
+  const figures = nums('Companies that share vendors with Hilton', ['Company', 'Vendors in common'], s.map(x => [h(x.company_name), x.shared_vendor_count]),
+    `Show all ${s.length} companies that share vendors with Hilton`);
+  return `<section class="panel"><h2>${CATEGORY[cats[0][0]]} and ${CATEGORY[cats[1][0]].toLowerCase()} are Hilton’s widest categories: ${cats[0][1]} suppliers each</h2>`
+    + `<p class="sub">Suppliers by category, number of vendors</p><div class="bars grow">${rows}</div>${figures}</section>`;
+}
+const graphNext = (late, ea, shared) => nextBox([
+  [`Ask ${h(late[0].vendor_name)} whether the late payments cost Hilton a fee.`, 'Ask which vendors are paid late', url('ask', { q: 'late' })],
+  [`${shared.length} vendors serve both Hilton and ${h(short(ea.company_name))}, so a supply problem there reaches both.`, 'Ask who shares vendors', url('ask', { q: 'hilton' })],
+  ['See what falls due across all companies.', 'Open cash and payables', url('cash', { co: 'ALL' })],
+]);
+const graphNotes = () => notes([
+  ['Pays late', 'is this page’s own rule. The Cash page’s “on time” is different: paid by the due date, with unpaid counted as late.'],
+  ['Counts', 'all invoices up to 31 Dec 2023, from 1 Jan 2022.'], NOTE.shares, ['Lines', 'show that a rule holds. Their length and place mean nothing.'],
+]);
+V.graph = () => {
+  const s = HLT.shares, late = lateVendors(), ea = s[0], shared = commonVendors(ea);
+  const lede = `Hilton shares vendors with ${s.length} companies and pays ${late.length} of its ${HLT.sup.length} suppliers late.`;
+  const intro = 'Hilton is the one example drawn here; the company picker does not change this page. '
+    + `<span translate="no">${h(R.graph_hilton.company_name)}</span> is a real company; its vendors and payments are made up.`;
+  return `${lead(lede, `<a class="btn" href="${url('ask', { q: 'hilton' })}">Ask about Hilton</a>`, intro)}
+  ${netBoard(s, late)}
+  ${GRAPH_RULES}
   <div class="two">
-    <section class="panel"><h2>${h(late[0].vendor_name)} has the most late payments: ${late[0].paid_over_15_late_count} of ${late[0].invoice_count} invoices</h2><p class="sub">Invoices from the four vendors paid late, number of invoices</p><div class="bars wide grow">${late.map(x => row(h(x.vendor_name), seg(x.paid_over_15_late_count / maxInv, 'w') + seg((x.invoice_count - x.paid_over_15_late_count) / maxInv, 'm'), `${x.paid_over_15_late_count} of ${x.invoice_count}`, x.invoice_count >= 30 ? pct(x.paid_over_15_late_count, x.invoice_count) : 'under 30 invoices', '', `${x.paid_over_15_late_count} of ${x.invoice_count}|${x.vendor_name}, ${CATEGORY[x.category].toLowerCase()}`)).join('')}</div><p class="key"><span><i class="w"></i>Paid over 15 days late</span><span><i class="m"></i>Other invoices</span></p>${nums('Vendors Hilton pays late', ['Vendor', 'Category', 'Invoices', 'Paid over 15 days late'], late.map(x => [h(x.vendor_name), CATEGORY[x.category], x.invoice_count, x.paid_over_15_late_count]))}</section>
-    <section class="panel"><h2>Hilton and ${h(short(ea.company_name))} have the most vendors in common: ${shared.length}</h2><p class="sub">The vendors that invoiced both, with Hilton’s number of invoices</p><ul class="names">${shared.map(x => `<li><b>${h(x.vendor_name)}</b><span>${int.format(x.invoice_count)}${x.paid_late_to ? ', paid late' : ''}</span></li>`).join('')}</ul></section>
+    ${latePanel(late)}
+    ${commonPanel(ea, shared)}
   </div>
-  <section class="panel"><h2>${CATEGORY[cats[0][0]]} and ${CATEGORY[cats[1][0]].toLowerCase()} are Hilton’s widest categories: ${cats[0][1]} suppliers each</h2><p class="sub">Suppliers by category, number of vendors</p><div class="bars grow">${cats.map(([k, n]) => row(CATEGORY[k], seg(n / cats[0][1]), n)).join('')}</div>${nums('Companies that share vendors with Hilton', ['Company', 'Vendors in common'], s.map(x => [h(x.company_name), x.shared_vendor_count]), `Show all ${s.length} companies that share vendors with Hilton`)}</section>
-  ${nextBox([[`Ask ${h(late[0].vendor_name)} whether the late payments cost Hilton a fee.`, 'Ask which vendors are paid late', url('ask', { q: 'late' })], [`${shared.length} vendors serve both Hilton and ${h(short(ea.company_name))}, so a supply problem there reaches both.`, 'Ask who shares vendors', url('ask', { q: 'hilton' })], ['See what falls due across all companies.', 'Open cash and payables', url('cash', { co: 'ALL' })]])}
-  ${notes([['Pays late', 'is this page’s own rule. The Cash page’s “on time” is different: paid by the due date, with unpaid counted as late.'], ['Counts', 'all invoices up to 31 Dec 2023, from 1 Jan 2022.'], NOTE.thirty, ['Lines', 'show that a rule holds. Their length and place mean nothing.']])}`;
+  ${categoryPanel(s)}
+  ${graphNext(late, ea, shared)}
+  ${graphNotes()}`;
 };

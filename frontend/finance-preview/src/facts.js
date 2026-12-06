@@ -1,5 +1,8 @@
-/* Every figure comes from data.json (as of 2023-12-31): the query rows, and under measures the few totals the rows do not print.
-   Anything else on screen is a sum, a difference or a share of these. */
+/* The figures about the payables come from data.json (as of 2023-12-31): the query rows, and under measures the few
+   totals the rows do not print; anything else drawn from them is a sum, a difference or a share. Numbers typed into the
+   scripts are of another kind: dates, the rules of the checks (the $10,000 approval limit, day windows, the minimum
+   invoices for a share), how many rows a list or chart shows, and the few counts the Ask answers about the Peloton and
+   Hilton cases state in words. */
 const R = JSON.parse(document.getElementById('rows').textContent);
 const table = t => t.rows.map(r => Object.fromEntries(t.columns.map((c, i) => [c, r[i]])));
 const sum = a => a.reduce((x, y) => x + y, 0), near = (a, b) => Math.abs(a - b) < 0.01;
@@ -18,7 +21,7 @@ const CATEGORY = { professional_services: 'Professional services', raw_materials
 const METHOD = { wire: 'Wire transfer', ach: 'Bank transfer (ACH)', card: 'Card', check: 'Cheque' };
 const PAGES = [['overview', 'Overview'], ['cash', 'Cash and payables'], ['vendors', 'Vendors and spend'], ['exceptions', 'Exceptions'], ['graph', 'Knowledge graph'], ['ask', 'Ask']];
 
-/* plain names for the 69 companies */
+/* plain names for the companies */
 const FULL = { 'International Business Machines Corporation': 'IBM', 'Hilton Worldwide Holdings Inc.': 'Hilton', 'NIKE, Inc.': 'NIKE', 'Peloton Interactive, Inc.': 'Peloton', 'Eli Lilly and Company': 'Eli Lilly', 'AMC Entertainment Holdings, Inc.': 'AMC Entertainment', 'Intercontinental Exchange, Inc.': 'Intercontinental Exchange', 'The Goldman Sachs Group, Inc.': 'Goldman Sachs', 'UnitedHealth Group Incorporated': 'UnitedHealth', 'Advanced Micro Devices, Inc.': 'AMD', 'Chipotle Mexican Grill, Inc.': 'Chipotle' };
 const short = n => FULL[n] || n.replace(/^The /, '').replace(/,? (Inc\.|Incorporated|Corporation|Company|Corp\.|Co\.|Limited|Ltd\.|& Co\.)$/, '');
 
@@ -72,5 +75,5 @@ for (const c of Object.values(C)) {
   console.assert(near(sum(unpaidByReason(c).map(x => x[1][1])), c.unp[1]) && sum(unpaidByReason(c).map(x => x[1][0])) === c.unp[0], c.key + ': unpaid by reason = unpaid');
   console.assert(c.due.length && sum(c.due.map(d => d.due_count)) === c.ot.due_count, c.key + ': due months = due');
 }
-console.assert(near(sum(companies.map(c => c.open_amount)), C.ALL.open[1]) && sum(companies.map(c => c.to_review_unpaid_count)) === C.ALL.unp[0], '69 companies = the group');
-console.assert(near(sum(dupRows.map(r => r.amount)), MEAS.kinds.duplicate_invoice[3]) && dupRows.length === 25, 'unpaid duplicates = measures.md');
+console.assert(near(sum(companies.map(c => c.open_amount)), C.ALL.open[1]) && sum(companies.map(c => c.to_review_unpaid_count)) === C.ALL.unp[0], 'companies = the group');
+console.assert(near(sum(dupRows.map(r => r.amount)), MEAS.kinds.duplicate_invoice[3]) && dupRows.length === MEAS.kinds.duplicate_invoice[2], 'unpaid duplicates = data.json measures');

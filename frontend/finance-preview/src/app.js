@@ -40,6 +40,7 @@ main.addEventListener('change', e => { if (e.target.name === 'wk') readout(C[S.c
 main.addEventListener('input', e => { const lc = e.target.closest('[data-lc]'); if (lc) setMonth(lc, +e.target.value); });
 
 /* chat */
+const ANSWER_DELAY_MS = 900;
 const say = text => { document.getElementById('say').textContent = text; };
 const focusBox = () => document.getElementById('qq').focus({ preventScroll: true });
 function send(q, id, company) {
@@ -50,7 +51,7 @@ function send(q, id, company) {
     paint(); focusBox();
     const x = qa(id) && qa(id).make(C[turns[n].co]);
     say(x ? (x.label ? LABEL[x.label][1] : 'Answer ready') + '. ' + x.a.join(' ').replace(/&amp;/g, '&') : 'This mock answers a fixed set of questions.');
-  }, calm() ? 0 : 900);
+  }, calm() ? 0 : ANSWER_DELAY_MS);
 }
 /* the page is drawn again after the address changes, so the focus follows that */
 function freshAsk() { addEventListener('hashchange', focusBox, { once: true }); location.hash = url('ask'); }
