@@ -52,10 +52,11 @@ How the increments ran:
    2053e4e, aa24b9e, 1186c67, 6f16549 and e174bfd). Milestone M1, "system complete", closed the software part,
    except five parts merged later: the M6 Streamlit dashboard (pull request #14 on 1 December and #16 on
    2 December) and, on 2 December, the static GitHub Pages copy of the recorded pages (#17), the M8 benchmark
-   against plain RAG (#18, #19 and #20, and its small-model run #22), the M5 live sample (#21, replaced by #23) and
-   the M7 safety suite (#24, #25 and #26). The maintainer (afel6) made #17 to #22 and #24 to #26 with Claude Code;
-   the M7 and M8 contributors did not build M7 and M8, but seven M7 cases contain test inputs pushed by the M7
-   contributor on 26 November. The M5 contributor made #23 with a coding agent, as #23 states (5.14).
+   against plain RAG (#18, #19 and #20, its small-model run #22, and on 7 December the num-12 wording fix #29),
+   the M5 live sample (#21, replaced by #23) and the M7 safety suite (#24, #25 and #26). The maintainer (afel6)
+   made #17 to #22 and #24 to #26 with Claude Code; the M7 and M8 contributors did not build M7 and M8, but seven
+   M7 cases contain test inputs pushed by the M7 contributor on 26 November. The M5 contributor made #23 with a
+   coding agent, and the M8 contributor #29 with Claude Code, as #23 and #29 state (5.14).
 4. **Report increments (activities K to U).** The calculations, diagrams, analysis models, this report, the
    slides, the video and the submission follow the same pattern: each output is built from checked inputs and
    checked before the next step uses it.

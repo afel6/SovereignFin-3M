@@ -204,7 +204,18 @@ is correct (in the late-payments answer the system states another day threshold 
 two numeric questions (num-11 and num-12) the source passage alone does not clearly give the known
 answer, and neither system matched them in this run; no published rate limit was found, so the pause between calls
 rests on an unofficial, community-reported figure; and other models can give other results, as the second
-run shows.
+run shows. After the merge, a group member (tahaelsanfaz) checked 10 of the 30 questions and reported in a
+comment on #20 (3 Dec 2026) that the known answer of num-12 says net cash from financing activities
+decreased, while it increased by $8,902.3 million (from -$5,406.7 million in 2022 to +$3,495.6 million in 2023), and confirmed
+the late-payments threshold slip above (sql-04). The M8 contributor (MDXFLAME23) fixed that wording in pull
+request #29 (merged on 7 Dec 2026): only the word changes, the known figure (8,902,300,000) stays, and the
+committed results come from the run before the fix.
+
+On 7 Dec 2026 the M8 contributor also hand-checked the other 20 known answers and reported in a comment on
+#20 that all 20 match: the 15 rows on the 10-K data against the filings on SEC EDGAR, and the 5 database rows
+against the recorded snapshot of 30 Nov 2026 (no live query). He questions num-07: the Bank of America filing says
+"greater than 99 percent", the known number is 99, and the 1 % tolerance cannot tell 99 from more than 99. So all 30
+known answers now have a member check (10 by tahaelsanfaz, 20 by MDXFLAME23).
 
 #### Second run with a small model
 
@@ -304,6 +315,12 @@ Full text: [README, "For graders"](https://github.com/afel6/SovereignFin-3M#for-
 
 The pages of steps 3 and 4 are also online, as a static copy of recorded answers with no server behind
 it: <https://afel6.github.io/SovereignFin-3M/> (5.7).
+
+In issue #30 the M8 contributor (MDXFLAME23) reports these steps from a fresh clone at commit 766ba53 on
+7 Dec 2026, on a laptop that already had uv and its download cache: `verify.py` 72 of 72 claims, `uv sync`
+61 s, `uv run pytest` 6014 passed in 3 min 41 s, and both pages and the online demo work (the online app page
+first shows a server check for several seconds); he did not test the live system, and he states that Claude
+Code ran the command-line steps and the online check while he opened the two local pages himself.
 
 ### Run it from scratch
 
