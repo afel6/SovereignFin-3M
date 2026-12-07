@@ -5,10 +5,59 @@ by the API. The code is split into the packages of the repository layout: `data_
 (download, cleaning and the synthetic ERP data), `database/` (PostgreSQL schema and named
 queries), `rag_engine/` (hybrid retrieval over the 10-K passages), `rdl_engine/` (transaction
 anomaly scores), `atlas_kv/` (knowledge graph), `orchestrator/` (LangGraph supervisor, tools and
-the HTTP API) and `frontend/` (app page, two Streamlit dashboards and recorded-answers explorer), plus
+the HTTP API) and `frontend/` (app page, two Streamlit dashboards, recorded-answers explorer and
+the finance Console in `frontend/finance-preview/`, which the API serves at `/finance`, with `/`
+redirecting to it), plus
 `evaluation/` for the measurements. The IDs FR-nn and NFR-nn below are the requirements of 5.4.
 
 ## Screenshots of the working application
+
+### The finance Console
+
+The finance Console (`frontend/finance-preview/`) is an addition merged on 7 December 2026, after
+the requirements, models, estimates and schedule in 5.4 to 5.11 were fixed, so those sections do
+not cover it. Pull request #32 added the Console with its live chat and the interactive knowledge
+graph, #33 the graph-only view shown in its graph frame, and #34 a fix that keeps the light theme
+on that view's Ask links. Its menu holds Overview, Cash and payables, Vendors and spend,
+Exceptions, Knowledge graph and Ask.
+
+The four screenshots below were taken on 2026-12-07 from the public GitHub Pages copy,
+<https://afel6.github.io/SovereignFin-3M/finance/>, not from the live system. That copy runs
+offline, with no server behind it: its figures are static, read once from the synthetic demo
+database as of 31 Dec 2023, its Ask page shows fixed answers drawn from the page's own data and
+labelled "Recorded demo answer", and a question it holds no fixed answer for gets the note "Free
+questions need the local server." When it was fetched that day, the copy matched `frontend/finance-preview/index.html`
+at commit 966e6f8 byte for byte. Each screenshot was taken in a fresh headless Chromium profile at
+1280 × 720 CSS pixels (1920 × 1080 PNG files), dark colour scheme, once the page, its fonts and its
+animations had finished loading.
+
+![Console Overview page: what the group owes on 31 Dec 2023 and when it falls due](../screenshots/console-overview.png)
+
+The Overview page: the group owes $78.3M on 9,371 invoices; $47.9M falls due within 30 days and
+$5.7M is past due. The bar chart shows what falls due each week; the heaviest week starts 21 Jan,
+with $13.0M on 1,469 invoices.
+
+![Console case page: invoice A00832 from Irwin-Wallace, a split payment just under the approval limit](../screenshots/console-case-page.png)
+
+A case page under Exceptions: invoice A00832 of $9,970.68 from Irwin-Wallace to Peloton, paid on
+9 Oct 2023 and marked as a split payment. The list sets Irwin-Wallace's invoices within 30 days of
+it against the $10,000 approval limit: 5 invoices in 4 days add up to $47,489, each just under the
+limit. The list runs on below the frame.
+
+![Console Knowledge graph page: the app page's graph-only view in a frame, opened on Electronic Arts Inc.](../screenshots/console-knowledge-graph.png)
+
+The Knowledge graph page, scrolled down so the whole frame shows. The frame holds the app page's
+graph-only view in the Console's dark style; it opens on Electronic Arts Inc., with the 3D graph of
+its facts, the relation filters with their counts (6,447 facts in all) and the selected node, which
+221 facts mention.
+
+![Console Ask page: a recorded demo answer to which companies share vendors with Hilton](../screenshots/console-ask-recorded.png)
+
+The Ask page, scrolled down to the question "Which companies share vendors with Hilton?". The fixed
+answer, labelled "Recorded demo answer", says that 39 companies share at least 8 vendors with
+Hilton and Electronic Arts shares the most, 15, with a bar figure of the top four.
+
+### App page, explorer and Streamlit dashboard
 
 The screenshots below, except the last one, were taken on 2026-11-30 from the live system: the API on 127.0.0.1:8000,
 started as in step 5 of the run instructions below, with the PostgreSQL and Qdrant containers
@@ -371,12 +420,13 @@ steps in this order.
 5. API, app page and dashboard:
 
    ```bash
-   uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000, with the app page at /app
+   uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000, with the app page at /app and the finance Console at /finance
    uv run streamlit run frontend/fallback/app.py   # plain dashboard, in a second terminal
    ```
 
    Once the API runs, open `http://127.0.0.1:8000/app`. The plain dashboard listens on
    `http://127.0.0.1:8501`.
+   The finance Console is at `http://127.0.0.1:8000/finance`, and `http://127.0.0.1:8000/` opens it.
 
 The evaluations (step 6 of the README) re-measure retrieval, the anomaly models, the knowledge
 graph and the core benchmark; each writes its report over the committed one, so `git diff` shows any
