@@ -65,12 +65,39 @@ describe('App modes', () => {
     expect(footer()).toContain(RECORDED_FOOTER);
   }
 
+  const CHECKING = /Checking for a server/;
+
   it('opened from a file, says it asks no server, and asks none', async () => {
     const fake = installFakeFetch();
     await atUrl('file:///C:/app/dist/index.html', async () => {
       render(<App />);
+      // the snapshot from the first render: no wait for a probe that is never sent
+      expect(screen.queryByText(CHECKING)).toBeNull();
+      expect(screen.getByTestId('mode-badge')).toHaveTextContent('Recorded snapshot');
       await expectRecorded('opened from a file, this page asks no server and shows data saved on');
       expect(fake.calls).toHaveLength(0);
+    });
+  });
+
+  it('on GitHub Pages, shows the snapshot from the first render and asks no server', async () => {
+    const fake = installFakeFetch();
+    await atUrl('https://afel6.github.io/SovereignFin-3M/app/', async () => {
+      render(<App />);
+      expect(screen.queryByText(CHECKING)).toBeNull();
+      expect(screen.getByTestId('mode-badge')).toHaveTextContent('Recorded snapshot');
+      await expectRecorded('this page did not come from the local server, and its address gave no health reply, so it shows data saved on');
+      expect(fake.calls).toHaveLength(0);
+    });
+  });
+
+  it('at a host that only contains github.io, still asks for /health first', async () => {
+    const fake = installFakeFetch();
+    await atUrl('https://github.io.example.org/app', async () => {
+      render(<App />);
+      expect(screen.getByText(CHECKING)).toBeInTheDocument();
+      const probe = await fake.call(0);
+      expect(probe.url).toBe('/health');
+      probe.fail();
     });
   });
 

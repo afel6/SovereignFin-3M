@@ -55,10 +55,19 @@ function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW_QUERY).matches, () => false);
 }
 
+/** A page opened from disk or served by GitHub Pages has no server behind it, so it shows the snapshot at once. */
+const NO_SERVER_PROTOCOL = 'file:';
+const NO_SERVER_HOST_END = '.github.io';
+function hasNoServer(): boolean {
+  const { protocol, hostname } = window.location;
+  return protocol === NO_SERVER_PROTOCOL || hostname.endsWith(NO_SERVER_HOST_END);
+}
+
 /** Asks the page's own address for /health once; a reply that lands after cleanup is ignored. */
 function useProbe(): Probe | null {
-  const [probe, setProbe] = useState<Probe | null>(null);
+  const [probe, setProbe] = useState<Probe | null>(() => (hasNoServer() ? OFFLINE : null));
   useEffect(() => {
+    if (hasNoServer()) return undefined;
     let live = true;
     probeHealth().then(
       (p) => { if (live) setProbe(p); },
