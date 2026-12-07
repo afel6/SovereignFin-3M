@@ -258,6 +258,16 @@ describe('F2 free questions to the agent', () => {
     expect(page.$('#qq').value).toBe('');
   });
 
+  it('sends the same question again once the first has gone out, before and after its answer', async () => {
+    const page = await live();
+    await page.ask('Who pays late?');
+    await page.ask('Who pays late?');
+    reply(page.asks()[0], 200, REPLY);
+    await flush();
+    await page.ask('Who pays late?');
+    expect(page.asks().map((c) => sent(c).question)).toEqual(['Who pays late?', 'Who pays late?', 'Who pays late?']);
+  });
+
   it('draws the reply escaped, in paragraphs, with sources, places looked in and its time', async () => {
     const page = await live();
     const turn = await answered(page, 'q', 200, {

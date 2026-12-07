@@ -251,10 +251,11 @@ def test_unreadable_page_is_500_not_missing(
         reply = served.get(page.route)
     assert reply.status_code == 500
     assert reply.json() == {"detail": "Internal error"}
-    logged = [r.getMessage() for r in caplog.records if r.name == routes.logger.name]
-    assert len(logged) == 1
-    assert logged[0].startswith(f"GET {page.route} failed: ")
-    assert page.file.parent.name not in logged[0]
+    records = [r for r in caplog.records if r.name == routes.logger.name]
+    assert len(records) == 1
+    # By type only: the error's repr or a traceback would name the path or its errno text.
+    assert re.fullmatch(rf"GET {re.escape(page.route)} failed: [A-Za-z]+", records[0].getMessage())
+    assert records[0].exc_info is None
 
 
 def test_page_is_not_cached(served: Any, page: Page) -> None:
