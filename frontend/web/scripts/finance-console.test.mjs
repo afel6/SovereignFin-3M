@@ -446,22 +446,46 @@ describe('F3 offline', () => {
 
 describe('F4 the graph frame', () => {
   const frame = (page) => page.$('.gframe iframe');
-  it.each([[FILE_URL, '../web/dist/index.html#graph'], [PAGES_URL, '../app/#graph']])('at %s frames %s', async (url, src) => {
-    const page = open(url + '#/graph');
+  const full = (page) => page.$$('a').find((a) => a.textContent === 'Open the graph full screen');
+  /** The full-screen link's address, target and rel. */
+  const fullLink = (page) => ['href', 'target', 'rel'].map((name) => full(page).getAttribute(name));
+
+  it.each([
+    [FILE_URL, '#/graph', '../web/dist/index.html?view=graph&theme=dark#graph'],
+    [FILE_URL, '#/graph?t=light', '../web/dist/index.html?view=graph&theme=light#graph'],
+    [PAGES_URL, '#/graph', '../app/?view=graph&theme=dark#graph'],
+    [PAGES_URL, '#/graph?t=light', '../app/?view=graph&theme=light#graph'],
+  ])('at %s%s frames the graph-only view %s and opens it full screen in a new tab', async (url, hash, src) => {
+    const page = open(url + hash);
     await flush();
     expect(frame(page).getAttribute('src')).toBe(src);
+    expect(fullLink(page)).toEqual([src, '_blank', 'noopener']);
   });
 
-  it('served live, frames /app#graph once the health check answers, above the Hilton explainer', async () => {
+  it('frames the view again in the theme the Console switches to', async () => {
+    const page = open(PAGES_URL + '#/graph');
+    await flush();
+    page.$('#theme').click();
+    await flush();
+    expect(frame(page).getAttribute('src')).toBe('../app/?view=graph&theme=light#graph');
+    expect(fullLink(page)).toEqual(['../app/?view=graph&theme=light#graph', '_blank', 'noopener']);
+  });
+
+  it('says what the graph does without calling it the app page’s', async () => {
+    const page = open(PAGES_URL + '#/graph');
+    await flush();
+    expect(page.$('.lead p').textContent).toBe('Drag to move the graph, scroll to zoom and select a node for its details.');
+  });
+
+  it('served live, frames /app with the view once the health check answers, above the Hilton explainer', async () => {
     const page = open(LIVE_URL + '#/graph');
     await flush();
     expect(frame(page)).toBeNull();
     page.calls[0].respond(200).body(HEALTH);
     await flush();
-    const f = frame(page);
-    expect([f.getAttribute('src'), f.getAttribute('title'), f.getAttribute('loading')]).toEqual(['/app#graph', 'Interactive knowledge graph', 'lazy']);
-    const full = page.$$('a').find((a) => a.textContent === 'Open the graph full screen');
-    expect(full.getAttribute('href')).toBe('/app#graph');
+    const f = frame(page), src = '/app?view=graph&theme=dark#graph';
+    expect([f.getAttribute('src'), f.getAttribute('title'), f.getAttribute('loading')]).toEqual([src, 'Interactive knowledge graph', 'lazy']);
+    expect(fullLink(page)).toEqual([src, '_blank', 'noopener']);
     const net = page.$('section.board.net');
     expect(f.compareDocumentPosition(net) & page.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

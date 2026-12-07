@@ -15,8 +15,17 @@ export function questionFor(node: KgNode): string {
 
 interface FactsPanelProps { kg: KgShape; node: KgNode | null }
 
+/** In the graph-only view a link to the Console's Ask page in the top window; in the whole app, the Agent tab. */
+function AskTheAgent({ node, ticker }: { node: KgNode; ticker: string | undefined }) {
+  const { askAgent, consoleAsk } = useApp();
+  if (consoleAsk !== null) {
+    return <a className="btn btn-primary" href={consoleAsk(ticker ?? null)} target="_top">Ask the agent</a>;
+  }
+  return <button type="button" className="btn btn-primary" onClick={() => askAgent(questionFor(node))}>Ask the agent</button>;
+}
+
 export default function FactsPanel({ kg, node }: FactsPanelProps) {
-  const { askAgent, openCompany } = useApp();
+  const { openCompany } = useApp();
   if (node === null) return <p className="note">Select a node to see the facts about it.</p>;
   const facts = factsOf(kg, node.id);
   const ticker = node.type === 'company' ? companyTickers(kg).get(node.id) : undefined;
@@ -26,7 +35,7 @@ export default function FactsPanel({ kg, node }: FactsPanelProps) {
       <h4 className="kg-name">{node.label}</h4>
       <span className="tag">{detail}</span>
       <p className="note" role="status">{`${fmt.count(facts.length, 'fact')} ${fmt.word(facts.length, 'mentions', 'mention')} this node`}</p>
-      <button type="button" className="btn btn-primary" onClick={() => askAgent(questionFor(node))}>Ask the agent</button>
+      <AskTheAgent node={node} ticker={ticker} />
       {ticker !== undefined && (
         <p>
           <button type="button" className="linkish" onClick={(e) => openCompany(ticker, e.currentTarget)}>Open company</button>

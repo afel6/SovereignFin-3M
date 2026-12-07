@@ -7,7 +7,7 @@ import { AppContext, type AppState } from '@/app/context';
 export function renderInApp(ui: ReactElement, overrides: Partial<AppState> = {}) {
   const state: AppState = {
     mode: 'recorded', health: null, openCompany: vi.fn(), askAgent: vi.fn(), showTab: vi.fn(), agentPrefill: null,
-    ...overrides,
+    consoleAsk: null, ...overrides,
   };
   const wrapper = ({ children }: { children: ReactNode }) => <AppContext.Provider value={state}>{children}</AppContext.Provider>;
   return { ...render(ui, { wrapper }), state };

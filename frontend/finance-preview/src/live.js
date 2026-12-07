@@ -24,7 +24,8 @@ const ON_PAGES = location.hostname.endsWith('.github.io');
 const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol) && !ON_PAGES;
 /* null while the health check runs, then true or false */
 let live = null;
-/* the app page beside this one: the server's /app, the Pages copy, or the built file next to this folder */
+/* the app page beside this one: the server's /app, the Pages copy, or the built file next to this folder, with `hash`
+   (a hash, or a query string and a hash) after it */
 const appPage = hash => FROM_DISK ? '../web/dist/index.html' + hash : live ? '/app' + hash : '../app/' + hash;
 const isRecord = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 

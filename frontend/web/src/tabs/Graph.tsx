@@ -1,5 +1,5 @@
 // The knowledge-graph tab: one company's neighbourhood (or every fact), with the facts of the selected node beside it.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { useShape } from '@/app/useShape';
 import { kgProvenance, Panel } from '@/components/Panel';
@@ -28,6 +28,21 @@ function useWidth(): number {
     return () => window.removeEventListener('resize', on);
   }, []);
   return width;
+}
+
+/** The height of the box the drawing fills, as the browser lays it out (null until it has measured it). */
+function useRoomHeight(): [(el: HTMLDivElement | null) => (() => void) | undefined, number | null] {
+  const [height, setHeight] = useState<number | null>(null);
+  const room = useCallback((el: HTMLDivElement | null) => {
+    if (el === null || typeof ResizeObserver === 'undefined') return undefined;
+    const watcher = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect.height ?? 0;
+      if (box > 0) setHeight(Math.floor(box));
+    });
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, []);
+  return [room, height];
 }
 
 type Switchable = '3d' | 'flat';
@@ -92,6 +107,12 @@ function Layers({ view, props }: { view: Switchable; props: ViewProps }) {
   );
 }
 
+/** The phone height under 760 px wide; otherwise the measured room when there is one, else the full height. */
+function drawingHeight(width: number, room: number | null): number {
+  if (width < NARROW_PX) return MINI_HEIGHT;
+  return room ?? FULL_HEIGHT;
+}
+
 function Drawing({ view, props }: { view: GraphView; props: ViewProps }) {
   if (view === 'canvas') return <GraphCanvas {...props} />;
   return <Layers view={view} props={props} />;
@@ -128,10 +149,13 @@ function toolbarHandlers({ filter, model, view, patch, setSelected, setChoice }:
   };
 }
 
-export default function Graph({ active }: { active: boolean }) {
+/** `fill`: the drawing takes the height the page leaves it (the graph-only view), from 760 px wide; below, the panels
+ * stack at the phone height as in the whole app. */
+export default function Graph({ active, fill = false }: { active: boolean; fill?: boolean }) {
   const shape = useShape('kg');
   const reduced = useReducedMotion();
   const width = useWidth();
+  const [room, roomHeight] = useRoomHeight();
   const [choice, setChoice] = useState<'3d' | 'flat' | null>(null);
   const [filter, setFilter] = useState<GraphFilter>({ focus: null, sector: null, relations: DEFAULT_RELATIONS, showAll: false });
   const [selected, setSelected] = useState<string | null>(null);
@@ -151,12 +175,12 @@ export default function Graph({ active }: { active: boolean }) {
   const patch = (next: Partial<GraphFilter>): void => setFilter((f) => ({ ...f, ...next }));
   const props: ViewProps = {
     model, selected, showAll: filter.showAll, sectors, onSelect: setSelected, active, positions,
-    height: width < NARROW_PX ? MINI_HEIGHT : FULL_HEIGHT,
+    height: drawingHeight(width, fill ? roomHeight : null),
   };
 
   const prov = kgProvenance(shape.origin);
   return (
-    <div>
+    <div className={fill ? 'kg-fill' : undefined}>
       <SourceNote sourced={shape} />
       <GraphToolbar
         kg={kg} filter={filter} focusId={focusId} model={model} sectors={sectors} webgl={webgl} viewIsFlat={view === 'flat'} note={note}
@@ -164,7 +188,7 @@ export default function Graph({ active }: { active: boolean }) {
       />
       <div className="grid-12">
         <Panel title={drawingTitle} {...prov} className="span-8">
-          <Drawing view={view} props={props} />
+          {fill ? <div ref={room} className="kg-room"><Drawing view={view} props={props} /></div> : <Drawing view={view} props={props} />}
         </Panel>
         <Panel title="Selected node" {...prov} className="span-4">
           <FactsPanel kg={kg} node={shownNode} />

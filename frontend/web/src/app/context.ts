@@ -18,6 +18,9 @@ export interface AppState {
   showTab: (tab: TabId) => void;
   /** The question last handed to askAgent, with a counter so the same question twice still lands. */
   agentPrefill: { question: string; seq: number } | null;
+  /** In the graph-only view, the address of the finance Console's Ask page about a ticker (null: about all
+   * entities), which the ask controls open in the top window; null in the whole app, where they use askAgent. */
+  consoleAsk: ((ticker: string | null) => string) | null;
 }
 
 export const AppContext = createContext<AppState | null>(null);
