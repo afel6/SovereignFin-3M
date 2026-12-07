@@ -1,4 +1,5 @@
-"""Read-only dashboard routes: GET /api/dashboard/<shape>, /api/dashboard/company/<ticker>, /app.
+"""Read-only dashboard routes: GET /api/dashboard/<shape>, /api/dashboard/company/<ticker>, the
+app page /app, the finance Console /finance, and / redirecting to /finance.
 
 A shape is built once per app and kept in memory; a failed build is not kept, so the next
 request tries again. Errors reply with one fixed line that names no value, apart from the 422
@@ -12,7 +13,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter
 from fastapi import Path as PathParam
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from database.queries import QueryError
 from orchestrator.api_contract import ErrorDetail
@@ -20,7 +21,10 @@ from orchestrator.dashboard import shapes
 
 logger = logging.getLogger(__name__)
 
-APP_PAGE = Path(__file__).resolve().parents[2] / "frontend" / "web" / "dist" / "index.html"
+ROOT = Path(__file__).resolve().parents[2]
+APP_PAGE = ROOT / "frontend" / "web" / "dist" / "index.html"
+FINANCE_PAGE = ROOT / "frontend" / "finance-preview" / "index.html"
+FINANCE_PATH = "/finance"
 SHAPE_PATH = "/api/dashboard/{name}"
 COMPANY_PATH = "/api/dashboard/company/{ticker}"
 # Upper-case letters with an optional class suffix, as in the reference list (BRK-A).
@@ -31,6 +35,9 @@ KG_UNAVAILABLE = "Knowledge graph unavailable"
 INTERNAL_ERROR = "Internal error"
 UNKNOWN_COMPANY = "Unknown company"
 APP_NOT_BUILT = "The app page is not built: run npm run build in frontend/web."
+FINANCE_NOT_BUILT = (
+    "The finance page is not built: run uv run python frontend/finance-preview/build.py."
+)
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     status: {"model": ErrorDetail} for status in (404, 500, 503)
 }
@@ -38,6 +45,18 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 def _error(status: int, text: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": text})
+
+
+def _page(page: Path, not_built: str, route: str) -> Response:
+    """The built page at page, read from disk on every request."""
+    try:
+        body = page.read_bytes()
+    except FileNotFoundError:
+        return _error(503, not_built)
+    except OSError as exc:
+        logger.error("GET %s failed: %s", route, type(exc).__name__)
+        return _error(500, INTERNAL_ERROR)
+    return HTMLResponse(body)
 
 
 def _shape_route(name: str, reply: Callable[[str, Callable[[], dict]], Response]) -> Callable:
@@ -82,13 +101,14 @@ def make_router() -> APIRouter:
 
     @router.get("/app", include_in_schema=False)
     def app_page() -> Response:
-        try:
-            page = APP_PAGE.read_bytes()
-        except FileNotFoundError:
-            return _error(503, APP_NOT_BUILT)
-        except OSError as exc:
-            logger.error("GET /app failed: %s", type(exc).__name__)
-            return _error(500, INTERNAL_ERROR)
-        return HTMLResponse(page)
+        return _page(APP_PAGE, APP_NOT_BUILT, "/app")
+
+    @router.get(FINANCE_PATH, include_in_schema=False)
+    def finance_page() -> Response:
+        return _page(FINANCE_PAGE, FINANCE_NOT_BUILT, FINANCE_PATH)
+
+    @router.get("/", include_in_schema=False)
+    def front_door() -> RedirectResponse:
+        return RedirectResponse(FINANCE_PATH, status_code=307)
 
     return router

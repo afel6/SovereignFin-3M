@@ -1,0 +1,25 @@
+<a class="skip" href="#main" id="skip">Skip to the page</a>
+<div class="app">
+  <aside class="menu" aria-label="Menu">
+    <a class="word" href="#/overview" translate="no">Sovereign<span>Fin</span></a>
+    <nav class="nav" aria-label="Pages"></nav>
+    <p class="foot">Company names are real. Vendors, invoices and payments are made up.</p>
+  </aside>
+  <div class="main">
+    <p class="preview">Preview: figures read once from the demo database (synthetic payables, real company names) as of 31 Dec 2023; not connected to a server; the live dashboards are planned. <a href="https://afel6.github.io/SovereignFin-3M/">Back to the demo site</a></p>
+    <header class="top">
+      <button class="icon burger" type="button" id="open" aria-label="Open the menu" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
+      <span class="where" id="where">Overview</span>
+      <span class="synth"><svg class="i" aria-hidden="true"><use href="#i-flask"/></svg>Synthetic demo data</span>
+      <div class="scope">
+        <label class="pick"><span class="vh">Company</span><select id="co" name="company" autocomplete="off"></select><svg class="i" aria-hidden="true"><use href="#i-down"/></svg></label>
+        <span class="asof"><span class="w">As of </span><b class="num">31&nbsp;Dec&nbsp;2023</b></span>
+        <button class="icon" type="button" id="theme"></button>
+      </div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<dialog id="sheet" aria-label="Menu"><div class="in"><div class="hd"><span class="word" translate="no">Sovereign<span>Fin</span></span><button class="icon" type="button" id="shut" aria-label="Close the menu"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div><span class="synth"><svg class="i" aria-hidden="true"><use href="#i-flask"/></svg>Synthetic demo data</span><p class="foot">Company names are real; all payables are made up.</p><p class="foot">Preview: figures read once from the demo database (synthetic payables, real company names) as of 31 Dec 2023; not connected to a server; the live dashboards are planned. <a href="https://afel6.github.io/SovereignFin-3M/">Back to the demo site</a></p><nav class="nav" aria-label="Pages"></nav></div></dialog>
+<div class="tip" id="tip" hidden></div>
+<p class="vh" role="status" id="say"></p>

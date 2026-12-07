@@ -370,7 +370,8 @@ Run it: uv run uvicorn orchestrator.mock_server:app --port 8000
 
 ```contract host-check
 The real server answers only a request whose Host header names 127.0.0.1 or localhost (with or
-without a port), on every route: /ask, /ask/stream, /health, /api/dashboard/* and /app.
+without a port), on every route: /ask, /ask/stream, /health, /api/dashboard/*, /app, /finance
+and /.
 Any other Host -> 400 with the plain-text body "Invalid host header" and the header
 content-type: text/plain; charset=utf-8. This check runs before every other check, the 413 body
 cap included. The mock server has no Host check.
@@ -491,6 +492,11 @@ Not built -> 503 {"detail": "The app page is not built: run npm run build in fro
 Unreadable -> 500 {"detail": "Internal error"}
 The page calls GET /health, /api/dashboard/*, POST /ask/stream and POST /ask on its own origin.
 Opened from disk (a file: URL) it calls nothing and shows the snapshot built into it.
+GET /finance (real server only) -> 200 text/html; charset=utf-8: the finance Console
+  frontend/finance-preview/index.html, read from disk on every request; unreadable -> 500 as /app.
+  Not built -> 503 {"detail":
+    "The finance page is not built: run uv run python frontend/finance-preview/build.py."}
+GET / (real server only) -> 307 with Location: /finance
 ```
 
 ## 3b. LLM client

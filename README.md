@@ -11,11 +11,21 @@ and returns a cited answer with an optional chart.
 
 The LLM is a free hosted OpenAI-compatible API (NVIDIA build API by default). Embeddings, Qdrant, PostgreSQL, the anomaly model and the knowledge graph run on this machine; the question and the evidence retrieved for it are sent to the LLM provider. The API's `local` mode (an Ollama model on this machine) is a future option: until it is configured, a `local` request gets 503 "Local mode is not configured on this machine."
 
+## Three ways to look
+
+1. **The finance Console**, the front door: payables dashboards, the knowledge graph and questions to the agent on one page ([frontend/finance-preview/](frontend/finance-preview/)).
+   - Online, <https://afel6.github.io/SovereignFin-3M/finance/> shows figures read once from the demo database and recorded answers, with no server behind it.
+   - Live, on a system set up as in [Run it from scratch](#run-it-from-scratch): start the API with `uv run --env-file .env python -m orchestrator` and open <http://127.0.0.1:8000/finance> (`http://127.0.0.1:8000/` leads there too). Any question you type goes to the agent, and the knowledge graph is the app page's interactive one, read from the server; the dashboards keep the figures read once.
+2. **The app page** at `/app`: the agent with its step trace, the red flags and the 3D knowledge graph. With the API running, open <http://127.0.0.1:8000/app>. Online at <https://afel6.github.io/SovereignFin-3M/app/>, or opened from disk as [frontend/web/dist/index.html](frontend/web/dist/index.html), it shows the recorded snapshot. Its tabs are listed under [step 5](#5-api-app-page-and-dashboard).
+3. **The Streamlit dashboard** in [frontend/app.py](frontend/app.py), built by [tahaelsanfaz](https://github.com/tahaelsanfaz) (module M6, with review fixes by the maintainer): a chat with the agent, a health panel and charts. With the API running, start it from the repository root with `uv run --group ui streamlit run frontend/app.py` and open the URL it prints (`http://127.0.0.1:8501` by default). [frontend/README.md](frontend/README.md) has the details.
+
 ## For graders
 
 Run these from the repository root of a fresh clone. Steps 1 to 4 need no API key, no Docker and no GPU.
 
 **Online demo, recorded answers only:** <https://afel6.github.io/SovereignFin-3M/> serves the pages of steps 3 and 4 in the browser. It is a static copy of recorded answers with no server behind it: no question reaches a model, and the system itself is not deployed.
+
+**Finance dashboards preview:** <https://afel6.github.io/SovereignFin-3M/finance/> shows the planned payables dashboards as one static page ([frontend/finance-preview/](frontend/finance-preview/)), with figures read once from the demo database (synthetic payables, real company names) as of 31 Dec 2023; it is not connected to a server, and the live dashboards are planned. Served by the live system, the same page also sends free questions to the agent: see [Three ways to look](#three-ways-to-look).
 
 1. **Check the headline numbers.** Only `verify.py` runs on any Python 3.11 or newer (the rest of the repository's Python code needs Python 3.13, see step 2); standard library only, so no install, no network and no keys; about 1 s:
 
@@ -126,7 +136,7 @@ uv run python -m atlas_kv build               # knowledge graph into data/kg/ (o
 ### 5. API, app page and dashboard
 
 ```bash
-uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000, with the app page at /app
+uv run --env-file .env python -m orchestrator   # API on 127.0.0.1:8000, with the app page at /app and the finance Console at /finance
 uv run streamlit run frontend/fallback/app.py   # plain dashboard, in a second terminal
 ```
 

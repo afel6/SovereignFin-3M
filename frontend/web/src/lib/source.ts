@@ -47,7 +47,7 @@ function asHealth(data: unknown): HealthReply | null {
 
 const recordedProbe = (): Probe => ({ mode: 'recorded', health: null });
 /** A page opened from disk has no server beside it: asking would only log a blocked request. */
-const FROM_DISK = 'file:';
+export const FROM_DISK = 'file:';
 const WEB_PROTOCOLS = ['http:', 'https:'];
 /** The hosts the local server answers (orchestrator/app.py ALLOWED_HOSTS). */
 const LOCAL_HOSTS = ['127.0.0.1', 'localhost'];

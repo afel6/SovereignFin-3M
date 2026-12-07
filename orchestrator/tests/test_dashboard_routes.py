@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -23,6 +23,10 @@ TICKERS_CSV = ROOT / "data_pipeline" / "reference" / "tickers.csv"
 HOSTILE_TEXT = "<b>x</b> **y** [link](http://example.com)"
 EVIL_HOST = {"Host": "evil.example"}
 NOT_BUILT = {"detail": "The app page is not built: run npm run build in frontend/web."}
+FINANCE_NOT_BUILT = {
+    "detail": "The finance page is not built: run uv run python frontend/finance-preview/build.py."
+}
+PAGES = {"/app": ("APP_PAGE", NOT_BUILT), "/finance": ("FINANCE_PAGE", FINANCE_NOT_BUILT)}
 TRIPLES = [
     ("AAPL", "operates_in_sector", "Information Technology", "s1"),
     ("AAPL", "supplied_by", "Contoso", "s2"),
@@ -184,57 +188,117 @@ def test_company_replies_are_cached_per_ticker(served: Any, fake_engines: FakeEn
     assert other.json()["ticker"] == "MSFT"
 
 
-@pytest.mark.parametrize("path", ["/api/dashboard/summary", "/api/dashboard/company/AAPL", "/app"])
+@pytest.mark.parametrize(
+    "path", ["/api/dashboard/summary", "/api/dashboard/company/AAPL", "/app", "/finance", "/"]
+)
 def test_foreign_host_is_400(served: Any, path: str) -> None:
-    """A dashboard route outside the Host check fails."""
+    """A dashboard route or page outside the Host check fails."""
     assert served.get(path, headers=EVIL_HOST).status_code == 400
 
 
-@pytest.fixture
-def page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The app page path pointed at a temporary file."""
+class Page(NamedTuple):
+    """A built page: its route, the temporary file it is read from, its not-built reply."""
+
+    route: str
+    file: Path
+    not_built: dict[str, str]
+
+
+@pytest.fixture(params=sorted(PAGES))
+def page(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Page:
+    """/app or /finance with its page path pointed at a temporary file."""
+    attr, not_built = PAGES[request.param]
     target = tmp_path / "index.html"
-    monkeypatch.setattr(routes, "APP_PAGE", target)
-    return target
+    monkeypatch.setattr(routes, attr, target)
+    return Page(request.param, target, not_built)
 
 
-def test_app_page_is_served_from_the_file(served: Any, page: Path) -> None:
+@pytest.fixture
+def both_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+    """Both pages built, each from its own temporary file with its own bytes, by route."""
+    bodies = {}
+    for route, (attr, _) in PAGES.items():
+        target = tmp_path / f"{attr}.html"
+        bodies[route] = f"<p>{route}</p>".encode()
+        target.write_bytes(bodies[route])
+        monkeypatch.setattr(routes, attr, target)
+    return bodies
+
+
+def test_page_is_served_from_the_file(served: Any, page: Page) -> None:
     """A page served as another type or with other bytes fails."""
     html = "<!doctype html><title>Dash é</title>".encode()
-    page.write_bytes(html)
-    reply = served.get("/app")
+    page.file.write_bytes(html)
+    reply = served.get(page.route)
     assert reply.status_code == 200
     assert reply.content == html
-    assert reply.headers["content-type"].startswith("text/html")
+    assert reply.headers["content-type"] == "text/html; charset=utf-8"
 
 
-def test_missing_app_page_is_503(served: Any, page: Path) -> None:
-    """A missing build that gives 500 or a path in the body fails."""
-    reply = served.get("/app")
+def test_missing_page_is_503(served: Any, page: Page) -> None:
+    """A missing build that gives 500, another line or a path in the body fails."""
+    reply = served.get(page.route)
     assert reply.status_code == 503
-    assert reply.json() == NOT_BUILT
+    assert reply.json() == page.not_built
 
 
-def test_unreadable_app_page_is_500_not_missing(
-    served: Any, page: Path, caplog: pytest.LogCaptureFixture
+def test_unreadable_page_is_500_not_missing(
+    served: Any, page: Page, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A page that exists but cannot be read reported as not built, or not logged, fails."""
-    page.mkdir()  # a folder in the page's place: reading it raises an OSError other than missing
+    page.file.mkdir()  # a folder in the page's place: reading it raises an OSError, not missing
     with caplog.at_level(logging.ERROR):
-        reply = served.get("/app")
+        reply = served.get(page.route)
     assert reply.status_code == 500
     assert reply.json() == {"detail": "Internal error"}
-    logged = [r.getMessage() for r in caplog.records if r.name == routes.logger.name]
-    assert len(logged) == 1
-    assert logged[0].startswith("GET /app failed: ")
+    records = [r for r in caplog.records if r.name == routes.logger.name]
+    assert len(records) == 1
+    # By type only: the error's repr or a traceback would name the path or its errno text.
+    assert re.fullmatch(rf"GET {re.escape(page.route)} failed: [A-Za-z]+", records[0].getMessage())
+    assert records[0].exc_info is None
 
 
-def test_app_page_is_not_cached(served: Any, page: Path) -> None:
+def test_page_is_not_cached(served: Any, page: Page) -> None:
     """A page cached between two requests fails."""
-    page.write_bytes(b"<p>one</p>")
-    assert served.get("/app").content == b"<p>one</p>"
-    page.write_bytes(b"<p>two</p>")
-    assert served.get("/app").content == b"<p>two</p>"
+    page.file.write_bytes(b"<p>one</p>")
+    assert served.get(page.route).content == b"<p>one</p>"
+    page.file.write_bytes(b"<p>two</p>")
+    assert served.get(page.route).content == b"<p>two</p>"
+
+
+def test_each_page_is_served_from_its_own_file(served: Any, both_pages: dict[str, bytes]) -> None:
+    """/finance serving the app page, or /app the finance page, fails."""
+    for route, body in both_pages.items():
+        assert served.get(route).content == body
+
+
+def test_finance_page_is_the_console_build() -> None:
+    """/finance reading another file than the build output of the finance Console fails."""
+    assert routes.FINANCE_PAGE == ROOT / "frontend" / "finance-preview" / "index.html"
+
+
+def test_root_redirects_to_the_finance_page(
+    served: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another status, an absolute or other Location, or a redirect that reads the page fails."""
+    monkeypatch.setattr(routes, "FINANCE_PAGE", tmp_path / "missing.html")
+    reply = served.get("/", follow_redirects=False)
+    assert reply.status_code == 307
+    assert reply.headers["location"] == "/finance"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "127.0.0.1:8020", "localhost:8000"])
+def test_pages_answer_a_local_host(served: Any, both_pages: dict[str, bytes], host: str) -> None:
+    """A page or the redirect refused for a Host the host check allows fails."""
+    headers = {"Host": host}
+    for route, body in both_pages.items():
+        assert served.get(route, headers=headers).content == body
+    assert served.get("/", headers=headers, follow_redirects=False).status_code == 307
+
+
+def test_pages_are_not_in_the_schema(app_client: Any) -> None:
+    """A page or the redirect listed in the OpenAPI schema fails."""
+    assert {"/", "/app", "/finance"}.isdisjoint(app_client.app.openapi()["paths"])
 
 
 def test_text_is_passed_on_verbatim(served: Any) -> None:

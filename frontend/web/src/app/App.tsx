@@ -9,7 +9,7 @@ import { TabBoundary } from '@/components/TabBoundary';
 import { CompanyDrawer } from '@/components/CompanyDrawer';
 import { Button } from '@/components/ui/button';
 import { durS, EASE, EntranceScope, SHIFT_PX, useReducedMotion } from '@/lib/motion';
-import { probeHealth, SNAPSHOT, type Probe } from '@/lib/source';
+import { FROM_DISK, probeHealth, SNAPSHOT, type Probe } from '@/lib/source';
 import Agent from '@/tabs/Agent';
 import Data from '@/tabs/Data';
 import Evidence from '@/tabs/Evidence';
@@ -55,10 +55,18 @@ function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW_QUERY).matches, () => false);
 }
 
+/** A page opened from disk or served by GitHub Pages has no server behind it, so it shows the snapshot at once. */
+const NO_SERVER_HOST_END = '.github.io';
+function hasNoServer(): boolean {
+  const { protocol, hostname } = window.location;
+  return protocol === FROM_DISK || hostname.endsWith(NO_SERVER_HOST_END);
+}
+
 /** Asks the page's own address for /health once; a reply that lands after cleanup is ignored. */
 function useProbe(): Probe | null {
-  const [probe, setProbe] = useState<Probe | null>(null);
+  const [probe, setProbe] = useState<Probe | null>(() => (hasNoServer() ? OFFLINE : null));
   useEffect(() => {
+    if (hasNoServer()) return undefined;
     let live = true;
     probeHealth().then(
       (p) => { if (live) setProbe(p); },

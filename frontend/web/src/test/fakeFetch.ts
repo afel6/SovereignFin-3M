@@ -91,7 +91,8 @@ function streamBody(onAbort: (stop: () => void) => void): { body: ReadableStream
   return { body, controls };
 }
 
-function makeCall(url: string, init: RequestInit | undefined) {
+/** One request whose headers and body the test sends; `promise` is what fetch returns. */
+export function makeCall(url: string, init: RequestInit | undefined): { call: FakeCall; promise: Promise<unknown> } {
   const head = deferred<unknown>();
   const text = deferred<string>();
   // A body nobody reads may still be rejected by an abort: mark it handled so the run reports no stray rejection.
