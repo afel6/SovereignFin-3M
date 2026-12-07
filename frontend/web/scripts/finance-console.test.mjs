@@ -280,6 +280,34 @@ describe('F2 free questions to the agent', () => {
     expect(turn.querySelector('.took').textContent).toBe('Answered in 7.1 s');
   });
 
+  it('keeps markup and script addresses in server text inert, when drawn and when the page is drawn again', async () => {
+    const XSS = '<img src=x onerror=alert(1)>', BREAKOUT = 'https://example.org/" onmouseover="alert(1)';
+    const SCRIPTED = ['javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,<script>alert(1)</script>'];
+    const cites = [XSS, BREAKOUT, ...SCRIPTED];
+    const page = await live();
+    await answered(page, 'q', 200, {
+      ...REPLY, answer: `Before ${XSS} after.`, route: [XSS],
+      citations: cites.map((text, n) => ({ id: String(n), source: 'rag', ticker: null, text })),
+      chart: { chart_type: 'bar', title: XSS, x_field: 'v', y_fields: ['n'], data: [{ v: XSS, n: 1 }] },
+    });
+    await answered(page, 'q2', 503, { detail: XSS });
+    let shown = null;
+    for (const draw of ['drawn', 'drawn again']) {
+      if (draw === 'drawn again') await page.go('#/ask?t=light');
+      const [ok, failed] = page.$$('.turn');
+      expect(ok).not.toBe(shown);
+      shown = ok;
+      expect(page.$$('.turn img, .turn script')).toEqual([]);
+      expect(page.$$('.turn *').flatMap((el) => el.getAttributeNames().filter((a) => a.startsWith('on')))).toEqual([]);
+      expect(ok.querySelector('.txt p').textContent).toBe(`Before ${XSS} after.`);
+      expect([...ok.querySelectorAll('.cites li')].map((li) => li.textContent)).toEqual(cites);
+      const links = [...ok.querySelectorAll('.cites a')];
+      expect(links.map((a) => [a.getAttribute('href'), a.getAttributeNames().sort()])).toEqual([[BREAKOUT, ['href', 'rel', 'target']]]);
+      expect([ok.querySelector('.board.mini .hd'), ok.querySelector('.board.mini .lb'), ok.querySelector('.src .sc')].map((el) => el.textContent)).toEqual([XSS, XSS, XSS]);
+      expect(failed.querySelector('.txt').textContent).toBe(XSS);
+    }
+  });
+
   it.each([['refused', 'Can’t help'], ['not_found', 'Not found'], ['clarify', 'One question back'], ['mystery', null]])(
     'tags outcome %s', async (outcome, tag) => {
       const page = await live();
