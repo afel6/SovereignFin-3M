@@ -180,10 +180,35 @@ describe('graph-only view asks the Console', () => {
       expect(ask).toHaveAttribute('target', '_top');
     });
   });
+
+  it.each([
+    ['light', 'dark', '../finance/#/ask?c=AAPL&t=light'],
+    ['dark', 'light', '../finance/#/ask?c=AAPL'],
+  ] as const)('at theme=%s (saved theme %s), opens the Ask page in that theme from the facts and the drawer', async (theme, saved, href) => {
+    window.localStorage.setItem(SAVED_KEY, saved);
+    const user = userEvent.setup();
+    await atUrl(`${PAGES}?view=graph&theme=${theme}#graph`, async () => {
+      await openAt(PAGES);
+      await pick(user, 'Apple Inc.');
+      expect(askLink()).toHaveAttribute('href', href);
+      await user.click(screen.getByRole('button', { name: 'Open company' }));
+      const drawer = await screen.findByRole('dialog');
+      expect(await within(drawer).findByRole('link', { name: /^Ask the agent about / })).toHaveAttribute('href', href);
+    });
+  });
+
+  it('at theme=light, opens the Ask page about all entities in the light theme for a node that is not a company', async () => {
+    const user = userEvent.setup();
+    await atUrl(`${PAGES}?view=graph&theme=light#graph`, async () => {
+      await openAt(PAGES);
+      await pick(user, VENDOR.label);
+      expect(askLink()).toHaveAttribute('href', '../finance/#/ask?t=light');
+    });
+  });
 });
 
 describe('graph-only view height', () => {
-  /** A ResizeObserver that reports every observed box at MEASURED_PX high, as a browser's first notice does. */
+  /** A ResizeObserver that reports every observed box at `height` high, as a browser's first notice does. */
   function measureAt(height: number): void {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly notify: ResizeObserverCallback) {}
