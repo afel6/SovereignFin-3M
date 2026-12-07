@@ -72,7 +72,7 @@ async function sendLive(t) {
 function send(q, id, company) {
   const t = { key: ++turnKey, q, id, co: company || S.co, busy: true }; turns = [...turns, t]; paint();
   document.getElementById('t' + t.key).scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); focusBox();
-  ready.then(on => { if (on) return sendLive(t); setTimeout(() => settle(t.key, {}), calm() ? 0 : ANSWER_DELAY_MS); });
+  ready.then(hasServer => { if (hasServer) return sendLive(t); setTimeout(() => settle(t.key, {}), calm() ? 0 : ANSWER_DELAY_MS); });
 }
 /* the page is drawn again after the address changes, so the focus follows that */
 function freshAsk() { addEventListener('hashchange', focusBox, { once: true }); location.hash = url('ask'); }
@@ -87,16 +87,25 @@ main.addEventListener('click', e => {
   else if (on('[data-drop]')) freshAsk();
   else if (on('[data-csv]')) csv();
 });
-/* live: any question goes to the agent, after the checks the server makes too; recorded: a known question gets its answer */
+/* live: any question goes to the agent, after the checks the server makes too; recorded: a known question gets its answer.
+   The question is the text in the box when it is sent, also while the health check runs; sending that same text again
+   meanwhile sends it once, and text typed meanwhile stays in the box */
+let waiting = null;
 main.addEventListener('submit', async e => {
   e.preventDefault();
-  const on = await ready, box = document.getElementById('qq');
+  const typed = document.getElementById('qq')?.value;
+  if (typed === undefined || typed === waiting) return;
+  waiting = typed;
+  /* the page may be drawn again meanwhile, so the box is looked up once more */
+  const hasServer = await ready, box = document.getElementById('qq');
+  waiting = null;
   if (!box) return;
-  const t = on ? trimmed(box.value) : box.value.trim(), bad = on && problem(t);
+  const t = hasServer ? trimmed(typed) : typed.trim(), bad = hasServer && problem(t);
   if (bad) { document.getElementById('qerr').textContent = bad; return; }
   if (!t) return;
-  const plain = s => s.toLowerCase().replace(/’/g, "'"), x = !on && QA.find(k => k.id !== 'error' && plain(k.q) === plain(t));
-  box.value = ''; send(t, x ? x.id : undefined);
+  const plain = s => s.toLowerCase().replace(/’/g, "'"), x = !hasServer && QA.find(k => k.id !== 'error' && plain(k.q) === plain(t));
+  if (box.value === typed) box.value = '';
+  send(t, x ? x.id : undefined);
 });
 main.addEventListener('keydown', e => { if (e.target.id === 'qq' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); } });
 
@@ -128,4 +137,4 @@ addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
 turns = turnOf();
 paint();
 /* the health check decides the mode once; the graph page waits for it to pick the frame's address */
-const ready = probe().then(on => { live = on; if (on) showLive(); if (S.page === 'graph' || (on && S.page === 'ask')) paint(); return on; });
+const ready = probe().then(hasServer => { live = hasServer; if (hasServer) showLive(); if (S.page === 'graph' || (hasServer && S.page === 'ask')) paint(); return hasServer; });

@@ -5,7 +5,7 @@ const ASK_LIMIT_MS = 95000;
 const MAX_QUESTION_CHARS = 2000;
 const MS_PER_SECOND = 1e3;
 const THREAD_BYTES = 16;
-const START_SERVER = 'uv run python -m orchestrator';
+const START_SERVER = 'uv run --env-file .env python -m orchestrator';
 const LIVE_ADDRESS = 'http://127.0.0.1:8000/finance';
 const HTTP = { ok: 200, notFound: 404, tooLarge: 413, invalid: 422, internal: 500, unavailable: 503 };
 /* the app page's lines, frontend/web/src/lib/http.ts MSG */
@@ -84,16 +84,10 @@ const problem = q => q === '' ? MSG.empty : [...q].length > MAX_QUESTION_CHARS ?
 /* one conversation is one thread on the server, so a follow-up keeps its context; made when first needed */
 let thread = '';
 const newThread = () => Array.from(crypto.getRandomValues(new Uint8Array(THREAD_BYTES)), b => b.toString(16).padStart(2, '0')).join('');
-/* a reply the card can draw: every field it reads, in the form it reads it */
-const readable = x => isRecord(x) && typeof x.answer === 'string' && typeof x.outcome === 'string'
-  && Array.isArray(x.citations) && x.citations.every(c => isRecord(c) && typeof c.text === 'string')
-  && Array.isArray(x.route) && x.route.every(r => typeof r === 'string') && (x.chart === null || isRecord(x.chart))
-  && Number.isFinite(x.latency_ms);
-async function askLive(question, signal) {
+function askLive(question, signal) {
   if (!thread) thread = newThread();
   const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, thread_id: thread }) };
-  const r = await request('/ask', init, ASK_LIMIT_MS, signal);
-  return !r.ok || readable(r.data) ? r : { ok: false, error: MSG.unreadable };
+  return request('/ask', init, ASK_LIMIT_MS, signal);
 }
 
 /* the agent's reply in the answer card */

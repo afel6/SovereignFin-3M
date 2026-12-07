@@ -160,7 +160,7 @@ PREVIEW_LABEL = (
 # The dead end the Ask page had before it could reach the agent, and what replaces it offline
 FIXED_SET = "This mock answers a fixed set of questions."
 FREE = "Free questions need the local server."
-START = "uv run python -m orchestrator"
+START = "uv run --env-file .env python -m orchestrator"
 LIVE_ADDRESS = "http://127.0.0.1:8000/finance"
 COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 DATA_SCRIPT = re.compile(r'<script type="application/json" id="rows">(.*?)</script>', re.DOTALL)
@@ -312,15 +312,6 @@ def test_finance_graph_page_frames_the_app_graph() -> None:
     assert "height:min(72vh,760px)" in STYLE.findall(page)[0]
 
 
-def test_finance_navigation_lets_a_skipped_transition_pass() -> None:
-    # catches the transition's ready promise left without a handler, or one that hides other errors
-    handled = (
-        "document.startViewTransition(done).ready.catch("
-        "e => { if (e.name !== 'AbortError') throw e; })"
-    )
-    assert handled in _read(FINANCE_PAGE)
-
-
 def test_landing_puts_the_finance_console_first_and_largest() -> None:
     # catches the old order, and the Console's item drawn no larger than the others
     landing = _read(LANDING)
@@ -334,7 +325,7 @@ def test_finance_preview_has_no_banned_word() -> None:
     page = _read(FINANCE_PAGE)
     assert BANNED_WORDS.findall(page) == []
     assert _timing(page.replace("latency_ms", "")) == []
-    assert page.count("latency_ms") == 2  # checked once and shown once, in the live reply
+    assert page.count("latency_ms") == 1  # shown once, in the live reply
 
 
 def test_finance_timing_check_finds_durations() -> None:

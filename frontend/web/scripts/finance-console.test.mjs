@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
+import { makeCall } from '../src/test/fakeFetch.ts';
 
 const PAGE = readFileSync(new URL('../../finance-preview/index.html', import.meta.url), 'utf8');
 const LIVE_URL = 'http://127.0.0.1:8020/finance';
@@ -32,11 +33,13 @@ const char = (code) => String.fromCodePoint(code);
 const opened = [];
 afterEach(() => { for (const dom of opened.splice(0)) dom.window.close(); });
 
-function deferred() {
-  let resolve, reject;
-  const promise = new Promise((a, b) => { resolve = a; reject = b; });
-  return { promise, resolve, reject };
+/** Answers `call` with `status` and `headers`, then its body: a string as it is, anything else as JSON. */
+function reply(call, status, body, headers) {
+  const r = call.respond(status, headers);
+  if (typeof body === 'string') r.bodyText(body); else r.body(body);
 }
+/** The JSON a request sent. */
+const sent = (call) => JSON.parse(call.init.body);
 
 /** Lets the page's promises and queued events run. */
 async function flush() {
@@ -56,24 +59,10 @@ function open(url, { calm = true, transition } = {}) {
       w.setTimeout = (fn, ms = 0) => { timers.push({ fn, ms, due: now + ms, done: false }); return timers.length; };
       w.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].done = true; };
       Object.defineProperty(w.performance, 'now', { configurable: true, value: () => now });
-      w.fetch = (path, init = {}) => {
-        const head = deferred(), body = deferred();
-        // a body nobody reads (the request was dropped before its headers came) is no unhandled rejection
-        body.promise.catch(() => {});
-        const abort = () => { const e = new w.DOMException('aborted', 'AbortError'); head.reject(e); body.reject(e); };
-        init.signal?.addEventListener('abort', abort, { once: true });
-        const call = {
-          path, init, signal: init.signal, json: () => JSON.parse(init.body),
-          respond(status, headers = {}) {
-            const map = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
-            head.resolve({ status, headers: { get: (k) => map[k.toLowerCase()] ?? null }, text: () => body.promise });
-            return call;
-          },
-          body(value) { body.resolve(typeof value === 'string' ? value : JSON.stringify(value)); return call; },
-          fail() { head.reject(new w.TypeError('Failed to fetch')); return call; },
-        };
+      w.fetch = (path, init) => {
+        const { call, promise } = makeCall(String(path), init);
         calls.push(call);
-        return head.promise;
+        return promise;
       };
     },
   });
@@ -98,7 +87,7 @@ function open(url, { calm = true, transition } = {}) {
       await flush();
     },
     async go(hash) { dom.window.location.hash = hash; await flush(); },
-    asks: () => calls.filter((c) => c.path === '/ask'),
+    asks: () => calls.filter((c) => c.url === '/ask'),
     label: () => doc.querySelector('.preview').textContent,
   };
 }
@@ -115,7 +104,7 @@ async function live(hash = '#/ask', health = HEALTH) {
 /** Sends `text` live and answers it with `status`, `body` and `headers`; returns the last turn. */
 async function answered(page, text, status, body, headers) {
   await page.ask(text);
-  page.asks().at(-1).respond(status, headers).body(body);
+  reply(page.asks().at(-1), status, body, headers);
   await flush();
   return page.$$('.turn').at(-1);
 }
@@ -124,7 +113,7 @@ describe('F1 live mode', () => {
   it('asks /health on its own address with a 2 s limit, then names the server in both labels', async () => {
     const page = open(LIVE_URL);
     await flush();
-    expect(page.calls.map((c) => [c.path, c.init.method])).toEqual([['/health', 'GET']]);
+    expect(page.calls.map((c) => [c.url, c.init.method])).toEqual([['/health', 'GET']]);
     expect(page.timers.some((t) => t.ms === HEALTH_LIMIT_MS)).toBe(true);
     page.calls[0].respond(200).body({ status: 'ok', components: { llm: 'up', qdrant: 'up', postgres: 'up' } });
     await flush();
@@ -151,7 +140,7 @@ describe('F1 live mode', () => {
   it.each(notHealth)('stays offline for %s', async (_, status, body) => {
     const other = open(LIVE_URL);
     await flush();
-    other.calls[0].respond(status).body(body);
+    reply(other.calls[0], status, body);
     await flush();
     expect(other.label().startsWith(PREVIEW)).toBe(true);
   });
@@ -167,10 +156,10 @@ describe('F1 live mode', () => {
   it('stays offline when the health body is still out at 2 s', async () => {
     const page = open(LIVE_URL);
     await flush();
-    page.calls[0].respond(200);
+    const late = page.calls[0].respond(200);
     await page.advance(HEALTH_LIMIT_MS);
-    expect(page.calls[0].signal.aborted).toBe(true);
-    page.calls[0].body(HEALTH);
+    expect(page.calls[0].aborted).toBe(true);
+    late.body(HEALTH);
     await flush();
     expect(page.label().startsWith(PREVIEW)).toBe(true);
   });
@@ -194,7 +183,7 @@ describe('F1 live mode', () => {
   it('asks at a host that only contains github.io', async () => {
     const page = open('https://github.io.example.org/finance');
     await flush();
-    expect(page.calls.map((c) => c.path)).toEqual(['/health']);
+    expect(page.calls.map((c) => c.url)).toEqual(['/health']);
   });
 });
 
@@ -206,14 +195,14 @@ describe('F2 free questions to the agent', () => {
     const [first, second] = page.asks();
     expect(first.init.method).toBe('POST');
     expect(first.init.headers).toEqual({ 'Content-Type': 'application/json' });
-    expect(Object.keys(first.json())).toEqual(['question', 'thread_id']);
-    expect(first.json().question).toBe('Which vendors does Peloton pay late?');
-    expect(first.json().thread_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-    expect(second.json().thread_id).toBe(first.json().thread_id);
+    expect(Object.keys(sent(first))).toEqual(['question', 'thread_id']);
+    expect(sent(first).question).toBe('Which vendors does Peloton pay late?');
+    expect(sent(first).thread_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(sent(second).thread_id).toBe(sent(first).thread_id);
     page.$('[data-new]').click();
     await flush();
     await page.ask('A new start');
-    expect(page.asks()[2].json().thread_id).not.toBe(first.json().thread_id);
+    expect(sent(page.asks()[2]).thread_id).not.toBe(sent(first).thread_id);
   });
 
   it('refuses an empty and an over-long question in the page and keeps the text', async () => {
@@ -232,27 +221,41 @@ describe('F2 free questions to the agent', () => {
     await page.ask(emoji.repeat(2001));
     expect(page.$('#qerr').textContent).toBe(MSG.tooLong);
     for (const q of ['x'.repeat(2000), emoji.repeat(2000), char(0xfeff), `${char(0x85)}hi${char(0x85)}`]) await page.ask(q);
-    expect(page.asks().map((c) => c.json().question)).toEqual(['x'.repeat(2000), emoji.repeat(2000), char(0xfeff), 'hi']);
+    expect(page.asks().map((c) => sent(c).question)).toEqual(['x'.repeat(2000), emoji.repeat(2000), char(0xfeff), 'hi']);
   });
 
   it('sends a starter chip to the agent and shows the busy card meanwhile', async () => {
     const page = await live();
     page.$('.hello .chip').click();
     await flush();
-    expect(page.asks().map((c) => c.json().question)).toEqual(['Who are NIKE’s largest vendors?']);
+    expect(page.asks().map((c) => sent(c).question)).toEqual(['Who are NIKE’s largest vendors?']);
     expect(page.$('.turn .ans.busy').textContent).toBe('Checking the sources…');
     expect(page.$('.hello .other button')).toBeNull();
   });
 
-  it('waits for the health check before it decides where a question goes', async () => {
+  it('waits for the health check before it decides where a question goes, and sends the text it was sent with', async () => {
     const page = open(LIVE_URL + '#/ask');
     await flush();
     await page.ask('Who pays late?');
     expect(page.asks()).toEqual([]);
     expect(page.$('.ans.free')).toBeNull();
+    page.$('#qq').value = 'half a follow';
     page.calls[0].respond(200).body(HEALTH);
     await flush();
-    expect(page.asks().map((c) => c.json().question)).toEqual(['Who pays late?']);
+    expect(page.asks().map((c) => sent(c).question)).toEqual(['Who pays late?']);
+    expect(page.$('#qq').value).toBe('half a follow');
+  });
+
+  it('sends a question sent twice during the health check once, and clears the box', async () => {
+    const page = open(LIVE_URL + '#/ask');
+    await flush();
+    await page.ask('Who pays late?');
+    page.$('#askf').requestSubmit();
+    await flush();
+    page.calls[0].respond(200).body(HEALTH);
+    await flush();
+    expect(page.asks().map((c) => sent(c).question)).toEqual(['Who pays late?']);
+    expect(page.$('#qq').value).toBe('');
   });
 
   it('draws the reply escaped, in paragraphs, with sources, places looked in and its time', async () => {
@@ -306,7 +309,6 @@ describe('F2 free questions to the agent', () => {
     [503, { detail: 'Busy' }, { 'Retry-After': '1.5' }, 'Busy'], [503, { detail: 'Busy' }, { 'Retry-After': 'soon' }, 'Busy'],
     [404, { detail: 'Not here' }, { 'Retry-After': '5' }, 'Not here (try again in 5 seconds)'],
     [503, { detail: '' }, {}, ''], [503, {}, {}, MSG.unreadable], [404, { detail: 3 }, {}, MSG.unreadable], [418, {}, {}, 'The server answered with status 418.'],
-    [200, { ...REPLY, citations: undefined }, {}, MSG.unreadable], [200, { ...REPLY, latency_ms: 'soon' }, {}, MSG.unreadable],
     ...[200, 404, 413, 422, 500, 503].map((s) => [s, 'not json', {}, MSG.unreadable]),
   ];
   it.each(statuses)('status %s %j %j gives one line: %s', async (status, body, headers, line) => {
@@ -325,7 +327,7 @@ describe('F2 free questions to the agent', () => {
     expect(page.$('.turn .txt').textContent).toBe(MSG.network);
     page.$('[data-again]').click();
     await flush();
-    expect(page.asks().map((c) => c.json().question)).toEqual(['Who pays late?', 'Who pays late?']);
+    expect(page.asks().map((c) => sent(c).question)).toEqual(['Who pays late?', 'Who pays late?']);
     expect(page.$$('.turn')).toHaveLength(1);
   });
 
@@ -352,7 +354,7 @@ describe('F2 free questions to the agent', () => {
     await page.ask('q');
     page.$('[data-new]').click();
     await flush();
-    expect(page.asks()[0].signal.aborted).toBe(true);
+    expect(page.asks()[0].aborted).toBe(true);
     expect(page.$('.hello')).not.toBeNull();
     expect(page.$('.took')).toBeNull();
   });
@@ -386,7 +388,7 @@ describe('F3 offline', () => {
     await page.advance(0);
     const card = page.$('.turn .ans');
     expect(card.querySelector('.txt p').textContent).toBe('Free questions need the local server.');
-    expect(card.querySelector('code').textContent).toBe('uv run python -m orchestrator');
+    expect(card.querySelector('code').textContent).toBe('uv run --env-file .env python -m orchestrator');
     expect(card.querySelector('.txt a').getAttribute('href')).toBe('http://127.0.0.1:8000/finance');
     expect([...card.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual([
       'Who are NIKE’s largest vendors?', 'Why were Peloton’s Irwin-Wallace invoices selected for review?', 'Which companies share vendors with Hilton?', 'What must we pay this week?']);

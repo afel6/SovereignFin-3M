@@ -9,7 +9,7 @@ import { TabBoundary } from '@/components/TabBoundary';
 import { CompanyDrawer } from '@/components/CompanyDrawer';
 import { Button } from '@/components/ui/button';
 import { durS, EASE, EntranceScope, SHIFT_PX, useReducedMotion } from '@/lib/motion';
-import { probeHealth, SNAPSHOT, type Probe } from '@/lib/source';
+import { FROM_DISK, probeHealth, SNAPSHOT, type Probe } from '@/lib/source';
 import Agent from '@/tabs/Agent';
 import Data from '@/tabs/Data';
 import Evidence from '@/tabs/Evidence';
@@ -56,11 +56,10 @@ function useNarrow(): boolean {
 }
 
 /** A page opened from disk or served by GitHub Pages has no server behind it, so it shows the snapshot at once. */
-const NO_SERVER_PROTOCOL = 'file:';
 const NO_SERVER_HOST_END = '.github.io';
 function hasNoServer(): boolean {
   const { protocol, hostname } = window.location;
-  return protocol === NO_SERVER_PROTOCOL || hostname.endsWith(NO_SERVER_HOST_END);
+  return protocol === FROM_DISK || hostname.endsWith(NO_SERVER_HOST_END);
 }
 
 /** Asks the page's own address for /health once; a reply that lands after cleanup is ignored. */
