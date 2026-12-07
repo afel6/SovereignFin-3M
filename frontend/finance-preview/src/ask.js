@@ -1,4 +1,4 @@
-/* Ask: Mizan answers a fixed set of questions here, with the same figures as the pages */
+/* Ask: served by the local server, Mizan is the live agent; elsewhere it replays recorded answers with the same figures as the pages */
 const CHIP = { db: ['data', 'Payments database', 'synthetic demo'], un: ['exceptions', 'Unusual-invoice check', 'synthetic demo'], kg: ['graph', 'Knowledge graph', 'synthetic demo'], filing: ['doc', '10-K filing', 'real filing'] };
 const chipFace = k => `${ic(CHIP[k][0])}${CHIP[k][1]} <em>${CHIP[k][2]}</em>`;
 const source = (k, cap, head, rows) => ({ k, cap, head, rows });
@@ -50,22 +50,28 @@ const QA = [
 const qa = id => QA.find(x => x.id === id);
 let turns = [];
 const chipBox = s => `<details class="sc"><summary>${chipFace(s.k)}</summary><div>${grid(s.cap, s.head, s.rows)}</div></details>`;
+const chipList = () => `<div class="chips">${starters.map(i => `<button class="chip" type="button" data-q="${i}">${qa(i).q}</button>`).join('')}</div>`;
+/* a free question with no server to ask: how to start one, the recorded questions, and the app page's recorded agent */
+const FREE = 'Free questions need the local server.';
+const freeCard = () => `<div class="ans free">${beam}<div><div class="txt"><p>${FREE}</p><p>Start it with <code translate="no">${START_SERVER}</code>, then open <a href="${LIVE_ADDRESS}" translate="no">${LIVE_ADDRESS}</a> and ask anything.</p><p>Here, pick one of the recorded questions, or replay the recorded agent on the app page.</p></div>
+  ${chipList()}<p class="act"><a class="btn quiet" href="${appPage('#agent')}">Open the app page’s recorded agent</a></p></div></div>`;
 function answer(t) {
+  if (isLive(t)) return liveCard(t);
   const q = qa(t.id), x = q && q.make(C[t.co]);
-  if (!x) return `<div class="ans">${beam}<div><div class="txt"><p>This mock answers a fixed set of questions.</p><p>Next: start a new conversation and pick one.</p></div></div></div>`;
+  if (!x) return freeCard();
   const [icn, word] = LABEL[x.label] || [];
-  return `<div class="ans ${x.label || 'ok'}" ${x.label === 'error' ? 'role="alert"' : ''}>${beam}<div>${word ? `<p class="tag">${ic(icn)}${word}</p>` : ''}<div class="txt">${x.a.map(p => `<p>${p}</p>`).join('')}</div>
+  return `<div class="ans ${x.label || 'ok'}" ${x.label === 'error' ? 'role="alert"' : ''}>${beam}<div><p class="rec">${ic('flask')}Recorded demo answer</p>${word ? `<p class="tag">${ic(icn)}${word}</p>` : ''}<div class="txt">${x.a.map(p => `<p>${p}</p>`).join('')}</div>
   ${x.fig ? `<div class="board mini fig"><p class="hd"><b>${x.big[0]}</b>${x.big[1]}</p><div class="bars grow">${x.fig}</div></div>` : ''}
   ${x.src ? `<div class="src"><h3>Sources shown</h3>${x.src.map(chipBox).join('')}</div>` : ''}${x.looked ? `<div class="src"><h3>Looked in</h3>${x.looked.map(k => `<span class="sc">${chipFace(k)}</span>`).join('')}</div>` : ''}
   ${x.pick ? `<p class="act">${Object.keys(C).filter(k => k !== 'ALL').map(k => `<button class="btn quiet" type="button" data-pick="${k}">${C[k].name}</button>`).join('')}</p>` : ''}
   ${x.go ? `<p class="act">${x.retry ? `<button class="btn" type="button" data-retry="${x.retry}">${ic('again')}Try again</button>` : ''}<a class="btn quiet" href="${url(x.go[1], { co: x.go[2] || t.co })}">${x.go[0]}</a></p>` : ''}</div></div>`;
 }
 const starters = ['vendors', 'peloton', 'hilton', 'cash'], others = [['shares', 'a question it turns down'], ['2021', 'nothing found'], ['its', 'a question back'], ['error', 'an answer that does not arrive']];
-const hello = () => `<div class="hello">${beam}<h1>Ask about a vendor, a payment or a selected invoice.</h1><p>I’m Mizan. I answer on vendors, spending, selected invoices and who does business with whom. Every answer from the data shows its sources.</p><div class="chips">${starters.map(i => `<button class="chip" type="button" data-q="${i}">${qa(i).q}</button>`).join('')}</div>
+const hello = () => `<div class="hello">${beam}<h1>Ask about a vendor, a payment or a selected invoice.</h1><p>I’m Mizan. I answer on vendors, spending, selected invoices and who does business with whom. Every answer from the data shows its sources.</p>${chipList()}
   <p class="other">Next: choose a question above or type your own below.</p>
   <div class="reads"><h2>Mizan reads four sources</h2><p>${Object.keys(CHIP).map(k => `<span class="sc">${chipFace(k)}</span>`).join('')}</p></div>
-  <p class="other">More in this mock: ${others.map(([i, t]) => `<button class="quietlink" type="button" data-q="${i}">${t}</button>`).join(' ')}</p></div>`;
+  ${live ? '' : `<p class="other">More recorded answers: ${others.map(([i, t]) => `<button class="quietlink" type="button" data-q="${i}">${t}</button>`).join(' ')}</p>`}</div>`;
 /* what the question is about: the company, or the invoice a case page sent along */
 const about = c => { const r = S.a && byId(S.a); return r ? `<span>About <b>invoice <span translate="no">${h(r.invoice_number)}</span> from ${h(r.vendor_name)}, ${usd2.format(r.amount)}</b></span><button class="quietlink" type="button" data-drop>Remove</button>` : `<span>About <b>${c.name}</b>, as of <b>31 Dec 2023</b></span>`; };
-V.ask = c => `${turns.length ? `<h1 class="vh">Ask Mizan</h1><p class="newc"><button class="quietlink" type="button" data-new>New conversation</button></p>` + turns.map((t, n) => `<section class="turn" id="t${n}"><h2 class="q"></h2>${t.busy ? `<div class="ans busy">${beam}<div class="txt"><p>Checking the sources…</p></div></div>` : answer(t)}</section>`).join('') : hello()}
-<div class="dock"><form class="box" id="askf"><div class="ctx">${about(c)}</div><label class="vh" for="qq">Your question</label><textarea id="qq" name="question" rows="1" autocomplete="off" enterkeyhint="send" placeholder="Ask about a vendor…"></textarea><button class="btn" type="submit">Ask ${ic('up')}</button></form><p class="small">${MADE_UP} Check an answer on its page.</p></div>`;
+V.ask = c => `${turns.length ? `<h1 class="vh">Ask Mizan</h1><p class="newc"><button class="quietlink" type="button" data-new>New conversation</button></p>` + turns.map(t => `<section class="turn" id="t${t.key}"><h2 class="q"></h2>${t.busy ? `<div class="ans busy">${beam}<div class="txt"><p>Checking the sources…</p></div></div>` : answer(t)}</section>`).join('') : hello()}
+<div class="dock"><form class="box" id="askf"><div class="ctx">${about(c)}</div><label class="vh" for="qq">Your question</label><textarea id="qq" name="question" rows="1" autocomplete="off" enterkeyhint="send" placeholder="Ask about a vendor…"></textarea><button class="btn" type="submit">Ask ${ic('up')}</button></form><p class="qerr" id="qerr" role="alert"></p><p class="small">${MADE_UP} Check an answer on its page.</p></div>`;

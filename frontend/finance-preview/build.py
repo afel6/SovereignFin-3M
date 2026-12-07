@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 DATA = "data.json"
 PAGE = "index.html"
 STYLES = ("style.css", "pages.css")
-SCRIPTS = ("facts.js", "kit.js", "pages.js", "review.js", "ask.js", "app.js")
+SCRIPTS = ("facts.js", "kit.js", "live.js", "pages.js", "review.js", "ask.js", "app.js")
 
 
 def _text(folder: Path, name: str) -> str:

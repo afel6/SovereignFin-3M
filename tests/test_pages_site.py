@@ -157,7 +157,11 @@ PREVIEW_LABEL = (
     "Preview: figures read once from the demo database (synthetic payables, real company names) "
     "as of 31 Dec 2023; not connected to a server; the live dashboards are planned."
 )
+# The dead end the Ask page had before it could reach the agent, and what replaces it offline
 FIXED_SET = "This mock answers a fixed set of questions."
+FREE = "Free questions need the local server."
+START = "uv run python -m orchestrator"
+LIVE_ADDRESS = "http://127.0.0.1:8000/finance"
 COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 DATA_SCRIPT = re.compile(r'<script type="application/json" id="rows">(.*?)</script>', re.DOTALL)
 STYLE = re.compile(r"<style>(.*?)</style>", re.DOTALL)
@@ -191,6 +195,9 @@ LARGE = re.compile(r"(?<![\w#.,$])(?:\d{1,3}(?:,\d{3})+|\d{4,})(?:\.\d+)?")
 # approval limit of the split-payment check and the Peloton case the Ask answer opens.
 YEARS = {"2021", "2022", "2023"}
 NAMED_IN_DATA = {"10000", "121286"}
+# Limits of the live mode: the question length (also the health check's limit in ms), the local
+# server's port in the start instructions, and the ask limit in ms
+NAMED_LIMITS = {"2000", "8000", "95000"}
 
 
 def _as_of() -> str:
@@ -200,12 +207,6 @@ def _as_of() -> str:
 
 def _plain(figure: str) -> str:
     return figure.removeprefix("$").replace(",", "")
-
-
-def _says_fixed_set(page: str) -> bool:
-    """The answer to an unknown question and the status line both say it, outside comments."""
-    code = COMMENT.sub("", page)
-    return f"<p>{FIXED_SET}</p>" in code and f"'{FIXED_SET}'" in code
 
 
 def _timing(page: str) -> list[str]:
@@ -253,31 +254,87 @@ def test_finance_hidden_label_check_reads_each_rule() -> None:
     assert _hidden_labels(".synth svg{display:none}.preview-x{display:none}") == []
 
 
-def test_finance_ask_says_it_answers_a_fixed_set() -> None:
-    # catches the sentence missing from the answer to an unknown question or from the status line,
-    # also when only a comment still holds it
-    assert _says_fixed_set(_read(FINANCE_PAGE))
-    answer, status = f"<p>{FIXED_SET}</p>", f"'{FIXED_SET}'"
-    assert _says_fixed_set(answer + status)
-    assert not _says_fixed_set(f"/* {answer} {status} */")
-    assert not _says_fixed_set(answer)
-    assert not _says_fixed_set(status)
-
-
-def test_finance_preview_makes_no_network_request() -> None:
-    # catches a web font, a CDN script or style, an image, a frame and a script call to a server
+def test_finance_ask_offline_says_how_to_ask_a_free_question() -> None:
+    # catches the old dead end left anywhere, and a card for a free question without the start
+    # command, the live address, the link to the app page's recorded agent (from disk and on Pages)
+    # or the recorded label
     page = _read(FINANCE_PAGE)
-    assert set(URL.findall(page)) <= {LANDING_URL, REPO_URL}
-    assert [token for token in NETWORK if token in page.replace(ICON, "")] == []
+    assert FIXED_SET not in page
+    code = COMMENT.sub("", page)
+    for words in (
+        f"const FREE = '{FREE}';",
+        "<p>${FREE}</p>",
+        f"const START_SERVER = '{START}';",
+        f"const LIVE_ADDRESS = '{LIVE_ADDRESS}';",
+        "FROM_DISK ? '../web/dist/index.html' + hash : live ? '/app' + hash : '../app/' + hash",
+        "href=\"${appPage('#agent')}\">Open the app page’s recorded agent</a>",
+        "Recorded demo answer",
+    ):
+        assert words in code, words
+
+
+def test_finance_live_mode_asks_only_its_own_server_and_not_on_pages_or_disk() -> None:
+    # catches a probe on GitHub Pages or from disk, another health path or limit, and a live label
+    # other than "Live: <host>"
+    code = COMMENT.sub("", _read(FINANCE_PAGE))
+    for words in (
+        "const HEALTH_LIMIT_MS = 2000;",
+        "const ON_PAGES = location.hostname.endsWith('.github.io');",
+        "const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol) && !ON_PAGES;",
+        "if (!ASKS_SERVER) return false;",
+        "request('/health', { method: 'GET' }, HEALTH_LIMIT_MS)",
+        "`Live: ${location.host} `",
+    ):
+        assert words in code, words
+
+
+def test_finance_preview_requests_only_its_own_server() -> None:
+    # catches a web font, a CDN script or style, an image, a second frame, a request to another
+    # address or path, and a script call to a server other than through the one request helper
+    page = _read(FINANCE_PAGE)
+    assert set(URL.findall(page)) <= {LANDING_URL, REPO_URL, LIVE_ADDRESS}
+    once = {"fetch(", "<iframe", "src="}
+    markup = page.replace(ICON, "")
+    assert [t for t in NETWORK if markup.count(t) != (1 if t in once else 0)] == []
+    assert "fetch(path, { ...init, signal: ctl.signal })" in page
+    assert re.findall(r"request\('([^']*)'", page) == ["/health", "/ask"]
     assert [style for style in STYLE.findall(page) if "url(" in style] == []
+
+
+def test_finance_graph_page_frames_the_app_graph() -> None:
+    # catches the frame missing, without its title or lazy loading, at another address than the app
+    # page's graph, without the full-screen link, or at another height
+    page = _read(FINANCE_PAGE)
+    frame = '<iframe src="${src}" title="Interactive knowledge graph" loading="lazy"></iframe>'
+    assert frame in page
+    assert "const src = appPage('#graph');" in page
+    assert '<a href="${src}">Open the graph full screen</a>' in page
+    assert "height:min(72vh,760px)" in STYLE.findall(page)[0]
+
+
+def test_finance_navigation_lets_a_skipped_transition_pass() -> None:
+    # catches the transition's ready promise left without a handler, or one that hides other errors
+    handled = (
+        "document.startViewTransition(done).ready.catch("
+        "e => { if (e.name !== 'AbortError') throw e; })"
+    )
+    assert handled in _read(FINANCE_PAGE)
+
+
+def test_landing_puts_the_finance_console_first_and_largest() -> None:
+    # catches the old order, and the Console's item drawn no larger than the others
+    landing = _read(LANDING)
+    assert re.findall(r'<li><a href="([^"]+)">', landing) == ["finance/", "app/", "explorer/"]
+    assert re.search(r"li:first-child > a \{[^}]*font-size: 1\.5rem", landing)
 
 
 def test_finance_preview_has_no_banned_word() -> None:
     # catches an accuracy figure, a score, a confidence, "fraud" or a model name, in data too, and a
-    # timing word or a duration outside the styles
+    # timing word or a duration outside the styles other than the live reply's own latency_ms
     page = _read(FINANCE_PAGE)
     assert BANNED_WORDS.findall(page) == []
-    assert _timing(page) == []
+    assert _timing(page.replace("latency_ms", "")) == []
+    assert page.count("latency_ms") == 2  # checked once and shown once, in the live reply
 
 
 def test_finance_timing_check_finds_durations() -> None:
@@ -297,7 +354,7 @@ def test_finance_preview_figures_come_from_data_json() -> None:
     assert json.loads(inlined[0]) == json.loads(_read(FINANCE_DATA))
     code = STYLE.sub("", DATA_SCRIPT.sub("", page))
     figures = {_plain(figure) for figure in MONEY.findall(code) + LARGE.findall(code)}
-    assert figures - YEARS <= NAMED_IN_DATA
+    assert figures - YEARS <= NAMED_IN_DATA | NAMED_LIMITS
     assert NAMED_IN_DATA <= {_plain(figure) for figure in LARGE.findall(_read(FINANCE_DATA))}
     count = len(json.loads(_read(FINANCE_DATA))["companies"]["rows"])
     typed = re.compile(rf"(?<![\w.#$,]){count}(?![\w.]|,\d)")

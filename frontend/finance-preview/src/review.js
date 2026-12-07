@@ -255,12 +255,21 @@ const graphNotes = () => notes([
   ['Pays late', 'is this page’s own rule. The Cash page’s “on time” is different: paid by the due date, with unpaid counted as late.'],
   ['Counts', 'all invoices up to 31 Dec 2023, from 1 Jan 2022.'], NOTE.shares, ['Lines', 'show that a rule holds. Their length and place mean nothing.'],
 ]);
+/* the app page's interactive graph at the top; until the health check says where the app page is, a short wait */
+function graphFrame() {
+  if (live === null && ASKS_SERVER) return '<section class="gframe wait"><p>Looking for the local server…</p></section>';
+  const src = appPage('#graph');
+  return `<section class="gframe"><iframe src="${src}" title="Interactive knowledge graph" loading="lazy"></iframe></section>
+  <p class="gfull"><a href="${src}">Open the graph full screen</a></p>`;
+}
 V.graph = () => {
   const s = HLT.shares, late = lateVendors(), ea = s[0], shared = commonVendors(ea);
   const lede = `Hilton shares vendors with ${s.length} companies and pays ${late.length} of its ${HLT.sup.length} suppliers late.`;
   const intro = 'Hilton is the one example drawn here; the company picker does not change this page. '
     + `<span translate="no">${h(R.graph_hilton.company_name)}</span> is a real company; its vendors and payments are made up.`;
-  return `${lead(lede, `<a class="btn" href="${url('ask', { q: 'hilton' })}">Ask about Hilton</a>`, intro)}
+  return `${lead('Companies, their vendors and the facts that link them', '', 'The app page’s knowledge graph: drag to move it, scroll to zoom, select a node for its details.')}
+  ${graphFrame()}
+  <div class="lead explain"><h2>${lede}</h2><a class="btn" href="${url('ask', { q: 'hilton' })}">Ask about Hilton</a><p>${intro}</p></div>
   ${netBoard(s, late)}
   ${GRAPH_RULES}
   <div class="two">
