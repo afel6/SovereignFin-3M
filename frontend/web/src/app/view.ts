@@ -25,7 +25,11 @@ export function consolePage(protocol: string, mode: Mode): string {
   return mode === 'live' ? '/finance' : '../finance/';
 }
 
-/** The Console's Ask page about a company's ticker, or about all entities when there is none. */
-export function consoleAsk(page: string, ticker: string | null): string {
-  return ticker === null ? `${page}#/ask` : `${page}#/ask?c=${encodeURIComponent(ticker)}`;
+/** The Console's Ask page about a company's ticker, or about all entities when there is none, in the view's theme:
+ * light adds t=light after the ticker, as the Console's own links do; dark, the Console's default, leaves it out. */
+export function consoleAsk(page: string, ticker: string | null, theme: ViewTheme): string {
+  const query = [ticker === null ? '' : `c=${encodeURIComponent(ticker)}`, theme === LIGHT ? `t=${LIGHT}` : '']
+    .filter((part) => part !== '')
+    .join('&');
+  return query === '' ? `${page}#/ask` : `${page}#/ask?${query}`;
 }

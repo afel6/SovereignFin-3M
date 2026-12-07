@@ -48,15 +48,29 @@ describe('consolePage', () => {
 
 describe('consoleAsk', () => {
   it("opens the Ask page about a company's ticker", () => {
-    expect(consoleAsk('../finance/', 'HLT')).toBe('../finance/#/ask?c=HLT');
-    expect(consoleAsk('/finance', 'BRK-B')).toBe('/finance#/ask?c=BRK-B');
+    expect(consoleAsk('../finance/', 'HLT', 'dark')).toBe('../finance/#/ask?c=HLT');
+    expect(consoleAsk('/finance', 'BRK-B', 'dark')).toBe('/finance#/ask?c=BRK-B');
   });
 
   it('encodes the ticker for the address', () => {
-    expect(consoleAsk('/finance', 'A&B C')).toBe('/finance#/ask?c=A%26B%20C');
+    expect(consoleAsk('/finance', 'A&B C', 'dark')).toBe('/finance#/ask?c=A%26B%20C');
   });
 
   it('opens the Ask page about all entities when there is no ticker', () => {
-    expect(consoleAsk('../../finance-preview/index.html', null)).toBe('../../finance-preview/index.html#/ask');
+    expect(consoleAsk('../../finance-preview/index.html', null, 'dark')).toBe('../../finance-preview/index.html#/ask');
+  });
+
+  it('opens it in the light theme after the ticker, in the Console\'s own order', () => {
+    expect(consoleAsk('../finance/', 'HLT', 'light')).toBe('../finance/#/ask?c=HLT&t=light');
+    expect(consoleAsk('/finance', 'A&B C', 'light')).toBe('/finance#/ask?c=A%26B%20C&t=light');
+  });
+
+  it('opens it about all entities in the light theme when there is no ticker', () => {
+    expect(consoleAsk('../finance/', null, 'light')).toBe('../finance/#/ask?t=light');
+  });
+
+  it('passes an empty ticker on as it is, in either theme', () => {
+    expect(consoleAsk('/finance', '', 'dark')).toBe('/finance#/ask?c=');
+    expect(consoleAsk('/finance', '', 'light')).toBe('/finance#/ask?c=&t=light');
   });
 });

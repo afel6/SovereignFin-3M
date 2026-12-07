@@ -1,6 +1,7 @@
 // The knowledge graph alone, for the finance Console's Knowledge graph frame: no header, tabs, mode badge, theme
 // button, snapshot banner or footer; the Console's colours and type in the theme the address names, never saved; its
-// ask controls open the Console's Ask page in the top window. The data mode (probe, snapshot fallback) is the app's.
+// ask controls open the Console's Ask page, in that theme, in the top window. The data mode (probe, snapshot
+// fallback) is the app's.
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { Toaster } from 'sonner';
 import { AppContext, type AppState } from '@/app/context';
@@ -41,9 +42,9 @@ export function GraphView({ theme }: { theme: ViewTheme }) {
     const page = consolePage(window.location.protocol, mode);
     return {
       mode, health: probe?.health ?? null, openCompany, askAgent: NO_TAB, showTab: NO_TAB, agentPrefill: null,
-      consoleAsk: (ticker) => consoleAsk(page, ticker),
+      consoleAsk: (ticker) => consoleAsk(page, ticker, theme),
     };
-  }, [probe, openCompany]);
+  }, [probe, openCompany, theme]);
 
   return (
     <AppContext.Provider value={value}>
