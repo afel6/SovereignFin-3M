@@ -303,12 +303,16 @@ def test_finance_preview_requests_only_its_own_server() -> None:
 
 def test_finance_graph_page_frames_the_app_graph() -> None:
     # catches the frame missing, without its title or lazy loading, at another address than the app
-    # page's graph, without the full-screen link, or at another height
+    # page's graph-only view in the Console's theme, a full-screen link that replaces the Console
+    # or keeps a handle on it, a lead line that still calls it the app page's graph, or another
+    # height
     page = _read(FINANCE_PAGE)
     frame = '<iframe src="${src}" title="Interactive knowledge graph" loading="lazy"></iframe>'
     assert frame in page
-    assert "const src = appPage('#graph');" in page
-    assert '<a href="${src}">Open the graph full screen</a>' in page
+    assert "const src = appPage(`?view=graph&theme=${S.t}#graph`);" in page
+    full = '<a href="${src}" target="_blank" rel="noopener">Open the graph full screen</a>'
+    assert full in page
+    assert "The app page’s knowledge graph" not in page
     assert "height:min(72vh,760px)" in STYLE.findall(page)[0]
 
 
