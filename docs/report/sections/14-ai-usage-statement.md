@@ -44,8 +44,7 @@ states is its contributor's reading of 20 sample rows, which is contributor-repo
 An AI agent also checked #23 before its merge.
 The finance Console (pull request #32), its graph-only frame (#33 and #34) and the 10-minute slide
 deck (#35), all merged on 7 December 2026, were made by the maintainer (afel6) with Claude Code.
-Pull request #32 states that the maintainer reviewed its plan, live answers and pages in the browser;
-none of the four has a review or comment from another member on GitHub.
+None of the four has a review or comment on GitHub.
 
 | Report section / part | AI used? (Yes/No) | Tool(s) | Purpose of use | Reviewed by (student) |
 |---|---|---|---|---|

@@ -18,13 +18,12 @@ The finance Console (`frontend/finance-preview/`) is an addition merged on 7 Dec
 the requirements, models, estimates and schedule in 5.4 to 5.11 were fixed, so those sections do
 not cover it. Pull request #32 added the Console with its live chat and the interactive knowledge
 graph, #33 the graph-only view shown in its graph frame, and #34 a fix that keeps the light theme
-on that view's Ask links. Its menu holds Overview, Cash and payables, Vendors and spend,
-Exceptions, Knowledge graph and Ask.
+on that view's Ask links.
 
 The four screenshots below were taken on 2026-12-07 from the public GitHub Pages copy,
 <https://afel6.github.io/SovereignFin-3M/finance/>, not from the live system. That copy runs
-offline, with no server behind it: its figures are static, read once from the synthetic demo
-database as of 31 Dec 2023, its Ask page shows fixed answers drawn from the page's own data and
+offline, with no server behind it: its figures are static, read once from the demo database
+(synthetic payables, real company names) as of 31 Dec 2023, its Ask page shows fixed answers drawn from the page's own data and
 labelled "Recorded demo answer", and a question it holds no fixed answer for gets the note "Free
 questions need the local server." When it was fetched that day, the copy matched `frontend/finance-preview/index.html`
 at commit 966e6f8 byte for byte. Each screenshot was taken in a fresh headless Chromium profile at
@@ -34,8 +33,7 @@ animations had finished loading.
 ![Console Overview page: what the group owes on 31 Dec 2023 and when it falls due](../screenshots/console-overview.png)
 
 The Overview page: the group owes $78.3M on 9,371 invoices; $47.9M falls due within 30 days and
-$5.7M is past due. The bar chart shows what falls due each week; the heaviest week starts 21 Jan,
-with $13.0M on 1,469 invoices.
+$5.7M is past due. The bars show what falls due each week.
 
 ![Console case page: invoice A00832 from Irwin-Wallace, a split payment just under the approval limit](../screenshots/console-case-page.png)
 
