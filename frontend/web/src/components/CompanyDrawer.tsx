@@ -90,9 +90,18 @@ function Body({ data, kg, kgOrigin, onAsk }: { data: CompanyShape; kg: KgShape |
           </>
         )}
       </Section>
-      <Button variant="primary" onClick={() => onAsk(name)}>{`Ask the agent about ${name}`}</Button>
+      <AskAbout ticker={data.ticker} name={name} onAsk={onAsk} />
     </>
   );
+}
+
+/** In the graph-only view a link to the Console's Ask page about the company, in the top window; in the whole app,
+ * the Agent tab with the question filled in. */
+function AskAbout({ ticker, name, onAsk }: { ticker: string; name: string; onAsk: (name: string) => void }) {
+  const { consoleAsk } = useApp();
+  const label = `Ask the agent about ${name}`;
+  if (consoleAsk !== null) return <a className="btn btn-primary" href={consoleAsk(ticker)} target="_top">{label}</a>;
+  return <Button variant="primary" onClick={() => onAsk(name)}>{label}</Button>;
 }
 
 export function CompanyDrawer({ ticker, opener, onClose }: CompanyDrawerProps) {

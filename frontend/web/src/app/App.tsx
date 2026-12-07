@@ -4,12 +4,15 @@ import { motion } from 'motion/react';
 import { Toaster } from 'sonner';
 import { AppContext, type AppState, type TabId } from '@/app/context';
 import { ModeBanner, POSTGRES_DOWN_PANELS } from '@/app/ModeBanner';
+import { GraphView } from '@/app/GraphView';
+import { useProbe } from '@/app/probe';
 import { applyTheme, nextTheme, readTheme, type Theme } from '@/app/theme';
+import { readView } from '@/app/view';
 import { TabBoundary } from '@/components/TabBoundary';
 import { CompanyDrawer } from '@/components/CompanyDrawer';
 import { Button } from '@/components/ui/button';
 import { durS, EASE, EntranceScope, SHIFT_PX, useReducedMotion } from '@/lib/motion';
-import { FROM_DISK, probeHealth, SNAPSHOT, type Probe } from '@/lib/source';
+import { SNAPSHOT, type Probe } from '@/lib/source';
 import Agent from '@/tabs/Agent';
 import Data from '@/tabs/Data';
 import Evidence from '@/tabs/Evidence';
@@ -24,7 +27,6 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'evidence', label: 'Evidence' },
 ];
 const NARROW_QUERY = '(max-width: 759px)';
-const OFFLINE: Probe = { mode: 'recorded', health: null };
 const SAVE_BLOCKED = 'Your browser blocks saving the theme; it lasts for this visit.';
 const TOAST_MS = 4000;
 const TOAST_VISIBLE = 3;
@@ -53,28 +55,6 @@ function subscribeNarrow(onChange: () => void): () => void {
 
 function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW_QUERY).matches, () => false);
-}
-
-/** A page opened from disk or served by GitHub Pages has no server behind it, so it shows the snapshot at once. */
-const NO_SERVER_HOST_END = '.github.io';
-function hasNoServer(): boolean {
-  const { protocol, hostname } = window.location;
-  return protocol === FROM_DISK || hostname.endsWith(NO_SERVER_HOST_END);
-}
-
-/** Asks the page's own address for /health once; a reply that lands after cleanup is ignored. */
-function useProbe(): Probe | null {
-  const [probe, setProbe] = useState<Probe | null>(() => (hasNoServer() ? OFFLINE : null));
-  useEffect(() => {
-    if (hasNoServer()) return undefined;
-    let live = true;
-    probeHealth().then(
-      (p) => { if (live) setProbe(p); },
-      () => { if (live) setProbe(OFFLINE); },
-    );
-    return () => { live = false; };
-  }, []);
-  return probe;
 }
 
 function useCurrentTab(): [Current, (id: TabId) => void] {
@@ -210,7 +190,7 @@ function Footer({ probe }: { probe: Probe | null }) {
   );
 }
 
-export function App() {
+function WholeApp() {
   const probe = useProbe();
   const narrow = useNarrow();
   const [current, showTab] = useCurrentTab();
@@ -235,6 +215,7 @@ export function App() {
   }, [showTab]);
   const value = useMemo<AppState>(() => ({
     mode: probe?.mode ?? 'recorded', health: probe?.health ?? null, openCompany, askAgent, showTab, agentPrefill: prefill,
+    consoleAsk: null,
   }), [probe, openCompany, askAgent, showTab, prefill]);
 
   return (
@@ -255,4 +236,10 @@ export function App() {
       <Toaster position={narrow ? 'bottom-center' : 'bottom-right'} visibleToasts={TOAST_VISIBLE} duration={TOAST_MS} />
     </AppContext.Provider>
   );
+}
+
+/** The whole app, or with ?view=graph the knowledge graph alone for the finance Console's frame. */
+export function App() {
+  const [view] = useState(() => readView(window.location.search));
+  return view.graphOnly ? <GraphView theme={view.theme} /> : <WholeApp />;
 }
