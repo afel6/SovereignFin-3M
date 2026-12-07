@@ -21,7 +21,15 @@ A chat model alone invents figures and cannot see private records. We need answe
 - say "not found" instead of guessing,
 - keep the databases on the analyst's machine: only the question and the evidence for its answer go to the model.
 
+**Scope**: English questions over the 10-K dataset and a synthetic ERP database, read-only, on one machine. Out of scope: real ERP data, user accounts, cloud hosting, investment advice.
+
+<!--
+Time: 0:45
+The answers an analyst needs sit in two places: the 10-K filings and the company's own ERP records. A chat model alone invents figures and cannot see private records, so our answers must cite their sources, say "not found" instead of guessing, and keep the data on the analyst's machine. The scope is English questions over the filings and a synthetic ERP database, read-only, on one machine. Real ERP data, user accounts, cloud hosting and investment advice are out of scope.
+-->
+
 <!-- Example questions are the dashboard's own examples: frontend/fallback/app.py -->
+<!-- Scope line: docs/report/sections/02-problem-scope-stakeholders.md (Project scope: In scope; Out of scope). -->
 
 ---
 
@@ -42,22 +50,12 @@ question -> POST /ask (FastAPI, bound to 127.0.0.1)
 - **LLM**: a free hosted OpenAI-compatible API (NVIDIA build API). It receives the question and the retrieved evidence.
 - **Everything else runs locally**: embeddings, Qdrant, PostgreSQL, the anomaly model, the knowledge graph.
 
+<!--
+Time: 0:40
+A question goes to one API endpoint, and a fixed LangGraph graph answers it: screen the question, plan the route, run the tools, write, check, chart. The four tools are retrieval over 10-K passages, named read-only SQL, stored anomaly scores and the knowledge graph. Only the language model is hosted: it sees the question and the evidence, and everything else runs locally.
+-->
+
 <!-- source: README.md (intro) and orchestrator/graph.py (node order). No numbers on this slide. -->
-
----
-
-# Fact-finding and the fishbone diagram
-
-<style scoped>section { font-size: 21px; }</style>
-
-![bg right:55% fit](../../report/diagrams/out/fishbone.png)
-
-- **Technique**: document review only, of 11 documents (DR-01 to DR-11: the 10-K dataset and its card, papers and documentation of the tools, the KVKK law text, the ACFE fraud report); no interviews, surveys or observation
-- **Effect**: analysts cannot get fast, trustworthy answers that combine 10-K filings with ERP records
-- Six cause groups: data, technology, process, people, security and law, cost
-- A cause that no reviewed document states is labelled **team analysis**
-
-<!-- source: docs/report/sections/04-fact-finding-requirements.md (Techniques used; Evidence: documents reviewed, DR-01 to DR-11; Fishbone table); docs/report/diagrams/out/fishbone.png -->
 
 ---
 
@@ -79,7 +77,182 @@ question -> POST /ask (FastAPI, bound to 127.0.0.1)
 - UC-01 Ask a financial question includes route, gather evidence and check the answer against it
 - Each requirement names its source (5.4)
 
+<!--
+Time: 0:35
+The requirements come from document review, and each one names its source. The model has nine stakeholders, six actors, thirteen use cases, twenty-seven functional and sixteen non-functional requirements. The central use case, UC-01, asks a financial question: route it, gather the evidence, then check the answer against it.
+-->
+
 <!-- source: docs/report/model/catalogue.md (counted by ID); docs/report/diagrams/out/usecase.png -->
+
+---
+
+# Analysis models: Level 0 data flow diagram
+
+<style scoped>section { font-size: 20px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:560](../../report/diagrams/out/dfd-level0.png)
+
+Processes 1 to 6 and stores D1 to D7. The context and Level 1 diagrams are in 5.6.
+
+<!--
+Time: 0:35
+The Level 0 data flow diagram splits the system into six processes and seven data stores. Process 4, answer questions, is the core: it reads the ERP data, the passage index, the knowledge graph and the anomaly scores, and sends only the question, the evidence and the prompts to the LLM provider. The context and Level 1 diagrams are in the report.
+-->
+
+<!-- source: docs/report/diagrams/out/dfd-level0.png; docs/report/sections/06-analysis-models.md -->
+
+---
+
+# Design: class diagram of the question-answering graph
+
+<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
+
+![h:590](../../report/diagrams/out/class.png)
+
+<!--
+Time: 0:35
+The class diagram shows the question-answering graph. Each step, from the input guard through the plan, the four tools, the draft, the output guard and the chart, reads one shared state and returns only the keys it changes. Each tool writes one tool result with its evidence, and the output guard checks the draft against that evidence.
+-->
+
+<!-- source: docs/report/diagrams/out/class.png (the question-answering graph); docs/report/sections/07-software-design.md -->
+
+---
+
+# Design: one question in sequence
+
+1. The page sends `POST /ask/stream`; the API checks the body and starts the graph
+2. Screen the question, then the fast model plans the route
+3. The chosen tools run in parallel: 10-K passages, named SQL, anomaly scores, knowledge graph
+4. The strong model writes the draft (a template when only database rows are used)
+5. The check removes sentences whose figures the evidence does not hold
+6. Each step is streamed to the page as it starts and ends, then the answer
+
+The sequence diagram itself, in two parts, is in the backup slides.
+
+<!--
+Time: 0:40
+Here is one question in time order. The page sends it to /ask/stream, the fast model plans the route, and the chosen tools run in parallel. The strong model writes the draft, the check removes every sentence whose figures the evidence does not hold, and each step streams to the page as it starts and ends.
+-->
+
+<!-- source: docs/report/diagrams/out/sequence-ask.png; docs/report/sections/07-software-design.md (Sequence diagram: a question through POST /ask/stream) -->
+
+---
+
+# Technical architecture
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:42% fit](../../report/diagrams/out/architecture.png)
+
+- **Presentation**: app page, fallback dashboard, recorded-answers explorer
+- **API**: FastAPI on 127.0.0.1:8000 (`/ask`, `/ask/stream`, dashboard endpoints)
+- **Orchestration**: LangGraph supervisor, routing, answer checks, LLM client
+- **Engines**: named SQL, anomaly scores, retrieval, knowledge graph
+- **Data on this machine**: PostgreSQL 16.16 and Qdrant v1.20.2 in Docker, graph files, checkpoints
+- **Security and privacy**: read-only database role and named queries, loopback only; only the question and its evidence go to the hosted LLM, which matters under KVKK (Law No. 6698)
+
+<!--
+Time: 0:40
+The architecture has five layers: presentation, API, orchestration, engines, and the data on this machine. PostgreSQL and Qdrant run in Docker, and the API listens on 127.0.0.1 only. The database role is read-only and every query is a named one. Only the question and its evidence go to the hosted model, which matters under KVKK, the Turkish data protection law.
+-->
+
+<!-- source: docs/report/sections/08-technical-architecture.md (Overall architecture; Technology stack; Security and data privacy); docs/report/diagrams/out/architecture.png -->
+
+---
+
+# Alternatives and the weighted decision matrix
+
+<style scoped>section { font-size: 18px; } table { font-size: 15px; }</style>
+
+Scores 1 (poor) to 5 (best) for each criterion; a higher score is always better, so a low cost scores high; each column header gives the criterion's weight (team estimates, sum 1.00).
+
+| Option | Requirement coverage (0.25) | Answer accuracy and citations (0.2) | Data privacy and KVKK (0.2) | Five-year cost (0.15) | Development effort (0.1) | Maintainability (0.05) | Scalability (0.05) | Weighted total |
+|---|---|---|---|---|---|---|---|---|
+| Local-first hybrid (chosen) | 5 | 4 | 4 | 4 | 2 | 4 | 3 | 4.00 |
+| Fully hosted cloud | 5 | 4 | 2 | 2 | 4 | 3 | 5 | 3.55 |
+| Rules-only BI and audit | 2 | 3 | 5 | 5 | 5 | 3 | 4 | 3.70 |
+| One LLM over whole documents, no retrieval | 3 | 2 | 2 | 2 | 3 | 2 | 2 | 2.35 |
+
+- Local-first hybrid (chosen): 0.25 × 5 + 0.2 × 4 + 0.2 × 4 + 0.15 × 4 + 0.1 × 2 + 0.05 × 4 + 0.05 × 3 = 4.00
+- Ranking: 1. Local-first hybrid (chosen) 4.00; 2. Rules-only BI and audit 3.70; 3. Fully hosted cloud 3.55; 4. One LLM over whole documents, no retrieval 2.35
+- The hybrid answers filing and ledger questions with citations and keeps the data on the machine; rules-only cannot answer filing questions, the hosted cloud sends ledgers and filings out of the organisation, one LLM over whole documents has no grounding to rows
+
+<!--
+Time: 0:45
+We scored four options on seven weighted criteria; the weights are team estimates. The local-first hybrid wins with 4.00, ahead of rules-only BI at 3.70, a fully hosted cloud at 3.55 and one LLM over whole documents at 2.35. Rules-only cannot answer filing questions, the hosted cloud sends ledgers and filings out of the organisation, and one LLM over whole documents has no grounding in rows.
+-->
+
+<!-- source: docs/report/calc/out/matrix.md, written by `uv run --no-sync python -m docs.report.calc.build`; advantages and disadvantages: docs/report/sections/09-alternative-approaches.md -->
+
+---
+
+# Value: NPV, ROI, payback and how far they move
+
+<style scoped>section { font-size: 20px; }</style>
+
+- NPV = Σ net_t / (1 + r)^t, t = 0 to 5, r = 0.0934 = -202,368 + 26,373 + 73,730 + 67,432 + 61,672 + 56,404 = 83,242 USD (each term is rounded to the dollar; the total adds the unrounded terms).
+- ROI = (total benefits − total costs) / total costs = (533,794 − 354,742) / 354,742 = 50.5 %.
+- Payback = 2 + |cumulative net at year 2| / net cash flow of year 3 = 2 + 85,386 / 88,146 = 2.97 years.
+- Discount rate r = 0.0934: Damodaran's cost of capital for software; salary and analyst pay: US BLS; fraud losses: ACFE 2026
+- **Break-even**: NPV = 0 at 1.39 fraud cases a year; the base case assumes 2 (team estimate)
+- **Stress cases**: benefits 30 % lower give NPV -37,690 USD; the development cost of the measured code size gives NPV -650,138 USD
+- So the base case is positive but rests on two estimates a pilot should measure: the fraud cases avoided and the analyst time saved
+
+<!--
+Time: 0:45
+Over five years at a discount rate of 9.34 percent, the NPV is 83,242 dollars, the ROI 50.5 percent and the payback 2.97 years. The base case breaks even at 1.39 fraud cases a year, against an assumed 2. With benefits 30 percent lower the NPV turns negative, so a pilot should first measure the fraud cases avoided and the analyst time saved.
+-->
+
+<!-- source: docs/report/calc/out/value.md and summary.md, written by `uv run --no-sync python -m docs.report.calc.build` (NPV, ROI and payback; Break-even; Sensitivity) -->
+
+---
+
+# Live demo
+
+- **Console**: <https://afel6.github.io/SovereignFin-3M/finance/> (online, no server needed)
+- **Live system** on this machine: `http://127.0.0.1:8000/finance`
+
+1. **Overview**: what is owed on 31 Dec 2023, what falls due, what is past due
+2. **Exceptions**: the unpaid invoices selected for review
+3. **Knowledge graph**: select a company, then **Ask the agent**
+4. **Ask**: a recorded answer that shows its sources
+
+Synthetic payables, real company names; figures read once as of 31 Dec 2023.
+
+<!--
+Time: 3:00
+This is the finance Console, online with no server behind it. Its payables are synthetic, with real company names, read once as of 31 December 2023, and every answer from the data shows its sources.
+Overview (0:30): what is owed on 31 Dec 2023, what falls due within 30 days and what is past due.
+Exceptions (0:40): the unpaid invoices selected for review, duplicates and splits first, then amount spikes; they can still be held.
+Knowledge graph (0:50): drag and zoom, select a company for its facts and the record each comes from, then click Ask the agent.
+Ask (0:40): click a listed question, for example "Which companies share vendors with Hilton?": a "Recorded demo answer" with "Sources shown". Do not type a question online: free questions need the local server.
+Wrap-up (0:20): answers that show their sources, data that stay on the analyst's machine, and the details in the report.
+Run commands for the live system: the backup slide "Demo: how to run it".
+Fallback: if the network fails, play the demo part of the submitted video.
+-->
+
+<!-- source: README.md ("Three ways to look", item 1: the Console's online address and, with the API running, http://127.0.0.1:8000/finance; "For graders": figures read once from the demo database, synthetic payables, real company names, as of 31 Dec 2023). frontend/finance-preview/src/facts.js (PAGES: Overview, Exceptions, Knowledge graph, Ask); frontend/finance-preview/src/pages.js (V.overview: owed on 31 Dec 2023, due in 30 days, past due); frontend/finance-preview/src/review.js (V.exceptions: selected for review, can still be held, duplicates and splits, amount spikes; V.graph: the app page's graph in a frame); frontend/web/src/tabs/graph/FactsPanel.tsx ("Ask the agent" opens the Console's Ask page about the company); frontend/finance-preview/src/ask.js ("Recorded demo answer", "Sources shown", the listed questions, "Free questions need the local server."). No figures on this slide. -->
+
+---
+
+# Backup (not presented)
+
+Not part of the 10-minute talk: these slides answer questions, and the report holds the details.
+
+---
+
+# Fact-finding and the fishbone diagram
+
+<style scoped>section { font-size: 21px; }</style>
+
+![bg right:55% fit](../../report/diagrams/out/fishbone.png)
+
+- **Technique**: document review only, of 11 documents (DR-01 to DR-11: the 10-K dataset and its card, papers and documentation of the tools, the KVKK law text, the ACFE fraud report); no interviews, surveys or observation
+- **Effect**: analysts cannot get fast, trustworthy answers that combine 10-K filings with ERP records
+- Six cause groups: data, technology, process, people, security and law, cost
+- A cause that no reviewed document states is labelled **team analysis**
+
+<!-- source: docs/report/sections/04-fact-finding-requirements.md (Techniques used; Evidence: documents reviewed, DR-01 to DR-11; Fishbone table); docs/report/diagrams/out/fishbone.png -->
 
 ---
 
@@ -102,18 +275,6 @@ question -> POST /ask (FastAPI, bound to 127.0.0.1)
 Screen, route, run the chosen tools in parallel, write, check, chart.
 
 <!-- source: img/activity-uc01-ask-bottom.png = rows 2252-4441 (bottom half) of docs/report/diagrams/out/activity-uc01-ask.png; docs/report/sections/06-analysis-models.md -->
-
----
-
-# Analysis models: Level 0 data flow diagram
-
-<style scoped>section { font-size: 20px; padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
-
-![h:560](../../report/diagrams/out/dfd-level0.png)
-
-Processes 1 to 6 and stores D1 to D7. The context and Level 1 diagrams are in 5.6.
-
-<!-- source: docs/report/diagrams/out/dfd-level0.png; docs/report/sections/06-analysis-models.md -->
 
 ---
 
@@ -201,16 +362,6 @@ Whether a question is refused, not found, sent back for clarification or answere
 
 ---
 
-# Design: class diagram of the question-answering graph
-
-<style scoped>section { padding: 20px 40px 56px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
-
-![h:590](../../report/diagrams/out/class.png)
-
-<!-- source: docs/report/diagrams/out/class.png (the question-answering graph); docs/report/sections/07-software-design.md -->
-
----
-
 # Design: class diagram of the engines (1 of 2)
 
 <style scoped>section { padding: 20px 40px; } h1 { font-size: 28px; margin: 0 0 4px; } p { text-align: center; margin: 0; }</style>
@@ -228,21 +379,6 @@ Whether a question is refused, not found, sent back for clarification or answere
 ![h:620](img/class-engines-bottom.png)
 
 <!-- source: img/class-engines-bottom.png = rows 1074-2581 (bottom part, from the rag_engine package) of docs/report/diagrams/out/class-engines.png; docs/report/sections/07-software-design.md -->
-
----
-
-# Design: one question in sequence
-
-1. The page sends `POST /ask/stream`; the API checks the body and starts the graph
-2. Screen the question, then the fast model plans the route
-3. The chosen tools run in parallel: 10-K passages, named SQL, anomaly scores, knowledge graph
-4. The strong model writes the draft (a template when only database rows are used)
-5. The check removes sentences whose figures the evidence does not hold
-6. Each step is streamed to the page as it starts and ends, then the answer
-
-The next two slides show the sequence diagram in two parts.
-
-<!-- source: docs/report/diagrams/out/sequence-ask.png; docs/report/sections/07-software-design.md (Sequence diagram: a question through POST /ask/stream) -->
 
 ---
 
@@ -315,44 +451,6 @@ One machine, every service on 127.0.0.1; the LLM provider is the only outside se
 
 ---
 
-# Technical architecture
-
-<style scoped>section { font-size: 21px; }</style>
-
-![bg right:42% fit](../../report/diagrams/out/architecture.png)
-
-- **Presentation**: app page, fallback dashboard, recorded-answers explorer
-- **API**: FastAPI on 127.0.0.1:8000 (`/ask`, `/ask/stream`, dashboard endpoints)
-- **Orchestration**: LangGraph supervisor, routing, answer checks, LLM client
-- **Engines**: named SQL, anomaly scores, retrieval, knowledge graph
-- **Data on this machine**: PostgreSQL 16.16 and Qdrant v1.20.2 in Docker, graph files, checkpoints
-- **Security and privacy**: read-only database role and named queries, loopback only; only the question and its evidence go to the hosted LLM, which matters under KVKK (Law No. 6698)
-
-<!-- source: docs/report/sections/08-technical-architecture.md (Overall architecture; Technology stack; Security and data privacy); docs/report/diagrams/out/architecture.png -->
-
----
-
-# Alternatives and the weighted decision matrix
-
-<style scoped>section { font-size: 18px; } table { font-size: 15px; }</style>
-
-Scores 1 (poor) to 5 (best) for each criterion; a higher score is always better, so a low cost scores high; each column header gives the criterion's weight (team estimates, sum 1.00).
-
-| Option | Requirement coverage (0.25) | Answer accuracy and citations (0.2) | Data privacy and KVKK (0.2) | Five-year cost (0.15) | Development effort (0.1) | Maintainability (0.05) | Scalability (0.05) | Weighted total |
-|---|---|---|---|---|---|---|---|---|
-| Local-first hybrid (chosen) | 5 | 4 | 4 | 4 | 2 | 4 | 3 | 4.00 |
-| Fully hosted cloud | 5 | 4 | 2 | 2 | 4 | 3 | 5 | 3.55 |
-| Rules-only BI and audit | 2 | 3 | 5 | 5 | 5 | 3 | 4 | 3.70 |
-| One LLM over whole documents, no retrieval | 3 | 2 | 2 | 2 | 3 | 2 | 2 | 2.35 |
-
-- Local-first hybrid (chosen): 0.25 × 5 + 0.2 × 4 + 0.2 × 4 + 0.15 × 4 + 0.1 × 2 + 0.05 × 4 + 0.05 × 3 = 4.00
-- Ranking: 1. Local-first hybrid (chosen) 4.00; 2. Rules-only BI and audit 3.70; 3. Fully hosted cloud 3.55; 4. One LLM over whole documents, no retrieval 2.35
-- The hybrid answers filing and ledger questions with citations and keeps the data on the machine; rules-only cannot answer filing questions, the hosted cloud sends ledgers and filings out of the organisation, one LLM over whole documents has no grounding to rows
-
-<!-- source: docs/report/calc/out/matrix.md, written by `uv run --no-sync python -m docs.report.calc.build`; advantages and disadvantages: docs/report/sections/09-alternative-approaches.md -->
-
----
-
 # Value: costs, benefits and cash flow (USD)
 
 <style scoped>section { font-size: 19px; } table { font-size: 18px; }</style>
@@ -372,22 +470,6 @@ Scores 1 (poor) to 5 (best) for each criterion; a higher score is always better,
 - The reference organisation and its 69 companies are the **synthetic** ERP data; assumptions are team estimates or cite their source
 
 <!-- source: docs/report/calc/out/value.md, written by `uv run --no-sync python -m docs.report.calc.build` (Development and operating costs; Tangible benefits; Cash-flow table) -->
-
----
-
-# Value: NPV, ROI, payback and how far they move
-
-<style scoped>section { font-size: 20px; }</style>
-
-- NPV = Σ net_t / (1 + r)^t, t = 0 to 5, r = 0.0934 = -202,368 + 26,373 + 73,730 + 67,432 + 61,672 + 56,404 = 83,242 USD (each term is rounded to the dollar; the total adds the unrounded terms).
-- ROI = (total benefits − total costs) / total costs = (533,794 − 354,742) / 354,742 = 50.5 %.
-- Payback = 2 + |cumulative net at year 2| / net cash flow of year 3 = 2 + 85,386 / 88,146 = 2.97 years.
-- Discount rate r = 0.0934: Damodaran's cost of capital for software; salary and analyst pay: US BLS; fraud losses: ACFE 2026
-- **Break-even**: NPV = 0 at 1.39 fraud cases a year; the base case assumes 2 (team estimate)
-- **Stress cases**: benefits 30 % lower give NPV -37,690 USD; the development cost of the measured code size gives NPV -650,138 USD
-- So the base case is positive but rests on two estimates a pilot should measure: the fraud cases avoided and the analyst time saved
-
-<!-- source: docs/report/calc/out/value.md and summary.md, written by `uv run --no-sync python -m docs.report.calc.build` (NPV, ROI and payback; Break-even; Sensitivity) -->
 
 ---
 
