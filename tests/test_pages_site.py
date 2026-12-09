@@ -328,17 +328,37 @@ def test_finance_graph_page_frames_the_app_graph() -> None:
     assert "height:min(72vh,760px)" in STYLE.findall(page)[0]
 
 
-def test_finance_graph_page_locks_the_picker_on_the_hilton_example() -> None:
-    # catches the graph page leaving the picker live although it draws Hilton whatever is
-    # picked, the lock left on other pages, and a Hilton option a user could pick
+def test_finance_graph_page_picks_any_company_in_the_graph() -> None:
+    # catches the graph page drawing Hilton whatever is picked, a picker that leaves the page's
+    # company out of the link, and a company in the link that is not checked against the graph
     code = COMMENT.sub("", _read(FINANCE_PAGE))
     for words in (
-        "const fixed = S.page === 'graph';",
-        "co.disabled = fixed;",
-        "co.value = fixed ? GRAPH_ONLY : S.co;",
-        "disabled hidden>Hilton (example)</option>",
+        "co.value = list === 'graph' ? S.g : S.co;",
+        "S.page === 'graph' ? { g: co.value } : { co: co.value }",
+        "if (page === 'graph') s.set('g', n.g);",
+        "Object.hasOwn(GRAPHS, x)",
+        "const G = graphOf(S.g)",
     ):
         assert words in code, words
+    assert "Hilton (example)" not in code
+    assert "graph_hilton" not in code
+
+
+def test_finance_graph_data_holds_every_company_and_its_links() -> None:
+    # catches a company linked to one not in the graph, a first partner whose vendors in common
+    # are not its own suppliers or not as many as counted, and Hilton missing
+    graph = json.loads(_read(FINANCE_DATA))["graph"]
+    vendors = {row[0] for row in graph["vendors"]["rows"]}
+    rows = graph["companies"]["rows"]
+    tickers = {row[0] for row in rows}
+    assert "HLT" in tickers and len(tickers) == len(rows) > 1
+    for ticker, _name, suppliers, shares, top in rows:
+        own = {s[0] for s in suppliers}
+        assert own <= vendors, ticker
+        assert {s[0] for s in shares} <= tickers - {ticker}, ticker
+        assert all(n >= 8 for _, n in shares), ticker
+        assert len(top) == (shares[0][1] if shares else 0), ticker
+        assert set(top) <= own, ticker
 
 
 def test_landing_puts_the_finance_console_first_and_largest() -> None:

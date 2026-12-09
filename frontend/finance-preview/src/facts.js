@@ -2,9 +2,9 @@
    totals the rows do not print; anything else drawn from them is a sum, a difference or a share. Numbers typed into the
    scripts are dates, the rules of the checks (the $10,000 approval limit, day windows, the minimum invoices for a share)
    and how many rows a list or chart shows. A few counts in the wording are typed too and hold for this data.json only:
-   the vendors and categories named in words, the Peloton and Hilton cases the Ask answers tell, the four vendors Hilton
-   pays late, the five cases drawn with every neighbour, the two worked examples in lane 3 and Hilton's groups of 8 to 12
-   shared vendors. */
+   the vendors and categories named in words, the Peloton and Hilton cases the Ask answers tell, the five cases drawn
+   with every neighbour and the two worked examples in lane 3. The Knowledge graph figures of every company are under
+   graph, written by graph_data.py. */
 const R = JSON.parse(document.getElementById('rows').textContent);
 const table = t => t.rows.map(r => Object.fromEntries(t.columns.map((c, i) => [c, r[i]])));
 const sum = a => a.reduce((x, y) => x + y, 0), near = (a, b) => Math.abs(a - b) < 0.01;
@@ -43,6 +43,18 @@ const C = Object.fromEntries(Object.keys(SAY).map(k => {
     high: MEAS.lane1[k],
   }];
 }));
+
+/* the Knowledge graph page: each company's suppliers ([vendor, invoices, paid over 15 days late, paid late by the rule]),
+   the companies it shares at least 8 vendors with ([ticker, vendors in common]) and the vendors it shares with the first */
+const GRAPH_VENDORS = new Map(table(R.graph.vendors).map(v => [v.vendor_id, v]));
+const GRAPHS = Object.fromEntries(table(R.graph.companies).map(g => [g.ticker, g]));
+const GRAPH_FIRST = 'HLT';
+function graphOf(key) {
+  const g = GRAPHS[key];
+  const sup = g.suppliers.map(([id, n, late, flag]) => ({ ...GRAPH_VENDORS.get(id), invoice_count: n, paid_over_15_late_count: late, paid_late_to: flag }));
+  const shares = g.shares.map(([k, n], i) => ({ ticker: k, company_name: GRAPHS[k].company_name, shared_vendor_count: n, shared_vendor_ids: i ? [] : g.top_shared_vendor_ids }));
+  return { key, name: g.company_name, sup, shares, late: sup.filter(x => x.paid_late_to) };
+}
 
 /* the invoices this mock holds a full row for */
 const reviewRows = [...table(R.review.head), ...table(R.review.lane_2_first), ...table(R.review.lane_3_first)];

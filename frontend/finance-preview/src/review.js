@@ -193,64 +193,92 @@ V.case = c => {
   ${caseNotes(r)}`;
 };
 
-/* Knowledge graph: a flat picture of one company, in words */
-const HLT = { shares: table(R.graph_hilton.shares_vendors_with), late: table(R.graph_hilton.paid_late_to), sup: table(R.graph_hilton.suppliers) };
-/* Hilton's late vendors, most invoices first, and one bar of their late and other invoices */
-const lateVendors = () => [...HLT.late].sort((a, b) => b.invoice_count - a.invoice_count);
+/* Knowledge graph: a flat picture of one company, in words; the picker on this page lists every company in the graph */
+/* its late vendors, most invoices first, and one bar of their late and other invoices */
+const lateVendors = G => [...G.late].sort((a, b) => b.invoice_count - a.invoice_count);
 const lateBar = (x, max) => seg(x.paid_over_15_late_count / max, 'w') + seg((x.invoice_count - x.paid_over_15_late_count) / max, 'm');
-const commonVendors = ea => ea.shared_vendor_ids.map(id => HLT.sup.find(x => x.vendor_id === id)).sort((a, b) => b.invoice_count - a.invoice_count);
+const commonVendors = (G, top) => top ? top.shared_vendor_ids.map(id => G.sup.find(x => x.vendor_id === id)).sort((a, b) => b.invoice_count - a.invoice_count) : [];
+const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
 const wirePath = (y, flip) => `<path d="${flip ? `M0 50C50 50 50 ${y} 100 ${y}` : `M0 ${y}C50 ${y} 50 50 100 50`}"/>`;
 const wires = (n, flip) => '<svg class="wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
   + Array.from({ length: n }, (_, i) => wirePath(((i + .5) / n * 100).toFixed(2), flip)).join('') + '</svg>';
-const GRAPH_RULES = '<section class="rules" aria-labelledby="ru"><h2 id="ru">A line is drawn only when one of these rules holds</h2><dl>'
+const graphRules = who => '<section class="rules" aria-labelledby="ru"><h2 id="ru">A line is drawn only when one of these rules holds</h2><dl>'
   + '<div><dt>Shares vendors with</dt><dd>At least 8 different vendors sent invoices to both companies.</dd></div>'
-  + '<div><dt>Pays late</dt><dd>At least half of Hilton’s invoices with that vendor were paid more than 15 days after the due date.'
+  + `<div><dt>Pays late</dt><dd>At least half of ${who}’s invoices with that vendor were paid more than 15 days after the due date.`
   + ' An unpaid invoice counts as an invoice, not as late.</dd></div>'
-  + '<div><dt>Supplier</dt><dd>The vendor sent Hilton at least one invoice, up to 31 Dec 2023.</dd></div></dl></section>';
+  + `<div><dt>Supplier</dt><dd>The vendor sent ${who} at least one invoice, up to 31 Dec 2023.</dd></div></dl></section>`;
 
-function netBoard(s, late) {
-  const top = s.filter(x => x.shared_vendor_count >= 12), grp = (lo, hi) => s.filter(x => x.shared_vendor_count >= lo && x.shared_vendor_count <= hi).length;
-  const left = [...top.map(x => [h(short(x.company_name)), `${x.shared_vendor_count} vendors in common`]), [`${grp(11, 11)} companies`, '11 in common with each'],
-    [`${grp(10, 10)} companies`, '10 in common with each'], [`${grp(8, 9)} companies`, '8 or 9 in common with each']];
+/* the four companies it shares the most vendors with by name, then the rest in at most three groups by vendors in common */
+function shareGroups(s) {
+  const rest = s.slice(4), counts = [...new Set(rest.map(x => x.shared_vendor_count))];
+  const bands = counts.length <= 3 ? counts.map(n => [n, n]) : [[counts[0], counts[0]], [counts[1], counts[1]], [counts.at(-1), counts[2]]];
+  const say = (lo, hi) => lo === hi ? `${lo}` : hi === lo + 1 ? `${lo} or ${hi}` : `${lo} to ${hi}`;
+  const group = ([lo, hi]) => {
+    const n = rest.filter(x => x.shared_vendor_count >= lo && x.shared_vendor_count <= hi).length;
+    return [many(n, 'company', 'companies'), `${say(lo, hi)} in common with ${n === 1 ? 'it' : 'each'}`];
+  };
+  const named = s.slice(0, 4).map(x => [h(short(x.company_name)), `${x.shared_vendor_count} vendors in common`]);
+  return s.length ? [...named, ...bands.map(group)] : [['No company', 'shares 8 or more vendors with it']];
+}
+function netBoard(G, late) {
+  const who = h(short(G.name)), s = G.shares, left = shareGroups(s);
   const right = [...late.map(x => [h(x.vendor_name), `${x.paid_over_15_late_count} of ${x.invoice_count} invoices`, 'late']),
-    [`${HLT.sup.length - late.length} other suppliers`, 'not paid late by this rule', '']];
+    [`${G.sup.length - late.length} other suppliers`, 'not paid late by this rule', '']];
   const leftItems = left.map(([a, b]) => `<li><b>${a}</b><span>${b}</span></li>`).join('');
   const rightItems = right.map(([a, b, k]) => `<li class="${k}"><b>${k ? ic('late') : ''}${a}</b><span>${b}${k ? ' paid over 15 days late' : ''}</span></li>`).join('');
-  return `<section class="board net" aria-label="Hilton, the companies it shares vendors with and the vendors it pays late">
-    <div class="side"><h2>Shares vendors with ${s.length} companies</h2><ul style="--n:${left.length}">${leftItems}</ul></div>
-    ${wires(left.length)}<p class="hub"><b>Hilton</b><span>${HLT.sup.length} suppliers</span></p>${wires(right.length, true)}
-    <div class="side"><h2>Pays ${late.length} suppliers late</h2><ul style="--n:${right.length}">${rightItems}</ul></div>
+  return `<section class="board net" aria-label="${who}, the companies it shares vendors with and the vendors it pays late">
+    <div class="side"><h2>Shares vendors with ${many(s.length, 'company', 'companies')}</h2><ul style="--n:${left.length}">${leftItems}</ul></div>
+    ${wires(left.length)}<p class="hub"><b>${who}</b><span>${G.sup.length} suppliers</span></p>${wires(right.length, true)}
+    <div class="side"><h2>Pays ${many(late.length, 'supplier', 'suppliers')} late</h2><ul style="--n:${right.length}">${rightItems}</ul></div>
   </section>`;
 }
-function latePanel(late) {
+function latePanel(G, late) {
+  const who = h(short(G.name));
+  if (!late.length) {
+    return `<section class="panel"><h2>${who} pays none of its ${G.sup.length} suppliers late by this rule</h2>`
+      + '<p class="sub">No vendor had at least half of its invoices paid more than 15 days after the due date.</p></section>';
+  }
   const [first] = late, max = first.invoice_count;
   const share = x => x.invoice_count >= SHARE_MIN ? pct(x.paid_over_15_late_count, x.invoice_count) : `under ${SHARE_MIN} invoices`;
   const tip = x => `${x.paid_over_15_late_count} of ${x.invoice_count}|${x.vendor_name}, ${CATEGORY[x.category].toLowerCase()}`;
   const rows = late.map(x => row(h(x.vendor_name), lateBar(x, max), `${x.paid_over_15_late_count} of ${x.invoice_count}`, share(x), '', tip(x))).join('');
-  const figures = nums('Vendors Hilton pays late', ['Vendor', 'Category', 'Invoices', 'Paid over 15 days late'],
+  const figures = nums(`Vendors ${who} pays late`, ['Vendor', 'Category', 'Invoices', 'Paid over 15 days late'],
     late.map(x => [h(x.vendor_name), CATEGORY[x.category], x.invoice_count, x.paid_over_15_late_count]));
   return `<section class="panel"><h2>${h(first.vendor_name)} has the most late payments: ${first.paid_over_15_late_count} of ${first.invoice_count} invoices</h2>`
-    + `<p class="sub">Invoices from the four vendors paid late, number of invoices</p><div class="bars wide grow">${rows}</div>`
+    + `<p class="sub">Invoices from the ${late.length === 1 ? 'vendor' : `${late.length} vendors`} paid late, number of invoices</p><div class="bars wide grow">${rows}</div>`
     + `<p class="key"><span><i class="w"></i>Paid over 15 days late</span><span><i class="m"></i>Other invoices</span></p>${figures}</section>`;
 }
-function commonPanel(ea, shared) {
+function commonPanel(G, top, shared) {
+  const who = h(short(G.name));
+  if (!top) {
+    return `<section class="panel"><h2>No company shares 8 or more vendors with ${who}</h2>`
+      + '<p class="sub">A line needs at least 8 vendors that invoiced both companies.</p></section>';
+  }
   const items = shared.map(x => `<li><b>${h(x.vendor_name)}</b><span>${int.format(x.invoice_count)}${x.paid_late_to ? ', paid late' : ''}</span></li>`).join('');
-  return `<section class="panel"><h2>Hilton and ${h(short(ea.company_name))} have the most vendors in common: ${shared.length}</h2>`
-    + `<p class="sub">The vendors that invoiced both, with Hilton’s number of invoices</p><ul class="names">${items}</ul></section>`;
+  return `<section class="panel"><h2>${who} and ${h(short(top.company_name))} have the most vendors in common: ${shared.length}</h2>`
+    + `<p class="sub">The vendors that invoiced both, with ${who}’s number of invoices</p><ul class="names">${items}</ul></section>`;
 }
-function categoryPanel(s) {
-  const counts = HLT.sup.reduce((o, x) => ({ ...o, [x.category]: (o[x.category] || 0) + 1 }), {}), cats = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  const rows = cats.map(([k, n]) => row(CATEGORY[k], seg(n / cats[0][1]), n)).join('');
-  const figures = nums('Companies that share vendors with Hilton', ['Company', 'Vendors in common'], s.map(x => [h(x.company_name), x.shared_vendor_count]),
-    `Show all ${s.length} companies that share vendors with Hilton`);
-  return `<section class="panel"><h2>${CATEGORY[cats[0][0]]} and ${CATEGORY[cats[1][0]].toLowerCase()} are Hilton’s widest categories: ${cats[0][1]} suppliers each</h2>`
+function categoryPanel(G, s) {
+  const who = h(short(G.name));
+  const counts = G.sup.reduce((o, x) => ({ ...o, [x.category]: (o[x.category] || 0) + 1 }), {}), cats = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const [[k1, n1], second] = cats, tie = second && second[1] === n1;
+  const head = tie ? `${CATEGORY[k1]} and ${CATEGORY[second[0]].toLowerCase()} are ${who}’s widest categories: ${n1} suppliers each`
+    : `${CATEGORY[k1]} is ${who}’s widest category: ${many(n1, 'supplier', 'suppliers')}`;
+  const rows = cats.map(([k, n]) => row(CATEGORY[k], seg(n / n1), n)).join('');
+  const figures = s.length ? nums(`Companies that share vendors with ${who}`, ['Company', 'Vendors in common'], s.map(x => [h(x.company_name), x.shared_vendor_count]),
+    `Show ${s.length === 1 ? 'the company' : `all ${s.length} companies`} that share vendors with ${who}`) : '';
+  return `<section class="panel"><h2>${head}</h2>`
     + `<p class="sub">Suppliers by category, number of vendors</p><div class="bars grow">${rows}</div>${figures}</section>`;
 }
-const graphNext = (late, ea, shared) => nextBox([
-  [`Ask ${h(late[0].vendor_name)} whether the late payments cost Hilton a fee.`, 'Ask which vendors are paid late', url('ask', { q: 'late' })],
-  [`${shared.length} vendors serve both Hilton and ${h(short(ea.company_name))}, so a supply problem there reaches both.`, 'Ask who shares vendors', url('ask', { q: 'hilton' })],
-  ['See what falls due across all companies.', 'Open cash and payables', url('cash', { co: 'ALL' })],
-]);
+/* Hilton's next steps open its recorded Ask answers; another company's open the Ask page */
+function graphNext(G, late, top, shared) {
+  const who = h(short(G.name)), hilton = G.key === GRAPH_FIRST, ask = q => hilton ? url('ask', { q }) : url('ask');
+  return nextBox([
+    ...(late.length ? [[`Ask ${h(late[0].vendor_name)} whether the late payments cost ${who} a fee.`, hilton ? 'Ask which vendors are paid late' : 'Ask the agent', ask('late')]] : []),
+    ...(top ? [[`${shared.length} vendors serve both ${who} and ${h(short(top.company_name))}, so a supply problem there reaches both.`, hilton ? 'Ask who shares vendors' : 'Ask the agent', ask('hilton')]] : []),
+    ['See what falls due across all companies.', 'Open cash and payables', url('cash', { co: 'ALL' })],
+  ]);
+}
 const graphNotes = () => notes([
   ['Pays late', 'is this page’s own rule. The Cash page’s “on time” is different: paid by the due date, with unpaid counted as late.'],
   ['Counts', 'all invoices up to 31 Dec 2023, from 1 Jan 2022.'], NOTE.shares, ['Lines', 'show that a rule holds. Their length and place mean nothing.'],
@@ -264,20 +292,21 @@ function graphFrame() {
   <p class="gfull"><a href="${src}" target="_blank" rel="noopener">Open the graph full screen</a></p>`;
 }
 V.graph = () => {
-  const s = HLT.shares, late = lateVendors(), ea = s[0], shared = commonVendors(ea);
-  const lede = `Hilton shares vendors with ${s.length} companies and pays ${late.length} of its ${HLT.sup.length} suppliers late.`;
-  const intro = 'Hilton is the one example drawn here; the company picker does not change this page. '
-    + `<span translate="no">${h(R.graph_hilton.company_name)}</span> is a real company; its vendors and payments are made up.`;
+  const G = graphOf(S.g), who = h(short(G.name)), s = G.shares, late = lateVendors(G), top = s[0], shared = commonVendors(G, top);
+  const lede = `${who} shares vendors with ${many(s.length, 'company', 'companies')} and pays ${late.length} of its ${G.sup.length} suppliers late.`;
+  const intro = `Pick any of the ${Object.keys(GRAPHS).length} companies in the list at the top to draw its own vendors and links. `
+    + `<span translate="no">${h(G.name)}</span> is a real company; its vendors and payments are made up.`;
+  const ask = G.key === GRAPH_FIRST ? `<a class="btn" href="${url('ask', { q: 'hilton' })}">Ask about Hilton</a>` : '';
   return `${lead('Companies, their vendors and the facts that link them', '', 'Drag to move the graph, scroll to zoom and select a node for its details.')}
   ${graphFrame()}
-  <div class="lead explain"><h2>${lede}</h2><a class="btn" href="${url('ask', { q: 'hilton' })}">Ask about Hilton</a><p>${intro}</p></div>
-  ${netBoard(s, late)}
-  ${GRAPH_RULES}
+  <div class="lead explain"><h2>${lede}</h2>${ask}<p>${intro}</p></div>
+  ${netBoard(G, late)}
+  ${graphRules(who)}
   <div class="two">
-    ${latePanel(late)}
-    ${commonPanel(ea, shared)}
+    ${latePanel(G, late)}
+    ${commonPanel(G, top, shared)}
   </div>
-  ${categoryPanel(s)}
-  ${graphNext(late, ea, shared)}
+  ${categoryPanel(G, s)}
+  ${graphNext(G, late, top, shared)}
   ${graphNotes()}`;
 };

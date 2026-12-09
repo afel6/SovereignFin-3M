@@ -24,6 +24,8 @@ function pelotonAnswer() {
     src: [source('db', 'The five invoices', ['Invoice', 'Dated', 'Paid', 'Amount'], g.map(r => [h(r.invoice_number), date(r.invoice_date), date(r.paid_on), usd2.format(r.amount)])), source('un', 'Why they were selected', ['Invoice', 'Reasons'], g.map(r => [h(r.invoice_number), r.reasons.map(reasonText).join(' ')]))],
     go: ['Open the case', 'exceptions/121286', 'PTON'] };
 }
+/* the two recorded knowledge-graph answers are about Hilton */
+const HLT = graphOf(GRAPH_FIRST);
 function hiltonAnswer() {
   const s = HLT.shares, t = s.filter(x => x.shared_vendor_count >= 12);
   return { a: [`${s.length} companies share at least 8 vendors with Hilton.`, `${h(short(t[0].company_name))} shares the most, ${t[0].shared_vendor_count}. ${t.length - 1} companies share 12; the other ${s.length - t.length} share 8 to 11.`, 'Next: open the picture to see which suppliers Hilton pays late.'],
@@ -31,7 +33,7 @@ function hiltonAnswer() {
     src: [source('kg', 'Vendors in common with Hilton, first eight', ['Company', 'Vendors in common'], s.slice(0, 8).map(x => [h(x.company_name), x.shared_vendor_count]))], go: ['Open the knowledge graph', 'graph', 'ALL'] };
 }
 function lateAnswer() {
-  const t = lateVendors(), mx = t[0].invoice_count;
+  const t = lateVendors(HLT), mx = t[0].invoice_count;
   return { a: [`${t.length} of Hilton’s ${HLT.sup.length} suppliers.`, `For each, at least half of the invoices were paid more than 15 days after the due date. ${h(t[0].vendor_name)} has the most: ${t[0].paid_over_15_late_count} of ${t[0].invoice_count}.`, 'Next: open the picture for the rule behind it.'],
     big: [t.length, `of ${HLT.sup.length} suppliers are paid late`], fig: t.map(x => row(h(x.vendor_name), lateBar(x, mx), `${x.paid_over_15_late_count} of ${x.invoice_count}`)).join('') + '<p class="key"><span><i class="w"></i>Paid over 15 days late</span><span><i class="m"></i>Other invoices</span></p>',
     src: [source('kg', 'Vendors Hilton pays late', ['Vendor', 'Late', 'Invoices'], t.map(x => [h(x.vendor_name), x.paid_over_15_late_count, x.invoice_count]))], go: ['Open the knowledge graph', 'graph', 'ALL'] };

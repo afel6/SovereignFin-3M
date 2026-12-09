@@ -24,9 +24,9 @@ const h = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(
 const beam = `<svg class="beam" viewBox="0 0 56 56" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M28 24v22M18 47h20"/><g class="arm"><path d="M9 24h38"/><circle cx="9" cy="24" r="6" fill="currentColor" stroke="none"/><circle cx="47" cy="24" r="6" fill="currentColor" stroke="none"/></g></svg>`;
 
 /* state lives in the URL: #/page/case?c=NKE&t=light; an invoice of another company shows all entities */
-const read = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); const s = new URLSearchParams(q || ''); const [page, sub] = p.split('/'), k = s.get('c'), r = byId(page === 'exceptions' ? sub : page === 'ask' ? s.get('a') : ''); return { page: PAGES.some(x => x[0] === page) ? page : 'overview', sub: sub || '', co: C[k] && !(r && r.ticker !== k) ? k : 'ALL', t: s.get('t') === 'light' ? 'light' : 'dark', q: s.get('q'), a: s.get('a') }; };
+const read = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); const s = new URLSearchParams(q || ''); const [page, sub] = p.split('/'), k = s.get('c'), r = byId(page === 'exceptions' ? sub : page === 'ask' ? s.get('a') : ''); return { page: PAGES.some(x => x[0] === page) ? page : 'overview', sub: sub || '', co: C[k] && !(r && r.ticker !== k) ? k : 'ALL', g: [s.get('g'), k].find(x => x && Object.hasOwn(GRAPHS, x)) || GRAPH_FIRST, t:s.get('t') === 'light' ? 'light' : 'dark', q: s.get('q'), a: s.get('a') }; };
 let S = read();
-const url = (page, o = {}) => { const s = new URLSearchParams(); const n = { ...S, ...o }; if (n.co !== 'ALL') s.set('c', n.co); if (n.t === 'light') s.set('t', 'light'); if (o.q !== undefined) s.set('q', o.q); if (o.a) s.set('a', o.a); const q = s.toString(); return '#/' + page + (q ? '?' + q : ''); };
+const url = (page, o = {}) => { const s = new URLSearchParams(); const n = { ...S, ...o }; if (n.co !== 'ALL') s.set('c', n.co); if (page === 'graph') s.set('g', n.g); if (n.t === 'light') s.set('t', 'light'); if (o.q !== undefined) s.set('q', o.q); if (o.a) s.set('a', o.a); const q = s.toString(); return '#/' + page + (q ? '?' + q : ''); };
 
 /* pieces */
 const MADE_UP = 'Company names are real; all payables are made up.';
