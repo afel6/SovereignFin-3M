@@ -37,7 +37,8 @@ FIXTURE_PATH = Path(__file__).parent / "fixtures" / "mock_responses.json"
 KEYWORDS = ("revenue", "late", "anomal")
 NO_MATCH_KEY = "no_match"
 REQUIRED_KEYS = frozenset((*KEYWORDS, NO_MATCH_KEY))
-ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:8501"]
+# The GitHub Pages finance Console asks the live system through a public tunnel.
+ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:8501", "https://afel6.github.io"]
 MS_PER_SECOND = 1000
 STATUS_LOCAL_UNAVAILABLE = 503
 # Typical milliseconds per step of a live answer, shown in the canned traces.

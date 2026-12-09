@@ -839,12 +839,16 @@ const MSG = {
 };
 const FROM_DISK = location.protocol === 'file:';
 const ON_PAGES = location.hostname.endsWith('.github.io');
-const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol) && !ON_PAGES;
+/* on GitHub Pages the page asks the live system through this public tunnel; empty, or the tunnel down, keeps the
+   recorded answers */
+const PAGES_API = '';
+const API = ON_PAGES ? PAGES_API : '';
+const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol) && (!ON_PAGES || API !== '');
 /* null while the health check runs, then true or false */
 let live = null;
 /* the app page beside this one: the server's /app, the Pages copy, or the built file next to this folder, with `hash`
    (a hash, or a query string and a hash) after it */
-const appPage = hash => FROM_DISK ? '../web/dist/index.html' + hash : live ? '/app' + hash : '../app/' + hash;
+const appPage = hash => FROM_DISK ? '../web/dist/index.html' + hash : live && !ON_PAGES ? '/app' + hash : '../app/' + hash;
 const isRecord = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /* the outcome of a whole reply by its status: 200 is the data, every other status its one line */
@@ -870,7 +874,7 @@ async function request(path, init, limitMs, signal) {
   if (signal) signal.addEventListener('abort', stop, { once: true });
   try {
     let res, text, body;
-    try { res = await fetch(path, { ...init, signal: ctl.signal }); text = await res.text(); }
+    try { res = await fetch(API + path, { ...init, signal: ctl.signal }); text = await res.text(); }
     catch { return { ok: false, error: timedOut ? MSG.timeout : MSG.network }; }
     if (timedOut || performance.now() - began > limitMs) return { ok: false, error: MSG.timeout };
     try { body = JSON.parse(text); } catch { return { ok: false, error: MSG.unreadable }; }

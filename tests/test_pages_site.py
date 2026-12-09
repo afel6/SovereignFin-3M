@@ -162,6 +162,9 @@ FIXED_SET = "This mock answers a fixed set of questions."
 FREE = "Free questions need the local server."
 START = "uv run --env-file .env python -m orchestrator"
 LIVE_ADDRESS = "http://127.0.0.1:8000/finance"
+# The public tunnel to the live system the page asks on GitHub Pages (empty: recorded answers only)
+TUNNEL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+PAGES_API = re.compile(r"const PAGES_API = '([^']*)';")
 COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 DATA_SCRIPT = re.compile(r'<script type="application/json" id="rows">(.*?)</script>', re.DOTALL)
 STYLE = re.compile(r"<style>(.*?)</style>", re.DOTALL)
@@ -266,37 +269,46 @@ def test_finance_ask_offline_says_how_to_ask_a_free_question() -> None:
         "<p>${FREE}</p>",
         f"const START_SERVER = '{START}';",
         f"const LIVE_ADDRESS = '{LIVE_ADDRESS}';",
-        "FROM_DISK ? '../web/dist/index.html' + hash : live ? '/app' + hash : '../app/' + hash",
+        "FROM_DISK ? '../web/dist/index.html' + hash"
+        " : live && !ON_PAGES ? '/app' + hash : '../app/' + hash",
         "href=\"${appPage('#agent')}\">Open the app page’s recorded agent</a>",
         "Recorded demo answer",
     ):
         assert words in code, words
 
 
-def test_finance_live_mode_asks_only_its_own_server_and_not_on_pages_or_disk() -> None:
-    # catches a probe on GitHub Pages or from disk, another health path or limit, and a live label
-    # other than "Live: <host>"
+def test_finance_live_mode_asks_its_own_server_or_on_pages_only_the_tunnel() -> None:
+    # catches a probe from disk, a probe on GitHub Pages with no tunnel set, a tunnel used off
+    # Pages, a tunnel that is not an https trycloudflare.com origin, another health path or limit,
+    # and a live label other than "Live: <host>"
     code = COMMENT.sub("", _read(FINANCE_PAGE))
     for words in (
         "const HEALTH_LIMIT_MS = 2000;",
         "const ON_PAGES = location.hostname.endsWith('.github.io');",
-        "const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol) && !ON_PAGES;",
+        "const API = ON_PAGES ? PAGES_API : '';",
+        "const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol)"
+        " && (!ON_PAGES || API !== '');",
         "if (!ASKS_SERVER) return false;",
         "request('/health', { method: 'GET' }, HEALTH_LIMIT_MS)",
         "`Live: ${location.host} `",
     ):
         assert words in code, words
+    (api,) = PAGES_API.findall(code)
+    assert api == "" or TUNNEL.fullmatch(api), api
 
 
 def test_finance_preview_requests_only_its_own_server() -> None:
     # catches a web font, a CDN script or style, an image, a second frame, a request to another
     # address or path, and a script call to a server other than through the one request helper
     page = _read(FINANCE_PAGE)
-    assert set(URL.findall(page)) <= {LANDING_URL, REPO_URL, LIVE_ADDRESS}
+    urls = set(URL.findall(page))
+    tunnels = {u for u in urls if TUNNEL.fullmatch(u)}
+    assert len(tunnels) <= 1, tunnels
+    assert urls - tunnels <= {LANDING_URL, REPO_URL, LIVE_ADDRESS}
     once = {"fetch(", "<iframe", "src="}
     markup = page.replace(ICON, "")
     assert [t for t in NETWORK if markup.count(t) != (1 if t in once else 0)] == []
-    assert "fetch(path, { ...init, signal: ctl.signal })" in page
+    assert "fetch(API + path, { ...init, signal: ctl.signal })" in page
     assert re.findall(r"request\('([^']*)'", page) == ["/health", "/ask"]
     assert [style for style in STYLE.findall(page) if "url(" in style] == []
 
