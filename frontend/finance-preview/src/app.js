@@ -1,6 +1,8 @@
 /* frame and events */
-const main = document.getElementById('main'), co = document.getElementById('co');
-co.innerHTML = Object.entries(C).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('');
+const main = document.getElementById('main'), co = document.getElementById('co'), GRAPH_ONLY = 'HLT';
+/* the last option is never picked: it names the one company the graph page draws */
+co.innerHTML = Object.entries(C).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')
+  + `<option value="${GRAPH_ONLY}" disabled hidden>Hilton (example)</option>`;
 const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const jumpTo = id => { const el = document.getElementById(id); el.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); };
 const here = () => S.page + (S.sub ? '/' + S.sub : '');
@@ -12,7 +14,11 @@ function paint() {
   document.getElementById('where').textContent = r ? 'Invoice' : name;
   document.querySelectorAll('.nav').forEach(n => { n.innerHTML = PAGES.map(([p, l]) => `<a href="${url(p)}" ${p === S.page ? 'aria-current="page"' : ''}>${ic(p)}${l}${p === 'exceptions' && c.unp[0] ? `<span class="n">${c.unp[0]}<span class="vh"> to check</span></span>` : ''}</a>`).join(''); });
   document.querySelectorAll('a.word').forEach(a => { a.href = url('overview'); });
-  co.value = S.co;
+  /* the graph page draws the Hilton example whatever company is picked, so there the picker says so and is locked */
+  const fixed = S.page === 'graph';
+  co.disabled = fixed;
+  co.title = fixed ? 'This page always shows the Hilton example' : '';
+  co.value = fixed ? GRAPH_ONLY : S.co;
   const th = document.getElementById('theme'); th.setAttribute('aria-label', S.t === 'dark' ? 'Use the light theme' : 'Use the dark theme'); th.innerHTML = ic(S.t === 'dark' ? 'sun' : 'moon');
   main.className = S.page === 'ask' ? 'ask' : 'page';
   /* a question being typed outlives a redraw */

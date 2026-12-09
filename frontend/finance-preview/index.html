@@ -67,6 +67,7 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .pick{position:relative;display:block}
 .pick select{appearance:none;height:40px;max-width:100%;padding:0 34px 0 13px;border-radius:10px;border:1px solid var(--edge);background-color:var(--sf);color:var(--ink);font-weight:600;cursor:pointer}
 .pick select:hover{background-color:var(--sf2)}
+.pick select:disabled{cursor:default;background-color:var(--sf);color:var(--ink2)}
 .pick svg{position:absolute;right:10px;top:11px;width:18px;height:18px;pointer-events:none;color:var(--ink2)}
 .asof{color:var(--ink2);font-size:14px;white-space:nowrap}
 .asof b{color:var(--ink);font-weight:600}
@@ -1475,8 +1476,10 @@ const about = c => { const r = S.a && byId(S.a); return r ? `<span>About <b>invo
 V.ask = c => `${turns.length ? `<h1 class="vh">Ask Mizan</h1><p class="newc"><button class="quietlink" type="button" data-new>New conversation</button></p>` + turns.map(t => `<section class="turn" id="t${t.key}"><h2 class="q"></h2>${t.busy ? `<div class="ans busy">${beam}<div class="txt"><p>Checking the sources…</p></div></div>` : answer(t)}</section>`).join('') : hello()}
 <div class="dock"><form class="box" id="askf"><div class="ctx">${about(c)}</div><label class="vh" for="qq">Your question</label><textarea id="qq" name="question" rows="1" autocomplete="off" enterkeyhint="send" placeholder="Ask about a vendor…"></textarea><button class="btn" type="submit">Ask ${ic('up')}</button></form><p class="qerr" id="qerr" role="alert"></p><p class="small">${MADE_UP} Check an answer on its page.</p></div>`;
 /* frame and events */
-const main = document.getElementById('main'), co = document.getElementById('co');
-co.innerHTML = Object.entries(C).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('');
+const main = document.getElementById('main'), co = document.getElementById('co'), GRAPH_ONLY = 'HLT';
+/* the last option is never picked: it names the one company the graph page draws */
+co.innerHTML = Object.entries(C).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')
+  + `<option value="${GRAPH_ONLY}" disabled hidden>Hilton (example)</option>`;
 const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const jumpTo = id => { const el = document.getElementById(id); el.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); };
 const here = () => S.page + (S.sub ? '/' + S.sub : '');
@@ -1488,7 +1491,11 @@ function paint() {
   document.getElementById('where').textContent = r ? 'Invoice' : name;
   document.querySelectorAll('.nav').forEach(n => { n.innerHTML = PAGES.map(([p, l]) => `<a href="${url(p)}" ${p === S.page ? 'aria-current="page"' : ''}>${ic(p)}${l}${p === 'exceptions' && c.unp[0] ? `<span class="n">${c.unp[0]}<span class="vh"> to check</span></span>` : ''}</a>`).join(''); });
   document.querySelectorAll('a.word').forEach(a => { a.href = url('overview'); });
-  co.value = S.co;
+  /* the graph page draws the Hilton example whatever company is picked, so there the picker says so and is locked */
+  const fixed = S.page === 'graph';
+  co.disabled = fixed;
+  co.title = fixed ? 'This page always shows the Hilton example' : '';
+  co.value = fixed ? GRAPH_ONLY : S.co;
   const th = document.getElementById('theme'); th.setAttribute('aria-label', S.t === 'dark' ? 'Use the light theme' : 'Use the dark theme'); th.innerHTML = ic(S.t === 'dark' ? 'sun' : 'moon');
   main.className = S.page === 'ask' ? 'ask' : 'page';
   /* a question being typed outlives a redraw */

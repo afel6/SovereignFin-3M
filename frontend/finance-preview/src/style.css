@@ -58,6 +58,7 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .pick{position:relative;display:block}
 .pick select{appearance:none;height:40px;max-width:100%;padding:0 34px 0 13px;border-radius:10px;border:1px solid var(--edge);background-color:var(--sf);color:var(--ink);font-weight:600;cursor:pointer}
 .pick select:hover{background-color:var(--sf2)}
+.pick select:disabled{cursor:default;background-color:var(--sf);color:var(--ink2)}
 .pick svg{position:absolute;right:10px;top:11px;width:18px;height:18px;pointer-events:none;color:var(--ink2)}
 .asof{color:var(--ink2);font-size:14px;white-space:nowrap}
 .asof b{color:var(--ink);font-weight:600}

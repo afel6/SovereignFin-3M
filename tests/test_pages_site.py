@@ -328,6 +328,19 @@ def test_finance_graph_page_frames_the_app_graph() -> None:
     assert "height:min(72vh,760px)" in STYLE.findall(page)[0]
 
 
+def test_finance_graph_page_locks_the_picker_on_the_hilton_example() -> None:
+    # catches the graph page leaving the picker live although it draws Hilton whatever is
+    # picked, the lock left on other pages, and a Hilton option a user could pick
+    code = COMMENT.sub("", _read(FINANCE_PAGE))
+    for words in (
+        "const fixed = S.page === 'graph';",
+        "co.disabled = fixed;",
+        "co.value = fixed ? GRAPH_ONLY : S.co;",
+        "disabled hidden>Hilton (example)</option>",
+    ):
+        assert words in code, words
+
+
 def test_landing_puts_the_finance_console_first_and_largest() -> None:
     # catches the old order, and the Console's item drawn no larger than the others
     landing = _read(LANDING)
