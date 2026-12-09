@@ -23,7 +23,7 @@ const FROM_DISK = location.protocol === 'file:';
 const ON_PAGES = location.hostname.endsWith('.github.io');
 /* on GitHub Pages the page asks the live system through this public tunnel; empty, or the tunnel down, keeps the
    recorded answers */
-const PAGES_API = '';
+const PAGES_API = 'https://generous-semi-britain-gospel.trycloudflare.com';
 const API = ON_PAGES ? PAGES_API : '';
 const ASKS_SERVER = ['http:', 'https:'].includes(location.protocol) && (!ON_PAGES || API !== '');
 /* null while the health check runs, then true or false */
